@@ -25,6 +25,32 @@ function repairArgs(s) {
   try { JSON.parse(out); return out; } catch { return s; }
 }
 
+// 2026-11-29：Aiken 中转（gemini-4-*）并行调用时把多个调用都塞进 index 0，参数拼成
+// `{"query":"a"}{"query":"b"}` → 整段解析失败 → 被当成"输出截断"连重试 3 次再换弱模型。
+// 能按顶层大括号切成几个完整对象就拆成几个同名调用。
+export function splitConcatenatedArgs(s) {
+  const text = String(s || "").trim();
+  if (!text.startsWith("{")) return null;
+  const parts = [];
+  let depth = 0, inStr = false, esc = false, start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === "\\") esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === "{") { if (depth === 0) start = i; depth++; }
+    else if (ch === "}") { depth--; if (depth === 0) parts.push(text.slice(start, i + 1)); else if (depth < 0) return null; }
+    else if (depth === 0 && !/\s/.test(ch)) return null;
+  }
+  if (depth !== 0 || parts.length < 2) return null;
+  try { parts.forEach((p) => JSON.parse(p)); } catch { return null; }
+  return parts;
+}
+
 export function inspectToolCalls(rawTcs) {
   if (!Array.isArray(rawTcs) || !rawTcs.length) return { calls: [], truncated: false };
   const calls = [];
@@ -35,6 +61,15 @@ export function inspectToolCalls(rawTcs) {
       continue;
     }
     const repaired = repairArgs(String(tc.function.arguments ?? "{}"));
+    const split = splitConcatenatedArgs(repaired);
+    if (split) {
+      split.forEach((args, k) => calls.push({
+        id: k === 0 ? tc.id : `${tc.id || "call"}_${k}`,
+        type: "function",
+        function: { name: tc.function.name, arguments: args },
+      }));
+      continue;
+    }
     try {
       JSON.parse(repaired || "{}");
       calls.push({

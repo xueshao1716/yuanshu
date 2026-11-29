@@ -153,3 +153,16 @@ test("unifiedChat 必须接上空回合重试、截断停、工具 abort", () =>
   assert.ok(sched.includes("execute(fnName, args") && sched.includes("signal"), "调度器必须把 signal 传给 execute");
   assert.ok(tools.includes("execFileAbortable"), "bash 必须走可中止的 exec");
 });
+
+// 2026-11-29：Aiken 并行调用同名工具时全塞进 index 0，参数拼成 {..}{..}，以前被当成截断
+test("同一 index 拼接的多个参数对象拆成多个调用", () => {
+  const r = inspectToolCalls([{ id: "t1", function: { name: "web_search", arguments: '{"query":"a"}{"query":"b {x}"}{"query":"c"}' } }]);
+  assert.equal(r.truncated, false);
+  assert.deepEqual(r.calls.map((c) => JSON.parse(c.function.arguments).query), ["a", "b {x}", "c"]);
+  assert.deepEqual(r.calls.map((c) => c.id), ["t1", "t1_1", "t1_2"]);
+});
+
+test("真正的半截参数仍判截断", () => {
+  assert.equal(inspectToolCalls([{ id: "t1", function: { name: "write", arguments: '{"path":"a","content":"abc' } }]).truncated, true);
+  assert.equal(inspectToolCalls([{ id: "t1", function: { name: "write", arguments: '{"a":1}{"b":' } }]).truncated, true);
+});

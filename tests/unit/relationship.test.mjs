@@ -247,7 +247,8 @@ describe("接线（静态断言）", () => {
     assert.ok(fn.includes("recordInteraction("), "一轮结束必须记关系");
     // 2026-11-10 口径：kind 不再按「本轮有没有工具失败」二分，改由 judgeTurnKind 判
     // （用户明确不满 / 同一命令失败 ≥3 → negative，其余 neutral）。
-    assert.match(fn, /judgeTurnKind\(\{[^)]*repeatedFailures:\s*turnToolFailures/, "kind 要交给 judgeTurnKind 判");
+    assert.match(fn, /judgeTurnKind\(\{[^)]*toolEvents:\s*antiPatternEvents/, "kind 要交给 judgeTurnKind 按同一条命令计");
+    assert.ok(!/repeatedFailures:\s*turnToolFailures/.test(fn), "turnToolFailures 是所有工具失败总数，不能当同一命令失败数");
     assert.match(fn, /recordInteraction\(\{\s*kind:\s*verdict\.kind/, "记关系用 judgeTurnKind 的结论");
     assert.ok(!/turnToolFailures\s*\?\s*["']negative["']/.test(fn), "不能再用「有工具失败就 negative」的旧口径");
     const at = fn.indexOf("recordInteraction(");

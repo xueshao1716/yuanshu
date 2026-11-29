@@ -676,6 +676,8 @@ async function _unifiedChatCore(model, messages, opts = {}) {
     let roundStreamed = false;
     const parsed = await (nativeMessages ? readMessagesStream : readOpenAIChatStream)(r.body, {
       signal: opts.signal,
+      // 思考写在正文里的通道（见 openai-stream.mjs）：compat.thoughtsInContent 显式开，gemini-4 系默认开
+      thoughtsInContent: compat.thoughtsInContent ?? /^gemini-4/i.test(model.id),
       onThink: (t) => { roundStreamed = true; streamed = true; opts.onThink?.(t); },
       onDelta: (t) => { roundStreamed = true; streamed = true; opts.onDelta?.(t); },
       onThinkEnd: () => { opts.onThinkEnd?.(); },
@@ -1267,7 +1269,9 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     // 现在只认两类明确证据：用户原话明确不满、或同一命令本轮失败 ≥3 次；其余 neutral（只计次数）。
     try {
       if (collected && !/^eval-/.test(String(sessionId || ""))) {
-        const verdict = judgeTurnKind({ userText: message, repeatedFailures: turnToolFailures });
+        // 2026-11-29：以前把 turnToolFailures 当 repeatedFailures 传——那是本轮**所有**工具失败的总数，
+        // 不是"同一条命令"的次数，探路失败 3 次就判负，关系分被扣到 0。改按工具事件逐条命令计。
+        const verdict = judgeTurnKind({ userText: message, toolEvents: antiPatternEvents });
         recordInteraction({ kind: verdict.kind, note: verdict.note || (verdict.kind === "negative" ? verdict.reason : "") });
       }
     } catch (e) { warnCloseoutStage("关系", e); }
@@ -1801,7 +1805,8 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     clearTask(taskId, "aborted"); finishEmotion(); return;
   }
   if (result?.empty && !result.text) {
-    const fbModel = pickFallbackExcluding(chatModel);
+    // 同下方截断：用户指定的模型空回复也不静默换弱模型重答
+    const fbModel = requestedModel ? null : pickFallbackExcluding(chatModel);
     if (fbModel) {
       writer.push("note", { text: `⚠️ 模型空回复，切换 ${fbModel.provider}/${fbModel.id} 兑底…` });
       switchedModel = { provider: fbModel.provider, id: fbModel.id, sameModel: false, reason: '主模型连续空回复，备用模型接续已完成步骤' };
@@ -1827,7 +1832,11 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   }
   // 截断恢复仍耗尽时，把已经写入的工具历史交给备用模型续跑一次。
   // 这样单个模型的输出边界不会让长任务停在“已完成一半”的状态。
-  if (result?.error === TRUNCATED_TOOL_ERROR) {
+  // 2026-11-29 用户定：用户指定了模型（如 gemini-4-neon 做系统升级）时，截断不许静默换成弱模型接班——
+  // 弱模型接手改代码、清账本、写汇报，结果还挂着强模型的名义。停下来如实说，让用户决定继续还是换。
+  if (result?.error === TRUNCATED_TOOL_ERROR && requestedModel) {
+    writer.push("note", { text: `⚠️ ${chatModel.provider}/${chatModel.id} 输出连续截断。你指定了这个模型，不自动换备用模型接班；已完成的步骤都保留了，回「继续」会接着做。` });
+  } else if (result?.error === TRUNCATED_TOOL_ERROR) {
     const fbModel = pickFallbackExcluding(chatModel);
     if (fbModel && Array.isArray(result.history)) {
       writer.push("note", { text: `⚠️ ${TRUNCATED_TOOL_ERROR}，正在切换 ${fbModel.provider}/${fbModel.id} 接续已完成步骤…` });

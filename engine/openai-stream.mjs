@@ -1,9 +1,58 @@
 // engine/openai-stream.mjs —— OpenAI 兼容 chat/completions 流式解析
 // 把 SSE token（或误开 stream 时的整段 JSON）还原成 message，并在到达时回调。
 
-export function createChatStreamAccumulator() {
+// 2026-11-29：部分 Gemini 中转（Aiken gemini-4-*）把思考摘要当英文段落直接写进 content，
+// 没有 reasoning_content、没有标签，参数也关不掉。中文对话里，正文前面不含中文的英文段落就是思考。
+const CJK_RE = /[㐀-鿿豈-﫿]/;
+export function looksLikeThoughtParagraph(p) {
+  const s = String(p || "").trim();
+  if (!s || CJK_RE.test(s)) return false;
+  if (/^(#|\||[-*+] |\d+[.)] |```|>|\{|\[|<)/.test(s)) return false;
+  return (s.match(/[A-Za-z]{2,}/g) || []).length >= 8;
+}
+
+function createLeadingThoughtSplitter() {
+  let prelude = true;
+  let buf = "";
+  let thought = "";
+  return {
+    push(chunk) {
+      if (!prelude) return { think: "", text: chunk };
+      buf += chunk;
+      let think = "";
+      for (;;) {
+        const cut = buf.indexOf("\n\n");
+        const head = cut < 0 ? buf : buf.slice(0, cut);
+        if (CJK_RE.test(head) || (head.trim() && !looksLikeThoughtParagraph(head) && cut >= 0)) {
+          prelude = false;
+          const text = buf.replace(/^\s+/, "");
+          buf = "";
+          return { think, text };
+        }
+        if (cut < 0) return { think, text: "" };
+        const para = buf.slice(0, cut + 2);
+        buf = buf.slice(cut + 2);
+        think += para;
+        thought += para;
+      }
+    },
+    // 流结束：没等到中文就收尾。剩下的半段照常算正文；若整轮既无正文也无工具调用，
+    // 说明是一整段英文回答，前面判成思考的也还回正文。
+    end({ hasTools }) {
+      const rest = buf;
+      buf = "";
+      if (!prelude) return { think: "", text: rest, reclaim: "" };
+      prelude = false;
+      if (!hasTools && !rest.trim() && thought) return { think: "", text: "", reclaim: thought };
+      return { think: "", text: rest.replace(/^\s+/, ""), reclaim: "" };
+    },
+  };
+}
+
+export function createChatStreamAccumulator({ thoughtsInContent = false } = {}) {
   const msg = { content: "", reasoning_content: "", tool_calls: [] };
   const meta = {};
+  const splitter = thoughtsInContent ? createLeadingThoughtSplitter() : null;
   return {
     pushMetadata(json) {
       if (json?.model) meta.model = json.model;
@@ -11,12 +60,32 @@ export function createChatStreamAccumulator() {
       if (json?.choices?.[0]?.finish_reason) meta.finishReason = json.choices[0].finish_reason;
     },
     metadata() { return { ...meta }; },
+    finish() {
+      const emitted = { think: "", text: "", done: false };
+      if (!splitter) return emitted;
+      const r = splitter.end({ hasTools: msg.tool_calls.some(Boolean) });
+      if (r.reclaim) {
+        if (msg.reasoning_content.endsWith(r.reclaim)) msg.reasoning_content = msg.reasoning_content.slice(0, -r.reclaim.length);
+        msg.content = r.reclaim.trimEnd() + msg.content;
+        emitted.text = r.reclaim.trimEnd();
+      } else if (r.text) {
+        msg.content += r.text;
+        emitted.text = r.text;
+      }
+      return emitted;
+    },
     pushDelta(delta) {
       const emitted = { think: "", text: "", done: false };
       if (!delta || typeof delta !== "object") return emitted;
       if (typeof delta.content === "string" && delta.content) {
-        msg.content += delta.content;
-        emitted.text = delta.content;
+        if (splitter) {
+          const { think, text } = splitter.push(delta.content);
+          if (think) { msg.reasoning_content += think; emitted.think = think; }
+          if (text) { msg.content += text; emitted.text = text; }
+        } else {
+          msg.content += delta.content;
+          emitted.text = delta.content;
+        }
       }
       const think = delta.reasoning_content || delta.reasoning;
       if (typeof think === "string" && think) {
@@ -105,7 +174,7 @@ async function readAll(body) {
 }
 
 export async function readOpenAIChatStream(body, opts = {}) {
-  const acc = createChatStreamAccumulator();
+  const acc = createChatStreamAccumulator({ thoughtsInContent: !!opts.thoughtsInContent });
   const decoder = new TextDecoder();
   const thinkEnded = { value: false };
   let buf = "";
@@ -170,6 +239,7 @@ export async function readOpenAIChatStream(body, opts = {}) {
     }
   }
 
+  emit(opts, acc.finish(), acc, thinkEnded);
   if (!thinkEnded.value && acc.hasThink()) opts.onThinkEnd?.();
   return { message: acc.message(), ...acc.metadata(), error: error || undefined, aborted: !!opts.signal?.aborted };
 }

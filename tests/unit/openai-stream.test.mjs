@@ -117,3 +117,29 @@ test("unifiedChat 必须开 stream:true，边到边推 onDelta，完成不得再
   }
   assert.ok(/if\s*\(\s*!result\.streamed\s*\)/.test(h) || /if\s*\(\s*!result\?\.streamed/.test(h), "已经流过的正文不得在 done 前再整段 push");
 });
+
+// 2026-11-29：Aiken gemini-4-* 把英文思考段落写进 content，前面的英文段落要分到思考里
+test("thoughtsInContent：正文前的英文段落进思考，中文起正文", async () => {
+  const sse = (c, fr = null) => "data: " + JSON.stringify({ choices: [{ delta: { content: c }, finish_reason: fr }] }) + "\n\n";
+  const body = [sse("Assessing three distinct repository failures: excessive logging, ledger duplication, and scores dropping to zero.\n\n"),
+    sse("Re-evaluating the triage order confirms state corruption as the primary threat here.\n\n**优先级"), sse("分析**", "stop"), "data: [DONE]\n\n"].join("");
+  let think = "", text = "";
+  const r = await readOpenAIChatStream([Buffer.from(body)], { thoughtsInContent: true, onThink: (t) => { think += t; }, onDelta: (t) => { text += t; } });
+  assert.match(think, /^Assessing/);
+  assert.match(think, /Re-evaluating/);
+  assert.equal(text, "**优先级分析**");
+  assert.equal(r.message.content, "**优先级分析**");
+});
+
+test("thoughtsInContent：整段英文回答（无中文、无工具）还回正文", async () => {
+  const body = "data: " + JSON.stringify({ choices: [{ delta: { content: "The sky looks blue because of Rayleigh scattering, where shorter wavelengths are scattered more by air.\n\n" }, finish_reason: "stop" }] }) + "\n\ndata: [DONE]\n\n";
+  const r = await readOpenAIChatStream([Buffer.from(body)], { thoughtsInContent: true });
+  assert.match(r.message.content, /^The sky looks blue/);
+  assert.equal(r.message.reasoning_content, "");
+});
+
+test("不开 thoughtsInContent 时正文原样", async () => {
+  const body = "data: " + JSON.stringify({ choices: [{ delta: { content: "Thinking about the user request carefully before answering it in Chinese now.\n\n你好" }, finish_reason: "stop" }] }) + "\n\ndata: [DONE]\n\n";
+  const r = await readOpenAIChatStream([Buffer.from(body)], {});
+  assert.match(r.message.content, /^Thinking/);
+});
