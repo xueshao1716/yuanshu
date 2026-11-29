@@ -34,7 +34,7 @@ export function splitBlocks(text) {
   const head = [];
   let cur = null;
   for (const line of lines) {
-    const m = line.match(/^(#{2,3})\s+(.*)$/);
+    const m = line.match(/^(#{2,3})\s+(.*?)\r?$/);   // 纠正记忆.md / 记忆.md 是 CRLF，不吃掉 \r 就一段都切不出
     if (m) {
       cur = { heading: m[2].trim(), level: m[1].length, lines: [line] };
       blocks.push(cur);
@@ -67,7 +67,7 @@ export function readAboutMe(wsRoot) {
     const { blocks } = splitBlocks(text);
     return {
       key: s.key, label: s.label, file: s.rel.replace(/\\/g, "/"),
-      blocks: blocks.map((b, i) => ({ id: blockId(s.key, i, b), heading: b.heading, level: b.level, body: b.body.trim() })),
+      blocks: blocks.map((b, i) => ({ id: blockId(s.key, i, b), heading: b.heading, level: b.level, body: b.body.replace(/\r\n/g, "\n").trim() })),
     };
   });
 }
@@ -102,9 +102,11 @@ export function editAboutBlock(wsRoot, id, { body = null, heading = null } = {},
     next = blocks.filter((_, j) => j !== i);
   } else {
     const h = heading != null && String(heading).trim() ? String(heading).replace(/\s+/g, " ").trim().slice(0, 80) : b.heading;
-    const clean = String(body).replace(/\r\n/g, "\n").replace(/^#{1,3}\s/gm, "").trimEnd();
+    const eol = text.includes("\r\n") ? "\r\n" : "\n";   // 沿用原文件的换行，CRLF 文件不改成混排
+    const clean = String(body).replace(/\r\n/g, "\n").replace(/^#{1,3}\s/gm, "").trimEnd().replace(/\n/g, eol);
     // 段与段之间留一个空行，和原文件的排版一致
-    const raw = `${"#".repeat(b.level)} ${h}\n${clean}\n`;
+    // raw 是按 \n 切出来的行再拼回去的，末尾空行在 CRLF 文件里是一个孤零零的 \r
+    const raw = `${"#".repeat(b.level)} ${h}${eol}${clean}${eol}${eol === "\r\n" ? "\r" : ""}`;
     next = blocks.map((x, j) => j === i ? { ...x, heading: h, body: clean, raw } : x);
   }
   atomicWriteText(file, joinBlocks(head, next));

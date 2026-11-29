@@ -40,3 +40,19 @@ test('改正文 / 删段 / 文件变了旧 id 拒绝 / 记改动', () => {
     assert.throws(() => editAboutBlock(ws, 'nope:0:x', {}), /不认识/)
   } finally { fs.rmSync(ws, { recursive: true, force: true }) }
 })
+
+test('CRLF 文件：能切段，改完仍是 CRLF、不混排', () => {
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'about-crlf-'))
+  try {
+    fs.mkdirSync(path.join(ws, '记忆'), { recursive: true })
+    const f = path.join(ws, '记忆', '纠正记忆.md')
+    fs.writeFileSync(f, '# 纠正记忆\r\n\r\n### 2026-08-19\r\n别乱删文件\r\n\r\n### 2026-08-22\r\n先问再改\r\n')
+    const src = readAboutMe(ws).find(s => s.key === 'correction')
+    assert.deepEqual(src.blocks.map(b => b.heading), ['2026-08-19', '2026-08-22'])
+    assert.equal(src.blocks[0].body, '别乱删文件')
+    editAboutBlock(ws, src.blocks[0].id, { body: '别乱删\n要先备份' })
+    const out = fs.readFileSync(f, 'utf8')
+    assert.ok(out.includes('### 2026-08-19\r\n别乱删\r\n要先备份\r\n'))
+    assert.equal(/[^\r]\n/.test(out), false)
+  } finally { fs.rmSync(ws, { recursive: true, force: true }) }
+})
