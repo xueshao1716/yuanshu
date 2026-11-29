@@ -37,11 +37,12 @@ description: GPT-Image-2 精选提示词库（929+ 案例 7 类）：海报/UI�
 
 图像模型走 pi-web `generateImage`（OpenAI 兼容 `/v1/images/generations`，`engine/media/api.mjs`）。已接入图像模型：
 
-- **Agnes**：`agnes-image-2.1-flash`（快，推荐）
-- **阿里云百炼**：`wan2.7-image`（高质）
+- **Agnes**：`agnes-image-2.1-flash`（快，日常首选）
+- **aieyra-image**：`gpt-image-2.5-sunburst`（高质写实/摄影、复杂提示词）
+- **阿里云百炼**：`wan2.7-image`（高质，文字渲染强时优先）
 - **MiniMax-M3**：图文混合
 
-> ⚠️ 51relay 的 `gpt-image-1/1.5/2` **当前 upstream forbidden / 接口未通**（实测报错），**暂不能生成**；本库提示词可先用 Agnes/百炼 生成（效果差异大，文字渲染强的走百炼）。待 OpenAI 官方 gpt-image 或 relay 修复后可切。
+> ⚠️ 2026-11-23 更新：51relay 的 `gpt-image-1/1.5/2` 旧状态（upstream forbidden / 接口未通）不再作为当前默认结论；本库提示词优先走 **aieyra-image/gpt-image-2.5-sunburst**，需要精确文字/海报可走百炼。旧告警仅保留为历史说明，若 aieyra-image 通道未配置或限流，再退回 Agnes/百炼。
 
 ## 生成流程
 

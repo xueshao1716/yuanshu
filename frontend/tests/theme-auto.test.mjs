@@ -123,3 +123,25 @@ test('自动状态查询不产生副作用', () => {
   assert.equal(s.mode, 'time')
   assert.equal(applied.length, 0)
 })
+
+test('system 模式：跟随 prefers-color-scheme 亮/暗切换', () => {
+  // load 的 matchMedia stub 固定 matches:false（系统浅色）→ 应落浅色档位
+  const ctx = load()
+  ctx.t.updateAutoConfig({ mode: 'system' }, false)
+  const noon = new Date(2026, 10, 17, 12, 0, 0)
+  const s = ctx.t.autoState(noon)
+  assert.equal(s.mode, 'system')
+  assert.equal(s.dir, 'light')
+  assert.equal(s.theme, 'mist')
+  assert.equal(s.overridden, false)
+  // evaluateAuto 按系统方向应用对应主题（浅色档位）
+  const st = ctx.t.evaluateAuto(noon)
+  assert.equal(st.dir, 'light')
+  assert.equal(st.theme, 'mist')
+  // 配置持久化为 system
+  assert.equal(JSON.parse(ctx.saved.get('pi_theme_auto')).mode, 'system')
+  // off 切回：evaluateAuto 不再接管（配置存为 off 默认值，而非删除）
+  ctx.t.updateAutoConfig({ mode: 'off' }, false)
+  assert.equal(ctx.t.evaluateAuto(noon), null)
+  assert.equal(JSON.parse(ctx.saved.get('pi_theme_auto')).mode, 'off')
+})

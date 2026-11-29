@@ -17,6 +17,15 @@
 
 元枢是一套本地优先的个人智能系统。和你对话的是小语：她有固定人格、长期记忆和情绪状态，每天夜里复盘自己，把经验写回记忆和技能。数据、密钥、工作区都在你自己的硬盘上。
 
+<p align="center">
+  <b>下载：</b>
+  <a href="https://gitee.com/linxinyu520xue/yuanshu/releases">Gitee 发行版（国内快）</a> ·
+  <a href="https://github.com/xueshao1716/yuanshu/releases">GitHub Releases</a>
+  ｜ 安卓 App 选 <code>元枢-vX-arm64.apk</code>，电脑端看下面的<a href="#安装">安装</a>
+</p>
+
+<p align="center">觉得有意思，右上角点个 ⭐ Star，是对个人项目最大的鼓励。</p>
+
 > 名字分两层：**元枢**是整个系统，**小语**是住在里面、和你说话的那个她。架构见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
 ### 她自己怎么说
@@ -57,6 +66,8 @@
 | 会话 | 置顶、按时间分段、分支、导出、会话库 |
 | 微信 | 绑定微信号后，小语能在微信里收发消息（微信会话单独分组） |
 | 定时 | 时间引擎：定时任务、每日反思、错过补跑 |
+| 手机 | 安卓 App：「问小语」浮层卡片（磁贴 / 长按电源键 / 悬浮球唤起，不用切出当前应用）；悬浮球双击把当前屏幕带给她问「这条怎么回」；可逐项授权让她开应用、设闹钟、记日程、读通知、替你点屏幕，支付和银行类应用不碰 |
+| 授权 | 授权中心一页管全部确认；限时「全权模式」（到点自动收回、每次放行留记录）和「大胆模式」 |
 
 <p align="center">
   <img src="docs/images/demo-workspace.png" alt="工作区全屏浏览" width="720">
@@ -192,7 +203,7 @@ node server.mjs            # 浏览器打开 http://127.0.0.1:8787
 
 - **Web**：服务端同源托管，浏览器直接打开。
 - **手机**：默认只听 `127.0.0.1`。设 `YUANSHU_LAN=1` 后可在局域网访问，记得配防火墙，访问令牌照样生效。
-- **Android**：Capacitor / Tauri 双壳打包。APK 文件名必须标明 ABI：单架构写 `arm64`、`armeabi-v7a`、`x86` 或 `x86_64`，四个 ABI 合在一起才叫 `universal`。
+- **Android**：安装包在发行版页面下载（`元枢-vX-arm64.apk`），装好后登录你电脑上的元枢即可，App 内会提示新版本。Capacitor / Tauri 双壳打包。APK 文件名必须标明 ABI：单架构写 `arm64`、`armeabi-v7a`、`x86` 或 `x86_64`，四个 ABI 合在一起才叫 `universal`。
 - **桌面**：Windows 离线安装包见上文。
 
 ## 开发

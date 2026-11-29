@@ -16,7 +16,9 @@ test('相近页面并入同一板块：旧路由保留为深链别名并归属�
 });
 
 test('MCP/沙箱/超维各只在一处：MCP 在能力页，沙箱与超维在授权中心', () => {
-  assert.ok(read('pages/Engine.tsx').includes('<McpPanel'), '能力页必须承载 MCP');
+  // 2026-11-29：MCP 面板 11-20 随「技能与工具」改版从 Engine.tsx 下沉到 CapabilityBoard，能力页仍承载它，只是多了一层子组件。
+  assert.ok(read('pages/Engine.tsx').includes('<CapabilityBoard'), '能力页必须承载 CapabilityBoard');
+  assert.ok(read('components/engine/CapabilityBoard.tsx').includes('<McpPanel'), '能力页必须承载 MCP');
   assert.ok(!read('pages/System.tsx').includes('<McpPanel'), '系统页不得再放 MCP');
   assert.ok(!fs.existsSync(new URL('../../frontend/src/pages/McpPage.tsx', import.meta.url)), '独立 MCP 页已删除');
   const grants = read('pages/Grants.tsx');
