@@ -1745,7 +1745,15 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   let result;
   const channelFallback = () => {
     let next = null;
-    try { next = pickFallbackExcluding(chatModel) } catch {}
+    // 2026-11-30 用户定：没手动指定模型时，默认模型 402/限流 → 交给智能路由接班（失败的模型
+    // 此时已被 markModelBlocked 冷却，路由会自动绕开），路由不出来再走固定备用链。
+    if (!requestedModel) {
+      try {
+        const r = routeForAuto(message, sessionId, { forceAuto: true })?.model;
+        if (r && !(r.provider === chatModel.provider && r.id === chatModel.id)) next = r;
+      } catch {}
+    }
+    if (!next) { try { next = pickFallbackExcluding(chatModel) } catch {} }
     if (!next) { try { next = pickFallbackDefault() } catch {} }
     return next && !(next.provider === chatModel.provider && next.id === chatModel.id) ? next : null;
   };

@@ -274,12 +274,10 @@ export function markSticky(sessionKey, m, ms = STICKY_MS) {
 
 // 2026-11-30：会话**明确选了智能路由**（forceAuto）时不再被"显式默认模型"短路——以前 settings.json
 // 里有 defaultModel 就永远直返它，微信等 auto 会话其实从没路由过，默认模型欠费后每条都先撞 402。
-// 默认模型冷却中（402/429 等）也不再硬塞给它，交给 pickFallbackDefault 绕开。
+// 默认模型冷却中（402/429 等）也不再硬塞给它，直接交给智能路由接班（用户定：默认 402 自动接智能）。
 export function routeForAuto(text, sessionKey, { forceAuto = false } = {}) {
-  if (_configModel && !forceAuto) {
-    const def = _getDefaultModel();
-    if (!isModelBlocked(def)) return { model: def, level: "simple", score: 0, reasons: ["显式默认模型"], auto: false };
-    return { model: pickFallbackDefault(), level: "simple", score: 0, reasons: ["默认模型冷却中，换兜底"], auto: false };
+  if (_configModel && !forceAuto && !isModelBlocked(_getDefaultModel())) {
+    return { model: _getDefaultModel(), level: "simple", score: 0, reasons: ["显式默认模型"], auto: false };
   }
   const cl = classifyTaskComplexity(text);
   if (process.env.PI_AUTO_ROUTE === "0") {
