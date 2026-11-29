@@ -189,3 +189,16 @@ test("兜底链不会落到 agnes 的视频/图像模型（模型清单里它们
     assert.ok(!/video|image/.test(pickFallbackExcluding(excl).id));
   } finally { pool = saved; resetModelHealth(); }
 });
+
+// 2026-11-30：settings.json 有默认模型时，auto 会话（微信默认就是 auto）以前被直接短路到默认模型，
+// 默认模型欠费 402 后每条都先撞一次。会话明确选 auto 要真路由；非 auto 时默认模型冷却也要绕开。
+test("显式默认模型：auto 会话照样智能路由，默认模型冷却时绕开", async () => {
+  const r2 = await import("../../engine/model/router.mjs?cfg=" + Date.now());
+  const ds = { provider: "deepseek", id: "deepseek-flash" };
+  const list = [ds, ...makePool()];
+  r2.initModelRouter({ getModelList: () => list, getDefaultModel: () => ds, configModel: "deepseek/deepseek-flash" });
+  assert.equal(r2.routeForAuto("你好").model.id, "deepseek-flash", "非 auto 会话仍用显式默认");
+  assert.equal(r2.routeForAuto("你好", "s", { forceAuto: true }).model.provider, "agnes", "auto 会话走路由");
+  r2.markModelBlocked(ds, { reason: "HTTP 402 Insufficient Balance" });
+  assert.notEqual(r2.routeForAuto("你好").model.id, "deepseek-flash", "默认模型冷却中不再硬用");
+});

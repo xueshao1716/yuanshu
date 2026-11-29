@@ -9,7 +9,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { json, readBody } from "./http-utils.mjs";
-import { markModelBlocked, isAuthErrorStatus, isChannelLevelError, pickFallbackDefault, pickFallbackExcluding, pickBudgetDowngrade, routeProCandidate, routeForAuto } from "./model/router.mjs";
+import { markModelBlocked, isAuthErrorStatus, isChannelLevelError, pickFallbackDefault, pickFallbackExcluding, pickBudgetDowngrade, routeProCandidate, routeForAuto, isAutoModel } from "./model/router.mjs";
 import { classifyAnomaly, recordReply, lastAssistantReply } from "./output-guard.mjs";
 import { settleTurnMemory } from "./memory/autostore.mjs";
 import { clampOutputTokens, escalateOutputTokens, maxTokensFieldOf, declaredContextWindow, OUTPUT_TOKEN_FALLBACK } from "./output-budget.mjs";
@@ -1176,7 +1176,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     const _auth = _readJsonFile(_authPath);
     if (modelOverride && _auth[modelOverride.provider]?.key) chatModel = modelOverride;
     else {
-      const auto = routeForAuto(message, sessionId);
+      const auto = routeForAuto(message, sessionId, { forceAuto: isAutoModel(entry?.modelKey) });
       if (auto?.model) chatModel = auto.model;
     }
   } catch {}
