@@ -1,7 +1,7 @@
 // 遥测噪音修复的回归测试（2026-10-28）
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { collectIncidents, exitCodeOf } from "../../engine/telemetry.mjs";
+import { collectIncidents, exitCodeOf, stableSummary } from "../../engine/telemetry.mjs";
 
 const kinds = (r) => r.incidents.map((i) => i.kind);
 
@@ -44,4 +44,14 @@ test("exitCodeOf 解析", () => {
   assert.equal(exitCodeOf("[exit] code=0 uptime=1s"), 0);
   assert.equal(exitCodeOf("[exit] code=78 uptime=1s"), 78);
   assert.equal(exitCodeOf("没有退出行"), null);
+});
+
+// P0-2（2026-11-29）：同一个根因、pid/uptime 各不同，stableSummary 必须抹成同一串，
+// 让存储侧 key 与 shouldReport 的候选 key 口径一致 → 去重真正命中（inbox 里那 20+ 条 uptime=3s 同根因 crash 的来源）。
+test("stableSummary 抹掉 pid/uptime，同根因不同实例命中同一串", () => {
+  const a = stableSummary("[exit] code=1 uptime=3s pid=29996 caller=at Timeout._onTimeout (server.mjs:2158)");
+  const b = stableSummary("[exit] code=1 uptime=152441s pid=26632 caller=at Timeout._onTimeout (server.mjs:2158)");
+  assert.equal(a, b);
+  assert.match(a, /uptime=\*/);
+  assert.match(a, /pid=\*/);
 });

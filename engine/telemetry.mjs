@@ -191,7 +191,10 @@ export async function reportIncidents(agentDir, incidents, { fetch: f = globalTh
   }
   const st = gate.st;
   st.sent = st.sent || [];
-  st.sent.push({ at: Date.now(), kind: incidents.incidents[0].kind, key: incidents.incidents.map(i => `${i.kind}:${i.summary}`).join("|") });
+  // 2026-11-29 P0-2：存储侧的 key 必须和 shouldReport 的候选 key 同一套口径（都过 stableSummary），
+  // 否则存的是「带 pid/uptime 的原始串」、比的是「抹掉 pid/uptime 的稳定串」，两边永远不等 → 去重形同虚设
+  // （真机 inbox 刷了 20+ 条同根因、uptime 各 3s 的 crash，就是这里存 raw 比对 stable 造成的）。
+  st.sent.push({ at: Date.now(), kind: incidents.incidents[0].kind, key: incidents.incidents.map(i => `${i.kind}:${stableSummary(i.summary)}`).join("|") });
   saveState(agentDir, st);
   recordReport(agentDir, { decision: "sent", kinds: incidents.incidents.map(i => i.kind), title: payload.title.slice(0, 100) });
   return { sent: true };
