@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   Activity, Bot, Film, BrainCircuit, ClipboardCheck, Cpu, Factory, FolderKanban, GitCompare,
   Globe2, LayoutDashboard, LayoutGrid, UserRound, MonitorCog, PackageCheck, Layers, Palette, PanelRight, ShieldCheck, Sparkles, Workflow,
-  TerminalSquare, X, Download, Target,
+  TerminalSquare, X, Download, Target, ListTodo,
 } from 'lucide-react'
 import ProfileManager from '../onboarding/ProfileManager'
 import { APK_AVAILABLE_EVENT, APK_SHOW_EVENT, availableApk } from './AppUpdateNotice'
@@ -17,6 +17,8 @@ export type UtilityPanelKey = 'workspace' | 'deliveries' | 'terminal' | 'activit
 const MORE_ROUTES: { route: Route; icon: typeof Sparkles; label: string }[] = [
   { route: 'soul', icon: Sparkles, label: ROUTE_LABELS.soul },
   { route: 'goals', icon: Target, label: ROUTE_LABELS.goals },
+  { route: 'followups', icon: ListTodo, label: ROUTE_LABELS.followups },
+  { route: 'aboutme', icon: UserRound, label: ROUTE_LABELS.aboutme },
   { route: 'grants', icon: ShieldCheck, label: ROUTE_LABELS.grants },
   { route: 'tv', icon: Film, label: ROUTE_LABELS.tv },
   { route: 'board', icon: LayoutDashboard, label: ROUTE_LABELS.board },

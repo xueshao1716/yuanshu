@@ -69,6 +69,7 @@ import { recordFromTurn, retryFromToolEvents } from "./praise-ledger.mjs";
 import { CHANGE_TOOLS } from "./delivery-gate.mjs";
 import { readActivityRhythm } from "./activity-rhythm.mjs";
 import { pendingPromiseText } from "./promises.mjs";
+import { followupPromptText } from "./followups.mjs";
 import { dayDigestNote } from "./day-digest.mjs";
 import { stripWechatPreamble, wechatRulesNote } from "./wechat/rules.mjs";
 
@@ -888,6 +889,13 @@ export async function initEngine() {
       name: "待兑现承诺",
       section: "memory",
       contribute: (ctx) => pendingPromiseText(ctx?.cwd, { now: ctx?.now }),
+    });
+    // 2026-11-29 帮你跟进：到点了的用户待办（不是她的承诺），用户回应提醒时能接上
+    await registerPromptSection(nextGateway.registry, {
+      id: "yuanshu:prompt:followups",
+      name: "帮你跟进",
+      section: "memory",
+      contribute: (ctx) => followupPromptText(ctx?.cwd, { now: ctx?.now }),
     });
     // 2026-11-16：这句话提到哪天（昨天/11月8日/11-08），就把那天的每日摘要给本轮记忆段
     await registerPromptSection(nextGateway.registry, {

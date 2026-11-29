@@ -21,7 +21,7 @@ const row = (trigger, ms, extra = {}) => ({
   topic: extra.topic || trigger, textId: "", replied: false, ...extra,
 });
 
-test("触发表：6 类齐全，priority / cooldown 就是曦那张表，每类 3-4 句变体", () => {
+test("触发表：8 类齐全，priority / cooldown 就是曦那张表，每类 3-4 句变体", () => {
   const table = Object.fromEntries(Object.entries(TRIGGERS).map(([k, v]) => [k, { p: v.priority, h: v.cooldownMs / HOUR }]));
   assert.deepEqual(table, {
     mood_dip: { p: 85, h: 4 },
@@ -30,6 +30,8 @@ test("触发表：6 类齐全，priority / cooldown 就是曦那张表，每类 
     long_silence: { p: 70, h: 4 },
     positive_vibe: { p: 60, h: 3 },
     open_loop: { p: 72, h: 6 },
+    followup: { p: 66, h: 20 },
+    supply_low: { p: 64, h: 20 },
   });
   for (const [k, v] of Object.entries(TRIGGERS)) {
     assert.ok(v.variants.length >= 3 && v.variants.length <= 4, `${k} 应该有 3-4 句变体，实际 ${v.variants.length}`);

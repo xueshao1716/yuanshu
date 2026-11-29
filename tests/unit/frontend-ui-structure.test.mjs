@@ -103,7 +103,8 @@ test('更多菜单承载设置路由和辅助面板，并提供可访问状态',
     assert.ok(menu.includes(`route: '${route}'`), `更多菜单缺少 ${route} 路由`)
   }
   // 2026-11-19：账号管理挪到标题栏；技能商店并入能力（页内分区）→ 15 个页面
-  assert.equal((menu.match(/route: '/g) || []).length, 15, '更多菜单应为 15 个页面')
+  // 2026-11-29：加目标、跟进、关于你 → 18 个页面
+  assert.equal((menu.match(/route: '/g) || []).length, 18, '更多菜单应为 18 个页面')
   assert.ok(!menu.includes("route: 'plugins'"), '技能商店已并入能力，不再单列')
   for (const route of ['canvas', 'autopatch', 'agents']) assert.ok(menu.includes(`route: '${route}'`), `更多菜单缺少 ${route}`)
   assert.ok(menu.includes('aria-label="账号管理"'), '账号管理入口必须保留（在标题栏）')

@@ -100,6 +100,23 @@ export const TRIGGERS = Object.freeze({
       "「{title}」还开着，等你一句话就能推进",
     ]),
   }),
+  // 2026-11-29 帮你跟进（engine/followups.mjs）：用户自己说过要办的事 / 快用完的东西
+  followup: Object.freeze({
+    priority: 66, cooldownMs: 20 * HOUR, urgency: "high", label: "帮你跟进",
+    variants: Object.freeze([
+      "你之前说要「{title}」，办了吗？",
+      "提醒一下：「{title}」，需要我搭把手吗？",
+      "「{title}」这事还记着吗？办完了跟我说一声",
+    ]),
+  }),
+  supply_low: Object.freeze({
+    priority: 64, cooldownMs: 20 * HOUR, urgency: "high", label: "快用完了",
+    variants: Object.freeze([
+      "{title}，要补吗？",
+      "{title}，要不要顺手下单？",
+      "{title}，记得补货",
+    ]),
+  }),
 });
 
 const URGENCY_RANK = { high: 3, medium: 2, low: 1 };

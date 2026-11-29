@@ -90,7 +90,7 @@ export function parseInsights(text) {
 
 export function buildInsightPrompt(goal, { facts = "", today = "" } = {}) {
   const done = (goal.log || []).slice(-8).map(l => `- ${String(l.at).slice(0, 10)} ${l.text}`).join("\n") || "（还没有记录）";
-  const skipped = (goal.insights || []).filter(i => i.status === "skipped").slice(-5).map(i => `- ${i.problem}`).join("\n");
+  const skipped = (goal.insights || []).filter(i => i.status === "skipped").slice(-15).map(i => `- ${i.problem}`).join("\n");
   return [
     `你是小语，用户的长期助手。今天是 ${today}。用户设了一个长期目标，请围绕它做今天的一轮复盘，找出此刻最值得推进的 1–3 个点。`,
     ``,

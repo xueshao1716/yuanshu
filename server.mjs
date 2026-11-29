@@ -174,7 +174,10 @@ import { installSkill, validateSkillMd, listAuthoredSkills, buildAuthorPrompt } 
 import { replayFromDisk, estimateAction, buildHistory } from "./engine/anticipation.mjs";
 import { recordPush, recordReaction, reactionStats, shouldThrottle, markRecentActivity, expirePushes } from "./engine/notice-reactions.mjs";
 // 2026-11-09 三档主动触达：主动推送台账（「连续 3 条没回复暂停」的恢复开关接在用户动作上）
-import { markOutreachReplied } from "./engine/proactive-journal.mjs";
+import { markOutreachReplied, readOutreach, recordOutreach } from "./engine/proactive-journal.mjs";
+import { decide as proactiveDecide } from "./engine/proactive-policy.mjs";
+import { readAboutMe, editAboutBlock } from "./engine/about-me.mjs";
+import { readFollowups, writeFollowups, addTodo, recordSupply, resolveFollowup, unmute as unmuteFollowup, dueFollowups, markAsked, quietStale, pushCandidate, publicFollowups, followupPromptText, parseDue, FOLLOWUP_TOOL_SCHEMA, followupExecutors } from "./engine/followups.mjs";
 import { describeFailure } from "./engine/failure-note.mjs";
 import { distillTurn, distillCandidates } from "./engine/memory/distill.mjs";
 import { runForgetCycle } from "./engine/memory/forget.mjs";
@@ -1578,6 +1581,7 @@ const UNIFIED_TOOLS = [
   ...TODO_TOOL_SCHEMAS,
   PLAN_FILES_SCHEMA,
   ...PROMISE_TOOL_SCHEMAS,
+  FOLLOWUP_TOOL_SCHEMA,
   MUSIC_TOOL_SCHEMA,
   DELEGATE_EXTERNAL_TOOL,
   CANVAS_TOOL_SCHEMA,
@@ -1808,6 +1812,8 @@ const extraToolExecutors = {
     ...planFilesExtraExecutors(),
     // 承诺销账：用户说"不用了"时模型要能立刻销账，否则账只能一直挂着当待办（2026-10-18）
     ...promiseExtraExecutors(WS_ROOT),
+    // 帮你跟进：用户说「交了 / 不用了」时她能记下；「帮我记着…」她能加（2026-11-29）
+    ...followupExecutors(WS_ROOT),
     // 对话里听歌：免费源搜索（Deezer → iTunes），只给 30 秒试听直链（2026-10-18）
     ...musicExtraExecutors(),
     // 画布：让模型能自己搭节点链（读/建/连/改），前端画布与它共享同一份文档（2026-10-18）
@@ -3391,6 +3397,16 @@ async function handleChat(req, res, body) {
       if (owed) {
         await entry.agent?.sendCustomMessage?.(
           { customType: "context", content: [{ type: "text", text: owed }] },
+          { deliverAs: "nextTurn" }
+        );
+      }
+    } catch {}
+    // 帮你跟进：到点了的用户待办，用户回应提醒时她能接上并记下（2026-11-29）
+    try {
+      const fu = followupPromptText(CONFIG.cwd, { now: new Date() });
+      if (fu) {
+        await entry.agent?.sendCustomMessage?.(
+          { customType: "context", content: [{ type: "text", text: fu }] },
           { deliverAs: "nextTurn" }
         );
       }
@@ -8186,6 +8202,56 @@ const boardApi = createBoardApi({
     } catch (e) { goalLoopErr(res, e) }
   }]);
 
+  // 2026-11-29 帮你跟进（engine/followups.mjs）：用户自己说过要办的事 + 快用完的东西
+  const followupErr = (res, e) => json(res, e?.status || 500, { error: String(e?.message || e).slice(0, 200) });
+  API_ROUTES.push(["GET", "/api/followups", async (res) => {
+    json(res, 200, publicFollowups(readFollowups(WS_ROOT)));
+  }]);
+  API_ROUTES.push(["POST", "/api/followups", async (res, req) => {
+    try {
+      const b = await readBody(req);
+      const due = b?.due ? new Date(b.due) : parseDue(b?.when || b?.text || "");
+      const r = addTodo(readFollowups(WS_ROOT), { text: b?.text, due: due && !Number.isNaN(due.getTime()) ? due.toISOString() : "", source: "manual" });
+      if (!r.added) return json(res, 409, { error: r.reason === "muted" ? "这件事在「别再提」清单里，先移出来" : "已经在跟进了" });
+      writeFollowups(WS_ROOT, r.data);
+      json(res, 200, { ok: true, item: r.added });
+    } catch (e) { followupErr(res, e) }
+  }]);
+  API_ROUTES.push(["POST", "/api/followups/supply", async (res, req) => {
+    try {
+      const b = await readBody(req);
+      const r = recordSupply(readFollowups(WS_ROOT), { name: b?.name, unit: b?.unit, days: Number(b?.days) || null });
+      if (r.reason === "muted") return json(res, 409, { error: "这个在「别再提」清单里，先移出来" });
+      writeFollowups(WS_ROOT, r.data);
+      json(res, 200, { ok: true, item: r.added, estimate: r.estimate });
+    } catch (e) { followupErr(res, e) }
+  }]);
+  API_ROUTES.push(["POST", "/api/followups/unmute", async (res, req) => {
+    const b = await readBody(req);
+    writeFollowups(WS_ROOT, unmuteFollowup(readFollowups(WS_ROOT), String(b?.key || "")));
+    json(res, 200, { ok: true });
+  }]);
+  API_ROUTES.push(["POST", /^\/api\/followups\/([^/]+)$/, async (res, req, _url, m) => {
+    try {
+      const b = await readBody(req);
+      const r = resolveFollowup(readFollowups(WS_ROOT), m[1], { action: b?.action, days: b?.days });
+      writeFollowups(WS_ROOT, r.data);
+      json(res, 200, { ok: true, item: r.item });
+    } catch (e) { followupErr(res, e) }
+  }]);
+
+  // 2026-11-29「关于你」（engine/about-me.mjs）：关系记忆 / 纠正记忆 / 固定约定按段查看、改、删
+  API_ROUTES.push(["GET", "/api/about-me", async (res) => {
+    json(res, 200, { sources: readAboutMe(WS_ROOT) });
+  }]);
+  API_ROUTES.push(["POST", "/api/about-me/edit", async (res, req) => {
+    try {
+      const b = await readBody(req, 1);
+      editAboutBlock(WS_ROOT, b?.id, { body: b?.delete ? null : String(b?.body ?? ""), heading: b?.heading ?? null });
+      json(res, 200, { ok: true, sources: readAboutMe(WS_ROOT) });
+    } catch (e) { json(res, e?.status || 500, { error: String(e?.message || e).slice(0, 200) }) }
+  }]);
+
   // 2026-10-22 守护形态：Windows 服务优先，计划任务回退；系统页据此显示状态与操作。
   API_ROUTES.push(["GET", "/api/service/status", async (res) => {
     try {
@@ -9557,6 +9623,29 @@ try {
     setTimeout(goalLoop, 60 * 60_000).unref?.();
   };
   setTimeout(goalLoop, 5 * 60_000).unref?.();
+} catch {}
+
+// 帮你跟进到点提醒（2026-11-29）：每 30 分钟看一次，一次最多推一条；
+// 推不推交给主动推送策略（死夜 / 免打扰 / 连续没回 / 同话题冷却），问满 2 次没动静就搁置。
+try {
+  const followupSweep = async () => {
+    try {
+      let data = readFollowups(WS_ROOT);
+      const q = quietStale(data);
+      if (q.quieted) { data = q.data; writeFollowups(WS_ROOT, data); console.log(`[跟进] ${q.quieted} 条问了两次没回，搁置`); }
+      const now = Date.now();
+      for (const item of dueFollowups(data).slice(0, 5)) {
+        const decision = proactiveDecide({ now, candidates: [pushCandidate(item)], state: { recent: readOutreach(WS_ROOT), quietHours: isQuietHours(now), wsRoot: WS_ROOT } });
+        if (decision.action !== "send") continue;
+        await notifier.notify({ kind: "followup", title: "元枢 · 帮你跟进", body: decision.text, key: `followup:${item.id}`, toWechat: true });
+        recordOutreach(WS_ROOT, { at: now, trigger: pushCandidate(item).trigger, priority: decision.priority, urgency: decision.urgency, topic: pushCandidate(item).topic, text: decision.text, textId: decision.textId || "", channel: "notify", kind: "followup" });
+        writeFollowups(WS_ROOT, markAsked(readFollowups(WS_ROOT), item.id));
+        break;
+      }
+    } catch (e) { console.log(`[跟进] 定时轮出错：${String(e?.message || e).slice(0, 120)}`) }
+    setTimeout(followupSweep, 30 * 60_000).unref?.();
+  };
+  setTimeout(followupSweep, 4 * 60_000).unref?.();
 } catch {}
 
 try {

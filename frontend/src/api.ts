@@ -1337,6 +1337,36 @@ export const GoalLoopApi = {
     api<{ ok: boolean; goal: LoopGoal; prompt: string }>(`${goalPath(id)}/insights/${encodeURIComponent(insightId)}`, { method: 'POST', body: { action, optionId } }),
 }
 
+// ── 帮你跟进（2026-11-29）：用户自己说过要办的事 + 快用完的东西 ──
+export type FollowupItem = {
+  id: string; kind: 'todo' | 'supply'; supply?: string; text: string; at: string; due: string
+  status: 'pending' | 'done' | 'dropped' | 'quiet'; asks: number; lastAskAt: string; snoozeUntil: string
+  askAt: string; overdue: boolean; source?: string; closedAt?: string
+}
+export type SupplyInfo = { name: string; unit: string; lastStart: string; starts: number; days: number | null; explicit: boolean }
+export type MutedTopic = { key: string; text: string; at: string }
+export const FollowupApi = {
+  list: () => api<{ open: FollowupItem[]; closed: FollowupItem[]; supplies: SupplyInfo[]; muted: MutedTopic[] }>('/api/followups'),
+  add: (text: string) => api<{ ok: boolean; item: FollowupItem }>('/api/followups', { method: 'POST', body: { text } }),
+  supply: (name: string, days?: number) => api<{ ok: boolean; item: FollowupItem | null; estimate: number | null }>('/api/followups/supply', { method: 'POST', body: { name, days } }),
+  resolve: (id: string, action: 'done' | 'drop' | 'mute' | 'snooze' | 'reopen', days?: number) =>
+    api<{ ok: boolean; item: FollowupItem }>(`/api/followups/${encodeURIComponent(id)}`, { method: 'POST', body: { action, days } }),
+  unmute: (key: string) => api<{ ok: boolean }>('/api/followups/unmute', { method: 'POST', body: { key } }),
+}
+
+// ── 关于你（2026-11-29）：关系记忆 / 纠正记忆 / 固定约定，按段看、改、删 ──
+export type AboutBlock = { id: string; heading: string; level: number; body: string }
+export type AboutSource = { key: 'relation' | 'correction' | 'fixed'; label: string; file: string; blocks: AboutBlock[] }
+export const AboutMeApi = {
+  get: () => api<{ sources: AboutSource[] }>('/api/about-me'),
+  edit: (id: string, body: string, heading?: string) => api<{ ok: boolean; sources: AboutSource[] }>('/api/about-me/edit', { method: 'POST', body: { id, body, heading } }),
+  remove: (id: string) => api<{ ok: boolean; sources: AboutSource[] }>('/api/about-me/edit', { method: 'POST', body: { id, delete: true } }),
+  // 记忆库（sqlite）里的偏好 / 事实：沿用 /api/memory 的增删改
+  facts: (type: 'preference' | 'fact') => api<{ total: number; items: { id: string; summary: string; memory_type: string; updated_at: number; importance_score: number }[] }>(`/api/memory?memory_type=${type}&limit=50&view=recent`),
+  editFact: (id: string, summary: string) => api<any>(`/api/memory/${encodeURIComponent(id)}`, { method: 'PATCH', body: { summary } }),
+  removeFact: (id: string) => api<any>(`/api/memory/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+}
+
 // ── 后台作业池（2026-10-23）──
 export type BackgroundJob = {
   id: string

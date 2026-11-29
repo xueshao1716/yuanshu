@@ -13,6 +13,7 @@ import fs from "node:fs";
 import { extractText } from "./session/utils.mjs";
 import { extractPromises, recordPromises } from "./promises.mjs";
 import { settleRecall } from "./recall-journal.mjs";
+import { readFollowups, writeFollowups, absorbTurn } from "./followups.mjs";
 
 /**
  * 只读**本轮新追加**的那段字节里的最后一条助手回复。
@@ -106,6 +107,14 @@ export async function settleTurnMemory({
     }
     const detail = matchRelation(message);
     if (detail) mem.saveRelation(wsRoot, { aspect: "用户透露", detail });
+    // 帮你跟进（2026-11-29）：用户自己说的「明天要交房租」「开了一袋猫粮」
+    try {
+      const r = absorbTurn(readFollowups(wsRoot), { message, sessionId }, now());
+      if (r.added.length || r.supply) {
+        writeFollowups(wsRoot, r.data);
+        if (r.added.length) log(`[跟进] 新增 ${r.added.length} 条：${r.added.map(i => i.text).join("；")}`);
+      }
+    } catch {}
     // 进化快照：每 20 轮存一份（计数跨引擎共享同一份 .tick，所以是"合计 20 轮"）
     mem.tickSnapshot(wsRoot, 20);
     return { settled: true, added };

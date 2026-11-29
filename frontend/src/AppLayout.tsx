@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react'
-import { Bot, Puzzle, Film, MessagesSquare, BrainCircuit, Images, Clock4, Download, LayoutGrid, LayoutDashboard, Settings2, FolderClosed, PanelLeftOpen, Sparkles, Factory, MonitorCog, Cpu, Palette, Database, GitCompare, LogOut, Ellipsis, Globe2, ShieldCheck, Workflow, PenLine, LayoutTemplate, UserRound, Plug, Network, Activity, Target } from 'lucide-react'
+import { Bot, Puzzle, Film, MessagesSquare, BrainCircuit, Images, Clock4, Download, LayoutGrid, LayoutDashboard, Settings2, FolderClosed, PanelLeftOpen, Sparkles, Factory, MonitorCog, Cpu, Palette, Database, GitCompare, LogOut, Ellipsis, Globe2, ShieldCheck, Workflow, PenLine, LayoutTemplate, UserRound, Plug, Network, Activity, Target, ListTodo } from 'lucide-react'
 import { useApp } from './store'
 import { useIsMobile } from './hooks/useIsMobile'
 import { useHashRoute, PageErrorBoundary, type Route } from './hooks/useHashRoute'
@@ -45,6 +45,8 @@ const GatewayPage = lazy(() => import('./pages/Gateway'))
 const GrantsPage = lazy(() => import('./pages/Grants'))
 // 2026-11-29：目标页——长期目标的完整时间线（每轮想了什么、选了哪个方案、跳过了什么）
 const GoalsPage = lazy(() => import('./pages/Goals'))
+const FollowupsPage = lazy(() => import('./pages/Followups'))
+const AboutMePage = lazy(() => import('./pages/AboutMe'))
 const TvPage = lazy(() => import('./pages/Tv'))
 const ThemesPage = lazy(() => import('./pages/Themes'))
 const WorkshopPage = lazy(() => import('./pages/Workshop'))
@@ -100,6 +102,8 @@ type PageRoute = {
 const PAGE_ROUTES: PageRoute[] = [
   { route: 'soul', icon: Sparkles, label: ROUTE_LABELS.soul, Page: SoulPage },
   { route: 'goals', icon: Target, label: ROUTE_LABELS.goals, Page: GoalsPage },
+  { route: 'followups', icon: ListTodo, label: ROUTE_LABELS.followups, Page: FollowupsPage },
+  { route: 'aboutme', icon: UserRound, label: ROUTE_LABELS.aboutme, Page: AboutMePage },
   { route: 'grants', icon: ShieldCheck, label: ROUTE_LABELS.grants, Page: GrantsPage },
   { route: 'tv', icon: Film, label: ROUTE_LABELS.tv, Page: TvPage },
   { route: 'board', icon: LayoutDashboard, label: ROUTE_LABELS.board, Page: BoardPage },

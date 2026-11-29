@@ -36,3 +36,16 @@ test('notif_reply 需要 key 和 text，原样下发给手机', async () => {
   assert.match(validate('key', { key: 'power' }), /key 只能是/);
   assert.match(PHONE_TOOL_SCHEMA.function.description, /notif_reply/);
 });
+
+test('sms_draft：翻译成 SENDTO intent 链接，内容编码，号码只留数字和 +', async () => {
+  assert.match(validate('sms_draft', { number: '10086' }), /text/);
+  const hub = fakeHub(() => ({ ok: true }));
+  const r = await phoneTool(hub, { action: 'sms_draft', number: '+86 138-0000-0000', text: '晚上 7 点到；别等#我' });
+  assert.equal(hub.sent[0].action, 'open_url');
+  const url = hub.sent[0].args.url;
+  assert.match(url, /^intent:smsto:\+8613800000000#Intent;action=android\.intent\.action\.SENDTO;S\.sms_body=/);
+  assert.ok(url.endsWith(';end'));
+  assert.equal(decodeURIComponent(url.match(/S\.sms_body=([^;]*);end$/)[1]), '晚上 7 点到；别等#我');
+  assert.match(r.text, /自己点发送/);
+  assert.match(PHONE_TOOL_SCHEMA.function.description, /系统能力办的事一律直接用/);
+});
