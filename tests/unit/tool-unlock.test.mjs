@@ -55,3 +55,29 @@ test("全部取回后不再附 request_tool 和目录；没有会话就不提供
 test("request_tool 本身按只读算，不要求更高沙箱档", () => {
   assert.equal(toolSandboxNeed("request_tool", {}), "read-only");
 });
+
+// 2026-12-02：MCP 按服务分组列目录，报服务名整组取回
+const M = (name, srv, viaField = true) => ({ ...T(name, `[MCP:${srv}] ${name} 用途`), ...(viaField ? { _mcpServer: srv } : {}) });
+const MCP_ALL = [T("read"), T("bash"), M("mcp_Screenshot", "windows-mcp"), M("mcp_Click", "windows-mcp", false), M("mcp_inspect_x", "rea"), T("mcp_orphan")];
+
+test("目录按 MCP 服务分组；认不出服务的仍只报个数", () => {
+  _resetToolUnlock();
+  const { catalog } = composeTools(MCP_ALL, filterToolsByTier(MCP_ALL, { tooling: 0.5 }), "g1");
+  assert.match(catalog, /MCP 服务 windows-mcp（2 个）：Screenshot、Click/);
+  assert.match(catalog, /MCP 服务 rea（1 个）：inspect_x/);
+  assert.match(catalog, /另有 1 个 MCP/);
+});
+
+test("报服务名（不分大小写）整组取回，取回后目录里那一行消失", () => {
+  _resetToolUnlock();
+  const kept1 = filterToolsByTier(MCP_ALL, { tooling: 0.5 });
+  composeTools(MCP_ALL, kept1, "g1");
+  const r = requestToolExec({ names: ["Windows-MCP"] }, { sessionId: "g1" });
+  assert.equal(r.isError, false);
+  assert.match(r.text, /windows-mcp 的 2 个工具/);
+  const after = composeTools(MCP_ALL, kept1, "g1");
+  assert.ok(names(after.tools).includes("mcp_Screenshot") && names(after.tools).includes("mcp_Click"));
+  assert.doesNotMatch(after.catalog, /windows-mcp/);
+  assert.match(after.catalog, /rea（1 个）/);
+  assert.equal(requestToolExec({ names: ["nosuch-mcp"] }, { sessionId: "g1" }).isError, true);
+});

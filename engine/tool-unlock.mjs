@@ -15,11 +15,11 @@ export const REQUEST_TOOL = {
   type: 'function',
   function: {
     name: REQUEST_TOOL_NAME,
-    description: '取回被收起的工具。系统提示里【收起的工具】列出了名字和用途；这一轮要用其中某个时，先调本工具点名，下一步它就出现在工具表里（本会话一直保留）。不要为了"以防万一"取回。',
+    description: '取回被收起的工具。系统提示里【收起的工具】列出了名字和用途，MCP 工具按服务分组；这一轮要用时先调本工具点名（工具名，或 MCP 服务名 = 取回整组），下一步它就出现在工具表里（本会话一直保留）。不要为了"以防万一"取回。',
     parameters: {
       type: 'object',
       properties: {
-        names: { type: 'array', items: { type: 'string' }, description: '要取回的工具名，最多 5 个' },
+        names: { type: 'array', items: { type: 'string' }, description: '要取回的工具名或 MCP 服务名（如 windows-mcp），最多 5 个' },
         reason: { type: 'string', description: '一句话：这一轮为什么要用它' },
       },
       required: ['names'],
@@ -33,7 +33,7 @@ const state = new Map();
 function slot(key) {
   let s = state.get(key);
   if (!s) {
-    s = { offered: new Set(), unlocked: new Set(), at: Date.now() };
+    s = { offered: new Set(), unlocked: new Set(), groups: new Map(), at: Date.now() };
     state.set(key, s);
     if (state.size > MAX_SESSIONS) {
       const cutoff = Date.now() - TTL_MS;
@@ -46,6 +46,9 @@ function slot(key) {
 
 const nameOf = (t) => t?.function?.name || t?.name || '';
 const firstSentence = (d) => String(d || '').split(/[。\n]/)[0].slice(0, 60);
+// 2026-12-02：MCP 工具属于哪个服务（mcp-client 的 _mcpServer，或描述前缀 [MCP:服务名]）
+export const mcpServerOf = (t) => String(t?._mcpServer || (String(t?.function?.description || t?.description || '').match(/^\[MCP:([^\]]+)\]/) || [])[1] || '').trim();
+const MAX_GROUP_SAMPLES = 8;
 
 /**
  * 组装这一步真正下发的工具表。
@@ -61,16 +64,32 @@ export function composeTools(all, kept, key) {
   if (!hidden.length) return { tools: kept, catalog: '' };
   const s = slot(key);
   s.offered = new Set(hidden.map(nameOf));
+  s.groups = new Map();
+  for (const t of hidden) {
+    const srv = nameOf(t).startsWith('mcp_') ? mcpServerOf(t) : '';
+    if (!srv) continue;
+    if (!s.groups.has(srv)) s.groups.set(srv, []);
+    s.groups.get(srv).push(nameOf(t));
+  }
   const back = hidden.filter((t) => s.unlocked.has(nameOf(t)));
   const still = hidden.filter((t) => !s.unlocked.has(nameOf(t)));
   const tools = [...kept, ...back];
   if (!still.length) return { tools, catalog: '' };
   tools.push(REQUEST_TOOL);
-  // MCP / 工具包类数量大，只报个数，免得目录本身又变成一大段
+  // MCP 按服务一行（个数 + 部分工具名），点服务名整组取回；工具包和认不出服务的 MCP 只报个数
   const named = still.filter((t) => !/^(mcp_|tp_)/.test(nameOf(t)));
-  const bulk = still.length - named.length;
-  const lines = named.map((t) => `${nameOf(t)}：${firstSentence(t.function?.description || t.description)}`);
-  const catalog = `【收起的工具】下面这些这轮没放进工具表，要用就先调 request_tool 点名取回：\n${lines.join('\n')}${bulk ? `\n（另有 ${bulk} 个 MCP/工具包工具，名字以 mcp_ / tp_ 开头）` : ''}`;
+  const groupLines = [];
+  let grouped = 0;
+  for (const [srv, list] of s.groups) {
+    const left = list.filter((n) => !s.unlocked.has(n));
+    if (!left.length) continue;
+    grouped += left.length;
+    const sample = left.slice(0, MAX_GROUP_SAMPLES).map((n) => n.slice(4)).join('、');
+    groupLines.push(`MCP 服务 ${srv}（${left.length} 个）：${sample}${left.length > MAX_GROUP_SAMPLES ? '…' : ''}`);
+  }
+  const bulk = still.length - named.length - grouped;
+  const lines = [...named.map((t) => `${nameOf(t)}：${firstSentence(t.function?.description || t.description)}`), ...groupLines];
+  const catalog = `【收起的工具】下面这些这轮没放进工具表，要用就先调 request_tool 点名取回${groupLines.length ? '（MCP 写服务名就整组取回）' : ''}：\n${lines.join('\n')}${bulk ? `\n（另有 ${bulk} 个 MCP/工具包工具，名字以 mcp_ / tp_ 开头）` : ''}`;
   return { tools, catalog };
 }
 
@@ -81,12 +100,19 @@ export function requestToolExec(args = {}, ctx = {}) {
   const s = state.get(key);
   const want = (Array.isArray(args.names) ? args.names : [args.names]).map((n) => String(n || '').trim()).filter(Boolean).slice(0, 5);
   if (!want.length) return { text: '请在 names 里写要取回的工具名', isError: true };
-  const ok = [], bad = [];
-  for (const n of want) (s?.offered.has(n) ? ok : bad).push(n);
+  const ok = [], bad = [], shown = [];
+  for (const n of want) {
+    if (s?.offered.has(n)) { ok.push(n); shown.push(n); continue; }
+    // 服务名（不分大小写）→ 整组
+    const srv = s ? [...s.groups.keys()].find((k) => k.toLowerCase() === n.toLowerCase()) : '';
+    const list = srv ? s.groups.get(srv).filter((x) => s.offered.has(x)) : [];
+    if (list.length) { ok.push(...list); shown.push(`MCP 服务 ${srv} 的 ${list.length} 个工具`); continue; }
+    bad.push(n);
+  }
   if (s) { for (const n of ok) s.unlocked.add(n); s.at = Date.now(); }
-  if (!ok.length) return { text: `这些不在收起的工具里：${bad.join('、')}。只能取回【收起的工具】列出的`, isError: true };
+  if (!ok.length) return { text: `这些不在收起的工具里：${bad.join('、')}。只能取回【收起的工具】列出的工具名或 MCP 服务名`, isError: true };
   return {
-    text: `已取回：${ok.join('、')}，下一步就能直接调用（本会话保留）。${bad.length ? `没找到：${bad.join('、')}。` : ''}权限、开关和次数限制不变。`,
+    text: `已取回：${shown.join('、')}，下一步就能直接调用（本会话保留）。${bad.length ? `没找到：${bad.join('、')}。` : ''}权限、开关和次数限制不变。`,
     isError: false,
   };
 }
