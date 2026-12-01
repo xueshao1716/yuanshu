@@ -207,6 +207,8 @@ export function createSubagentBackground({
           approveAll: !!record.approveAll,
           ...(record.profile === "worker" ? { abilities: record.abilities || ["写文件", "跑命令"] } : {}),
           pendingRound,
+          // 后台跑：伙伴在聊天/语音时先让路（父会话除外，有上限不会卡死）
+          yieldForeground: true,
           // 关键：这里的 signal 只来自 job-pool（用户取消），**不是**父轮次的 signal——
           // 父轮次结束不该带走后台任务，所以 start() 从不接收调用方的 abort signal。
           signal,

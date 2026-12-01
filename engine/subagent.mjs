@@ -15,6 +15,7 @@ import { redactSecrets } from "./tools/secrets-guard.mjs";
 import { nextSubagentDepth, DEFAULT_MAX_DEPTH } from "./subagent-depth.mjs";
 import fs from "node:fs";
 import path from "node:path";
+import { waitForegroundIdle } from './foreground-gate.mjs';
 import { explicitSubagentInput, subagentBudget, subagentResponseDiagnostics, parseSubagentResult } from './subagent-contract.mjs';
 import {
   configureSubagentTraces,
@@ -296,6 +297,8 @@ export async function spawnSubagent({
   teamId = '',
   member = '',
   wsRoot = '',
+  // 后台子代理传 true：每次调模型前给伙伴正在进行的对话让路（有上限，见 foreground-gate.mjs）
+  yieldForeground = false,
   // 嵌套深度闸门。研究员的工具表里没有任何 delegate_*，派生不出下一层；
   // 闸门保留是为了将来扩工具时不会绕过上限，以及让 depth 在 trace 里可见。
   parentDepth = 0,
@@ -415,7 +418,14 @@ export async function spawnSubagent({
     let needsInput = null;
     diagnostics = subagentBudget(modelDefinition, messages, { longForm, reasoningEffort });
     const { outputBudget } = diagnostics;
-    const ask = (msgs, tools) => adapter.chat(m, msgs, { params: { temperature: 0.3 }, maxTokens: outputBudget,
+    const ask = async (msgs, tools) => {
+      if (yieldForeground) {
+        const w = await waitForegroundIdle({ excludeSessionId: sessionId, signal: combined.signal });
+        if (w.waitedMs > 0) emit(onEvent, "subagent_yield", { id: subagentRunId, waitedMs: w.waitedMs, timedOut: w.timedOut });
+      }
+      return rawAsk(msgs, tools);
+    };
+    const rawAsk = (msgs, tools) => adapter.chat(m, msgs, { params: { temperature: 0.3 }, maxTokens: outputBudget,
       outputCeiling: outputBudget, reasoningEffort: reasoningEffort || 'low', signal: combined.signal, ...(tools ? { tools } : {}) });
     let response;
     let toolCalls = 0;

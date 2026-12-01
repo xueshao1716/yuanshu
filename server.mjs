@@ -172,6 +172,7 @@ import { recordExperience, readExperiences, summarizeExperiences } from "./engin
 import { judgeWithSealed, compareResults } from "./engine/learning/benchmark.mjs";
 import { installSkill, validateSkillMd, listAuthoredSkills, buildAuthorPrompt } from "./engine/learning/skill-author.mjs";
 import { listSkillsWithLocks, setSkillLock } from "./engine/learning/skill-lock.mjs";
+import { setForegroundProbe, isForegroundBusy } from "./engine/foreground-gate.mjs";
 import { listSkillCandidates, getSkillCandidate, updateSkillCandidate, buildDraftMessages, parseDraft } from "./engine/learning/skill-candidates.mjs";
 import { replayFromDisk, estimateAction, buildHistory } from "./engine/anticipation.mjs";
 import { recordPush, recordReaction, reactionStats, shouldThrottle, markRecentActivity, expirePushes } from "./engine/notice-reactions.mjs";
@@ -4084,9 +4085,14 @@ try {
   }
 } catch (e) { console.log('[recover] 残留运行清理跳过:', String(e?.message || e).slice(0, 100)); }
 const learningIntake = createLearningIntake({ wsRoot: WS_ROOT, store: runStore });
+// 统一前台优先：有会话在跑或实时语音中 = 前台忙。后台子代理、知识整理都看这一个口径。
+setForegroundProbe((excludeSessionId) => {
+  for (const [id, entry] of activeSessions) if (entry.busy && id !== excludeSessionId) return true;
+  return voiceAdmission.isActive();
+});
 const knowledgeRuntime = createKnowledgeRuntime({ wsRoot: WS_ROOT, runRoot: RUNS_DIR, runStore,
   catalog: () => modelList, directChat,
-  foregroundBusy: () => [...activeSessions.values()].some(entry => entry.busy) || voiceAdmission.isActive(),
+  foregroundBusy: () => isForegroundBusy(),
 });
 // 2026-10-26：源码仓根（自动补丁与门禁都在这里跑；不是 git 仓就明确拒绝，而不是在安装包里瞎跑）
 const PATCH_REPO = resolveRepoRoot({ dirname: __dirname });
