@@ -204,6 +204,17 @@ export default function Gateway() {
     } catch (e: any) { setLockMsg(`没成功：${e?.message || '接口报错'}`) }
     void skillLocks.mutate()
   }
+  // 2026-12-01：技能整理员——久没用的技能建议归档（零 token），点了才挪，随时能恢复
+  const curator = useSWR('skill-curator', () => api<{ staleDays: number; stale: any[]; archived: any[] }>('/api/learning/skill/curator'))
+  const [curMsg, setCurMsg] = useState('')
+  const curAct = async (action: 'archive' | 'restore', body: any, label: string) => {
+    setCurMsg('处理中…')
+    try {
+      const r: any = await api(`/api/learning/skill/curator/${action}`, { method: 'POST', body })
+      setCurMsg(r?.ok ? `${label} ${r.name}` : `没成功：${r?.error || '未知'}`)
+    } catch (e: any) { setCurMsg(`没成功：${e?.message || '接口报错'}`) }
+    void curator.mutate(); void skillLocks.mutate()
+  }
   const [candOpen, setCandOpen] = useState('')
   const candAct = async (action: 'draft' | 'approve' | 'dismiss', id: string) => {
     setCandMsg(action === 'draft' ? '起草中（调辅助模型）…' : '处理中…')
@@ -792,6 +803,29 @@ export default function Gateway() {
                 ))}
               </div>
               {lockMsg && <p className="mt-1 text-[11px] text-pi-text break-all">{lockMsg}</p>}
+            </details>
+            <details className="border-t border-pi-border-soft pt-3">
+              <summary className="cursor-pointer select-none text-[12px] text-pi-dim2">
+                技能整理（建议归档 {(curator.data?.stale || []).length}，已归档 {(curator.data?.archived || []).length}）：超过 {curator.data?.staleDays ?? 60} 天没用过的技能，锁住的不算
+              </summary>
+              <div className="mt-2 max-h-72 overflow-auto space-y-1">
+                {(curator.data?.stale || []).length === 0 && <p className="text-[11px] text-pi-dim2">没有需要整理的技能。</p>}
+                {(curator.data?.stale || []).map((s: any) => (
+                  <div key={`stale-${s.root}/${s.name}`} className="flex items-center gap-2 text-[12px]">
+                    <span className="min-w-0 flex-1 truncate">{s.name}<span className="text-pi-dim2"> · {s.root} · {s.lastUsedAt ? `${s.idleDays} 天没用` : `建了 ${s.idleDays} 天没用过`}</span></span>
+                    <button type="button" onClick={() => void curAct('archive', { name: s.name, root: s.root }, '已归档')}
+                      className="min-h-7 px-2 rounded-pi-md text-[11px] bg-pi-bg3">归档</button>
+                  </div>
+                ))}
+                {(curator.data?.archived || []).map((a: any) => (
+                  <div key={`arch-${a.root}/${a.id}`} className="flex items-center gap-2 text-[12px]">
+                    <span className="min-w-0 flex-1 truncate text-pi-dim2">📦 {a.name} · {a.root} · {a.archivedOn || ''} 归档</span>
+                    <button type="button" onClick={() => void curAct('restore', { id: a.id, root: a.root }, '已恢复')}
+                      className="min-h-7 px-2 rounded-pi-md text-[11px] bg-pi-bg3">恢复</button>
+                  </div>
+                ))}
+              </div>
+              {curMsg && <p className="mt-1 text-[11px] text-pi-text break-all">{curMsg}</p>}
             </details>
           </section>
           <section className="panel space-y-3">

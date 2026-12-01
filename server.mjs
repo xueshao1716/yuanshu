@@ -173,6 +173,8 @@ import { judgeWithSealed, compareResults } from "./engine/learning/benchmark.mjs
 import { installSkill, validateSkillMd, listAuthoredSkills, buildAuthorPrompt } from "./engine/learning/skill-author.mjs";
 import { listSkillsWithLocks, setSkillLock } from "./engine/learning/skill-lock.mjs";
 import { setForegroundProbe, isForegroundBusy } from "./engine/foreground-gate.mjs";
+import { findStaleSkills, archiveSkill, listArchivedSkills, restoreSkill, STALE_DAYS } from "./engine/learning/skill-curator.mjs";
+import { resetSkillCache } from "./engine/skill-cache.mjs";
 import { listSkillCandidates, getSkillCandidate, updateSkillCandidate, buildDraftMessages, parseDraft } from "./engine/learning/skill-candidates.mjs";
 import { replayFromDisk, estimateAction, buildHistory } from "./engine/anticipation.mjs";
 import { recordPush, recordReaction, reactionStats, shouldThrottle, markRecentActivity, expirePushes } from "./engine/notice-reactions.mjs";
@@ -5178,6 +5180,20 @@ const API_ROUTES = [
     const out = setSkillLock(WS_ROOT, String(b?.name || ""), b?.locked !== false, { root: String(b?.root || "") });
     if (out.ok) { try { appendEvoEvent(WS_ROOT, { kind: "observation", target: "skill", targetId: out.name, verdict: out.locked ? "locked" : "unlocked", by: "user" }) } catch {} }
     return json(res, out.ok ? 200 : 404, out.ok ? { ok: true, name: out.name, locked: out.locked } : out);
+  }],
+  // 2026-12-01：技能整理员（零 token）——只建议，用户点了才归档；归档可恢复，从不删除
+  ["GET", "/api/learning/skill/curator", (res) => json(res, 200, { ok: true, staleDays: STALE_DAYS, stale: findStaleSkills(WS_ROOT), archived: listArchivedSkills(WS_ROOT) })],
+  ["POST", "/api/learning/skill/curator/archive", async (res, req) => {
+    const b = await readBody(req);
+    const out = archiveSkill(WS_ROOT, String(b?.name || ""), { root: String(b?.root || "") });
+    if (out.ok) { resetSkillCache(); try { appendEvoEvent(WS_ROOT, { kind: "observation", target: "skill", targetId: out.name, verdict: "archived", by: "user" }) } catch {} }
+    return json(res, out.ok ? 200 : 400, out);
+  }],
+  ["POST", "/api/learning/skill/curator/restore", async (res, req) => {
+    const b = await readBody(req);
+    const out = restoreSkill(WS_ROOT, String(b?.id || ""), { root: String(b?.root || "") });
+    if (out.ok) { resetSkillCache(); try { appendEvoEvent(WS_ROOT, { kind: "observation", target: "skill", targetId: out.name, verdict: "restored", by: "user" }) } catch {} }
+    return json(res, out.ok ? 200 : 400, out);
   }],
   ["POST", "/api/learning/skill/candidates/dismiss", async (res, req) => {
     const b = await readBody(req);
