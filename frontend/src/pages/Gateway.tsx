@@ -193,6 +193,17 @@ export default function Gateway() {
   // 2026-12-01：技能候选——做成过的多步任务，点「起草」才花 token，点「安装」才落盘
   const skillCands = useSWR('skill-candidates', () => api<{ items: any[] }>('/api/learning/skill/candidates'), { refreshInterval: 60000 })
   const [candMsg, setCandMsg] = useState('')
+  // 2026-12-01：技能锁——锁住后她不能改这个技能（写文件/编辑/终端/安装都拦）
+  const skillLocks = useSWR('skill-locks', () => api<{ items: any[] }>('/api/learning/skill/locks'))
+  const [lockMsg, setLockMsg] = useState('')
+  const toggleLock = async (s: any) => {
+    setLockMsg('处理中…')
+    try {
+      const r: any = await api('/api/learning/skill/lock', { method: 'POST', body: { name: s.name, root: s.root, locked: !s.locked } })
+      setLockMsg(r?.ok ? `${r.name} 已${r.locked ? '锁定' : '解锁'}` : `没成功：${r?.error || '未知'}`)
+    } catch (e: any) { setLockMsg(`没成功：${e?.message || '接口报错'}`) }
+    void skillLocks.mutate()
+  }
   const [candOpen, setCandOpen] = useState('')
   const candAct = async (action: 'draft' | 'approve' | 'dismiss', id: string) => {
     setCandMsg(action === 'draft' ? '起草中（调辅助模型）…' : '处理中…')
@@ -767,6 +778,21 @@ export default function Gateway() {
                 {candMsg && <p className="text-[11px] text-pi-text break-all">{candMsg}</p>}
               </div>
             )}
+            <details className="border-t border-pi-border-soft pt-3">
+              <summary className="cursor-pointer select-none text-[12px] text-pi-dim2">
+                技能锁（已锁 {(skillLocks.data?.items || []).filter((s: any) => s.locked).length} / {(skillLocks.data?.items || []).length}）：锁住的技能她不能改
+              </summary>
+              <div className="mt-2 max-h-72 overflow-auto space-y-1">
+                {(skillLocks.data?.items || []).map((s: any) => (
+                  <div key={`${s.root}/${s.name}`} className="flex items-center gap-2 text-[12px]">
+                    <span className="min-w-0 flex-1 truncate">{s.locked ? '🔒 ' : ''}{s.name}<span className="text-pi-dim2"> · {s.root}</span></span>
+                    <button type="button" onClick={() => void toggleLock(s)}
+                      className={`min-h-7 px-2 rounded-pi-md text-[11px] ${s.locked ? 'bg-pi-accent text-pi-on-accent' : 'bg-pi-bg3'}`}>{s.locked ? '解锁' : '锁定'}</button>
+                  </div>
+                ))}
+              </div>
+              {lockMsg && <p className="mt-1 text-[11px] text-pi-text break-all">{lockMsg}</p>}
+            </details>
           </section>
           <section className="panel space-y-3">
             <SectionHeader title="同事留言" description="多个小语同时干活时，用这个对口径。" />

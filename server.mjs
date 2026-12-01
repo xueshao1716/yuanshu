@@ -171,6 +171,7 @@ import { saveSealed, loadSealed, canUseAsBenchmark } from "./engine/learning/sea
 import { recordExperience, readExperiences, summarizeExperiences } from "./engine/learning/experience.mjs";
 import { judgeWithSealed, compareResults } from "./engine/learning/benchmark.mjs";
 import { installSkill, validateSkillMd, listAuthoredSkills, buildAuthorPrompt } from "./engine/learning/skill-author.mjs";
+import { listSkillsWithLocks, setSkillLock } from "./engine/learning/skill-lock.mjs";
 import { listSkillCandidates, getSkillCandidate, updateSkillCandidate, buildDraftMessages, parseDraft } from "./engine/learning/skill-candidates.mjs";
 import { replayFromDisk, estimateAction, buildHistory } from "./engine/anticipation.mjs";
 import { recordPush, recordReaction, reactionStats, shouldThrottle, markRecentActivity, expirePushes } from "./engine/notice-reactions.mjs";
@@ -5163,6 +5164,14 @@ const API_ROUTES = [
     updateSkillCandidate(WS_ROOT, c.id, { status: "installed", installedName: name });
     try { appendEvoEvent(WS_ROOT, { kind: "observation", target: "skill", targetId: name, verdict: "applied", by: "skill-candidate" }) } catch {}
     return json(res, 200, { ok: true, name, file: out.file });
+  }],
+  // 2026-12-01：技能锁——锁住后她改不了（write/edit/终端/安装都拦），只有这里能解
+  ["GET", "/api/learning/skill/locks", (res) => json(res, 200, { ok: true, items: listSkillsWithLocks(WS_ROOT).map(({ dir, ...s }) => s) })],
+  ["POST", "/api/learning/skill/lock", async (res, req) => {
+    const b = await readBody(req);
+    const out = setSkillLock(WS_ROOT, String(b?.name || ""), b?.locked !== false, { root: String(b?.root || "") });
+    if (out.ok) { try { appendEvoEvent(WS_ROOT, { kind: "observation", target: "skill", targetId: out.name, verdict: out.locked ? "locked" : "unlocked", by: "user" }) } catch {} }
+    return json(res, out.ok ? 200 : 404, out.ok ? { ok: true, name: out.name, locked: out.locked } : out);
   }],
   ["POST", "/api/learning/skill/candidates/dismiss", async (res, req) => {
     const b = await readBody(req);

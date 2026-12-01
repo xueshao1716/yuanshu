@@ -3,6 +3,7 @@
 // 任何 allow 都不能覆盖 deny；命中即拒绝并给出规则 id 方便排查。
 
 import path from "node:path";
+import { isLockedSkillPath } from "../learning/skill-lock.mjs";
 import fs from "node:fs";
 import os from "node:os";
 
@@ -34,7 +35,8 @@ export const PROTECTED_PATHS = [
 
 export function isProtectedPath(p) {
   const abs = path.resolve(p || "").replace(/\\/g, "/");
-  return PROTECTED_PATHS.some((re) => re.test(abs));
+  // 2026-12-01：用户锁住的技能目录也只读（技能锁，见 learning/skill-lock.mjs）
+  return PROTECTED_PATHS.some((re) => re.test(abs)) || isLockedSkillPath(abs);
 }
 
 // 危险命令拦截（防 prompt injection / 幻觉触发不可逆操作）

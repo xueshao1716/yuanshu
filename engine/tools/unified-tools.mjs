@@ -15,6 +15,7 @@ import {
 import { readOnlyOn, allowInReadOnly } from "./readonly-mode.mjs";
 import { isSensitivePath, commandTouchesSensitive, redactSecrets } from "./secrets-guard.mjs";
 import { withFileLock, FileLockTimeoutError } from "../file-lock.mjs";
+import { lockedSkillDirOf, commandTouchesLockedSkill } from "../learning/skill-lock.mjs";
 import { DOC_EXTS, extractDocText } from "../doc-extract.mjs";
 
 /** 命令里是否出现受保护文件。返回命中片段，没命中返回空串。 */
@@ -560,6 +561,7 @@ export function createUnifiedToolExecutor(deps = {}) {
           try { notifyGuardBlock({ rule: "dangerous-cmd", cmd, source: "bash" }); } catch {}
           return { text: "⚠️ 拒绝执行：该命令可能造成不可逆数据丢失", isError: true };
         }
+        { const sk = commandTouchesLockedSkill(cmd, getCwd()); if (sk) return { text: `⛔ 拒绝执行 [技能锁]：命令像是在改已锁定的技能「${sk}」。要改请让用户在「造技能」面板解锁。`, isError: true }; }
         // 2026-10-28：bash 也要守「受保护路径」——write/edit 会拦，bash 以前不拦，
         // 结果一条 echo 重定向就能把记忆文件覆盖掉。
         {
@@ -710,6 +712,7 @@ export function createUnifiedToolExecutor(deps = {}) {
           try { notifyGuardBlock({ rule: "dangerous-cmd", cmd, source: "pwsh" }); } catch {}
           return { text: "⚠️ 拒绝执行：该命令可能造成不可逆数据丢失", isError: true };
         }
+        { const sk = commandTouchesLockedSkill(cmd, getCwd()); if (sk) return { text: `⛔ 拒绝执行 [技能锁]：命令像是在改已锁定的技能「${sk}」。要改请让用户在「造技能」面板解锁。`, isError: true }; }
         if (INTERACTIVE_CMD_RE.test(cmd)) return { text: `⚠️ 拒绝执行交互式命令（${cmd.slice(0, 40)}），可能挂起等待输入`, isError: true };
 
         const script = [
@@ -813,6 +816,8 @@ export function createUnifiedToolExecutor(deps = {}) {
         const p = resolveToolPath(args?.path);
         if (!p) return { text: "路径越权（write 仅限工作空间与系统目录内）", isError: true };
         if (isProtectedPath(p)) {
+          const lockedDir = lockedSkillDirOf(p);
+          if (lockedDir) return { text: `⛔ 拒绝写入 [技能锁]：技能「${path.basename(lockedDir)}」已被用户锁定，只读不写。要改请让用户在「造技能」面板解锁。`, isError: true };
           try { notifyGuardBlock({ rule: "protected-path", cmd: String(args?.path || p), source: "write" }); } catch {}
           return { text: `⛔ 拒绝写入 [仓库法律]：${args?.path} 是受保护文件（人格/宪法/凭据），只读不写`, isError: true };
         }
@@ -855,6 +860,8 @@ export function createUnifiedToolExecutor(deps = {}) {
         const p = resolveToolPath(args?.path);
         if (!p) return { text: `文件不存在或路径越权（edit 仅限工作空间与系统目录内）: ${args?.path}`, isError: true };
         if (isProtectedPath(p)) {
+          const lockedDir = lockedSkillDirOf(p);
+          if (lockedDir) return { text: `⛔ 拒绝修改 [技能锁]：技能「${path.basename(lockedDir)}」已被用户锁定，只读不写。要改请让用户在「造技能」面板解锁。`, isError: true };
           try { notifyGuardBlock({ rule: "protected-path", cmd: String(args?.path || p), source: "edit" }); } catch {}
           return { text: `⛔ 拒绝修改 [仓库法律]：${args?.path} 是受保护文件（人格/宪法/凭据），只读不写`, isError: true };
         }

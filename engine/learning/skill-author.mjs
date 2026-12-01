@@ -4,6 +4,7 @@
 // 校验不通过就不落盘（宁可让她重写，也不装一个空壳技能）。
 import fs from "node:fs";
 import path from "node:path";
+import { isLockedSkillPath } from "./skill-lock.mjs";
 
 export const SKILLS_REL = path.join("技能");
 const REQUIRED = [
@@ -29,6 +30,7 @@ export function skillDir(wsRoot, name) {
 /** 安装技能：校验通过才写；已存在则先备份。 */
 export function installSkill(wsRoot, { name, content, backupRoot = "", at = new Date().toISOString() } = {}) {
   if (!String(name || "").trim()) return { ok: false, errors: ["缺技能名"] };
+  if (isLockedSkillPath(skillDir(wsRoot, name))) return { ok: false, errors: [`技能「${name}」已锁定，先解锁才能覆盖`] };
   const v = validateSkillMd(content);
   if (!v.ok) return { ok: false, errors: v.errors };
 
