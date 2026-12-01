@@ -171,6 +171,7 @@ import { saveSealed, loadSealed, canUseAsBenchmark } from "./engine/learning/sea
 import { recordExperience, readExperiences, summarizeExperiences } from "./engine/learning/experience.mjs";
 import { judgeWithSealed, compareResults } from "./engine/learning/benchmark.mjs";
 import { installSkill, validateSkillMd, listAuthoredSkills, buildAuthorPrompt } from "./engine/learning/skill-author.mjs";
+import { listSkillCandidates, getSkillCandidate, updateSkillCandidate, buildDraftMessages, parseDraft } from "./engine/learning/skill-candidates.mjs";
 import { replayFromDisk, estimateAction, buildHistory } from "./engine/anticipation.mjs";
 import { recordPush, recordReaction, reactionStats, shouldThrottle, markRecentActivity, expirePushes } from "./engine/notice-reactions.mjs";
 // 2026-11-09 三档主动触达：主动推送台账（「连续 3 条没回复暂停」的恢复开关接在用户动作上）
@@ -5133,6 +5134,41 @@ const API_ROUTES = [
     return json(res, out.ok ? 200 : 400, out);
   }],
   ["GET", "/api/learning/skill/prompt", (res, req, url) => json(res, 200, { ok: true, prompt: buildAuthorPrompt({ goal: String(url.searchParams.get("goal") || "") }) })],
+  // 2026-12-01：技能候选——收轮自动记（零 token），这里列出/起草/安装/忽略，全部要用户点
+  ["GET", "/api/learning/skill/candidates", (res, req, url) => {
+    const status = String(url.searchParams.get("status") || "");
+    const items = listSkillCandidates(WS_ROOT, { status }).filter((c) => status || c.status === "pending" || c.status === "drafted");
+    return json(res, 200, { ok: true, items: items.slice(0, 30) });
+  }],
+  ["POST", "/api/learning/skill/candidates/draft", async (res, req) => {
+    const b = await readBody(req);
+    const c = getSkillCandidate(WS_ROOT, String(b?.id || ""));
+    if (!c) return json(res, 404, { ok: false, error: "没有这条候选" });
+    const r = await callAux({ kind: "skill-draft", messages: buildDraftMessages(c), maxTokens: 1500, timeoutMs: 60000, wsRoot: WS_ROOT });
+    if (!r?.ok || !String(r.text || "").trim()) return json(res, 502, { ok: false, error: "起草失败：" + String(r?.error || "模型没返回内容").slice(0, 160) });
+    const d = parseDraft(r.text);
+    const v = validateSkillMd(d.content);
+    const saved = updateSkillCandidate(WS_ROOT, c.id, { status: "drafted", draft: d.content, draftName: d.name, draftErrors: v.errors, draftModel: String(r.model || "") });
+    return json(res, 200, { ok: true, valid: v.ok, errors: v.errors, name: d.name, content: d.content, candidate: saved });
+  }],
+  ["POST", "/api/learning/skill/candidates/approve", async (res, req) => {
+    const b = await readBody(req);
+    const c = getSkillCandidate(WS_ROOT, String(b?.id || ""));
+    if (!c) return json(res, 404, { ok: false, error: "没有这条候选" });
+    const content = String(b?.content || c.draft || "");
+    const name = String(b?.name || c.draftName || "").trim();
+    if (!content) return json(res, 400, { ok: false, error: "还没起草" });
+    const out = installSkill(WS_ROOT, { name, content, backupRoot: path.join(SELF_CHANGE_ROOT, "记忆", "运行时", "自改备份") });
+    if (!out.ok) return json(res, 400, out);
+    updateSkillCandidate(WS_ROOT, c.id, { status: "installed", installedName: name });
+    try { appendEvoEvent(WS_ROOT, { kind: "observation", target: "skill", targetId: name, verdict: "applied", by: "skill-candidate" }) } catch {}
+    return json(res, 200, { ok: true, name, file: out.file });
+  }],
+  ["POST", "/api/learning/skill/candidates/dismiss", async (res, req) => {
+    const b = await readBody(req);
+    const saved = updateSkillCandidate(WS_ROOT, String(b?.id || ""), { status: "dismissed" });
+    return json(res, saved ? 200 : 404, saved ? { ok: true } : { ok: false, error: "没有这条候选" });
+  }],
   // 2026-11-06：用量面板——今天花了多少、每轮花在哪、每个模型吃多少
   ["GET", "/api/usage/report", (res, req, url) => {
     const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit")) || 40));
@@ -6941,7 +6977,7 @@ const API_ROUTES = [
   ["GET", "/api/improvements", (res) => json(res, 200, { improvements: openImprovements(), diagnostics: getImprovementDiagnostics() })],
   ["POST", "/api/improvements/analyze", (res) => json(res, 200, { improvements: analyzeImprovements(), diagnostics: getImprovementDiagnostics() })],
   ["POST", /^\/api\/improvements\/([^/]+)\/status$/, async (res, req, url, m) => json(res, 200, setImprovementStatus(decodeURIComponent(m[1]), (await readBody(req)).status || "dismissed"))],
-  ["GET", "/api/stats/providers", withCache(60000, "stats-providers", (res) => handleProviderStats(res))],
+  ["GET", "/api/stats/providers", withCache(300000, "stats-providers", (res) => handleProviderStats(res))],
   ["GET", "/api/stats/daily", (res) => handleDailyStats(res)],
   ["GET", "/api/subagent/runs", (res) => handleSubagentRuns(res)],
   ["GET", "/api/subagent/history", (res) => handleSubagentHistory(res)],
@@ -8377,7 +8413,7 @@ const boardApi = createBoardApi({
     }
   }]);
 API_ROUTES.push(...createCompanionRoutes({ exists: id => activeSessions.has(id) || !!findSession(id),
-  facts: companionFacts, store: companionStore, decisions: companionDecisions, json, readBody,
+  facts: companionFacts, store: companionStore, decisions: companionDecisions, json, readBody, withCache,
   // 久不互动把人叫回来：notifier 自带应用内事件，toWechat 时同时推微信
   nudge: { run: (opts = {}) => runCompanionNudge({ store: companionStore, notifier, force: opts?.force === true, compose: composeNoticeFor, persona: personaName(WS_ROOT), wsRoot: WS_ROOT, budgetRemaining: readBudget(WS_ROOT, new Date().toISOString().slice(0, 10), { cap: 3 }).remaining }) } }));
 

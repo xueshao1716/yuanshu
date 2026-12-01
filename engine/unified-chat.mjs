@@ -56,6 +56,7 @@ import { beginYuanshuEmotion, endYuanshuEmotion, lastTalkAt } from "./yuanshu-em
 // 2026-11-10 P1-3：工具事件的潮汐先攒内存，收尾队列里一次 flush（不再每个工具同步写一次盘）。
 import { applyEvent, flushTideBuffer } from "./emotion.mjs";
 import { recordInteraction, judgeTurnKind } from "./relationship.mjs";
+import { recordSkillCandidate } from "./learning/skill-candidates.mjs";
 // 2026-11-09 GRN 基因网络：轮末按"关系 + 工具失败 + 距上次对话"推进一次；不做定时器。
 import { advanceTurn as advanceGenomeTurn } from "./genome.mjs";
 // 2026-11-09 GRN 最后一层：5 维成长跟着同一次收轮推进；满级只生成换代提案，等人批准。
@@ -1273,6 +1274,11 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
         // 不是"同一条命令"的次数，探路失败 3 次就判负，关系分被扣到 0。改按工具事件逐条命令计。
         const verdict = judgeTurnKind({ userText: message, toolEvents: antiPatternEvents });
         recordInteraction({ kind: verdict.kind, note: verdict.note || (verdict.kind === "negative" ? verdict.reason : "") });
+        // 2026-12-01：做成一次的多步任务 → 记成「技能候选」（零 token，只落一行 jsonl；起草/安装要用户在面板点）。
+        if (_cwd) {
+          const sc = recordSkillCandidate(_cwd, { userText: message, toolEvents: antiPatternEvents, reply: collected, sessionId, verdictKind: verdict.kind });
+          if (sc.recorded) console.log(`[技能候选] 记一条 ${sc.candidate.id}：${String(message || "").slice(0, 30)}`);
+        }
       }
     } catch (e) { warnCloseoutStage("关系", e); }
     // turn_end → 基因层：读刚更新的 relationship（亲密/信任）+ 本轮失败数 + 距上次对话时长。

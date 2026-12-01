@@ -190,6 +190,20 @@ export default function Gateway() {
       setSkillMsg(r?.ok ? `已收下 ${r.name}（${r.bytes} 字节）` : `没收下：${(r?.errors || [r?.error]).filter(Boolean).join('；') || '未知'}`)
     } catch (e: any) { setSkillMsg(`没收下：${e?.message || '接口报错'}`) }
   }
+  // 2026-12-01：技能候选——做成过的多步任务，点「起草」才花 token，点「安装」才落盘
+  const skillCands = useSWR('skill-candidates', () => api<{ items: any[] }>('/api/learning/skill/candidates'), { refreshInterval: 60000 })
+  const [candMsg, setCandMsg] = useState('')
+  const [candOpen, setCandOpen] = useState('')
+  const candAct = async (action: 'draft' | 'approve' | 'dismiss', id: string) => {
+    setCandMsg(action === 'draft' ? '起草中（调辅助模型）…' : '处理中…')
+    try {
+      const r: any = await api(`/api/learning/skill/candidates/${action}`, { method: 'POST', body: { id } })
+      if (!r?.ok) setCandMsg(`没成功：${(r?.errors || [r?.error]).filter(Boolean).join('；') || '未知'}`)
+      else if (action === 'draft') { setCandOpen(id); setCandMsg(r.valid ? `草稿好了：${r.name}，看一眼再点「安装」` : `草稿没过校验：${(r.errors || []).join('；')}，可以再起草一次`) }
+      else setCandMsg(action === 'approve' ? `已安装 ${r.name}` : '已忽略')
+    } catch (e: any) { setCandMsg(`没成功：${e?.message || '接口报错'}`) }
+    void skillCands.mutate()
+  }
   const inbox = useSWR('inbox-pending', () => api<{ total: number; groups: any[] }>('/api/inbox/pending'), { refreshInterval: 30000 })
   const [evoMsg, setEvoMsg] = useState('')
   const evoAct = async (action: 'apply' | 'dismiss', id: string) => {
@@ -733,6 +747,26 @@ export default function Gateway() {
                 className="min-h-9 px-3 rounded-pi-md bg-pi-bg3 text-[12px] disabled:opacity-40">收下</button>
             </div>
             {skillMsg && <p className="text-[11px] text-pi-text break-all">{skillMsg}</p>}
+            {(skillCands.data?.items || []).length > 0 && (
+              <div className="space-y-2 border-t border-pi-border-soft pt-3">
+                <p className="text-[12px] text-pi-dim2">她最近做成的多步任务，可以固化成技能：</p>
+                {(skillCands.data?.items || []).map((c: any) => (
+                  <div key={c.id} className="rounded-pi-md bg-pi-bg2 p-2 space-y-1">
+                    <p className="text-[12px] text-pi-text break-all">{c.userText}</p>
+                    <p className="text-[11px] text-pi-dim2 break-all">{(c.steps || []).map((s: any) => s.name).join(' → ')}{c.draftName ? ` · 草稿：${c.draftName}` : ''}</p>
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" onClick={() => void candAct('draft', c.id)} className="min-h-8 px-3 rounded-pi-md bg-pi-bg3 text-[12px]">{c.draft ? '重新起草' : '起草'}</button>
+                      {c.draft && <button type="button" onClick={() => setCandOpen(candOpen === c.id ? '' : c.id)} className="min-h-8 px-3 rounded-pi-md bg-pi-bg3 text-[12px]">{candOpen === c.id ? '收起' : '看草稿'}</button>}
+                      <button type="button" onClick={() => void candAct('approve', c.id)} disabled={!c.draft || (c.draftErrors || []).length > 0}
+                        className="min-h-8 px-3 rounded-pi-md bg-pi-accent text-pi-on-accent text-[12px] disabled:opacity-40">安装</button>
+                      <button type="button" onClick={() => void candAct('dismiss', c.id)} className="min-h-8 px-3 rounded-pi-md bg-pi-bg3 text-[12px]">忽略</button>
+                    </div>
+                    {candOpen === c.id && c.draft && <pre className="max-h-64 overflow-auto whitespace-pre-wrap text-[11px] text-pi-text">{c.draft}</pre>}
+                  </div>
+                ))}
+                {candMsg && <p className="text-[11px] text-pi-text break-all">{candMsg}</p>}
+              </div>
+            )}
           </section>
           <section className="panel space-y-3">
             <SectionHeader title="同事留言" description="多个小语同时干活时，用这个对口径。" />
