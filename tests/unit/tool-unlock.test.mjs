@@ -81,3 +81,20 @@ test("报服务名（不分大小写）整组取回，取回后目录里那一�
   assert.match(after.catalog, /rea（1 个）/);
   assert.equal(requestToolExec({ names: ["nosuch-mcp"] }, { sessionId: "g1" }).isError, true);
 });
+
+// 2026-12-03：工具包（tp_）按插件分组，报插件名整组取回
+test("工具包按插件分组列目录，报插件名整组取回", () => {
+  _resetToolUnlock();
+  const P = (name, pack, viaField = true) => ({ ...T(name, `[插件 ${pack}] ${name} 用途`), ...(viaField ? { _toolpack: pack } : {}) });
+  const ALL = [T("read"), T("bash"), P("tp_url_inspector_inspect_url", "网页体检（工具包）"), P("tp_url_inspector_ping", "网页体检（工具包）", false)];
+  const kept = filterToolsByTier(ALL, { tooling: 0.5 });
+  const { catalog } = composeTools(ALL, kept, "p1");
+  assert.match(catalog, /插件 网页体检（工具包）（2 个）：tp_url_inspector_inspect_url、tp_url_inspector_ping/);
+  assert.doesNotMatch(catalog, /另有/);
+  const r = requestToolExec({ names: ["网页体检（工具包）"] }, { sessionId: "p1" });
+  assert.equal(r.isError, false);
+  assert.match(r.text, /插件 网页体检（工具包） 的 2 个工具/);
+  const after = composeTools(ALL, kept, "p1");
+  assert.ok(names(after.tools).includes("tp_url_inspector_ping"));
+  assert.equal(after.catalog, "");
+});

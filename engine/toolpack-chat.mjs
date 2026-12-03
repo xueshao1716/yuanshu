@@ -39,6 +39,7 @@ export function syncToolpacks({ wsRoot, tools, executors } = {}) {
       if (tools.some((x) => (x?.function?.name || x?.name) === name)) continue;
       tools.push({
         type: "function",
+        _toolpack: pack.name,
         function: {
           name,
           description: `[插件 ${pack.name}] ${String(t.description || "").slice(0, 300)}`,
