@@ -98,3 +98,18 @@ test("工具包按插件分组列目录，报插件名整组取回", () => {
   assert.ok(names(after.tools).includes("tp_url_inspector_ping"));
   assert.equal(after.catalog, "");
 });
+
+// 2026-12-03：search 只查不取（参考 mcpfs 本地 /search）
+test("search 关键词查收起的工具：只返回名字和用途，不解锁", () => {
+  _resetToolUnlock();
+  const ALL = [T("read"), T("bash"), M("mcp_Screenshot", "windows-mcp"), M("mcp_Click", "windows-mcp"), M("mcp_inspect_x", "rea")];
+  const kept = filterToolsByTier(ALL, { tooling: 0.5 });
+  composeTools(ALL, kept, "s1");
+  const r = requestToolExec({ search: "SCREEN" }, { sessionId: "s1" });
+  assert.equal(r.isError, false);
+  assert.match(r.text, /mcp_Screenshot：mcp_Screenshot 用途/);
+  assert.doesNotMatch(r.text, /mcp_Click|mcp_inspect_x/);
+  assert.deepEqual(unlockedFor("s1"), []);
+  assert.match(requestToolExec({ search: "nothing-here" }, { sessionId: "s1" }).text, /没有匹配/);
+  assert.equal(requestToolExec({}, { sessionId: "s1" }).isError, true);
+});

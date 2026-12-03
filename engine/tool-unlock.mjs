@@ -15,14 +15,14 @@ export const REQUEST_TOOL = {
   type: 'function',
   function: {
     name: REQUEST_TOOL_NAME,
-    description: '取回被收起的工具。系统提示里【收起的工具】列出了名字和用途，MCP 工具按服务、插件工具按插件分组；这一轮要用时先调本工具点名（工具名，或 MCP 服务名/插件名 = 取回整组），下一步它就出现在工具表里（本会话一直保留）。不要为了"以防万一"取回。',
+    description: '取回被收起的工具。系统提示里【收起的工具】列出了名字和用途，MCP 工具按服务、插件工具按插件分组；这一轮要用时先调本工具点名（工具名，或 MCP 服务名/插件名 = 取回整组），下一步它就出现在工具表里（本会话一直保留）。组里工具多、目录没列全时，可以先只填 search 关键词查出具体工具名，再点名取回单个，别整组取。不要为了"以防万一"取回。',
     parameters: {
       type: 'object',
       properties: {
         names: { type: 'array', items: { type: 'string' }, description: '要取回的工具名、MCP 服务名（如 windows-mcp）或插件名，最多 5 个' },
+        search: { type: 'string', description: '只查不取：在收起的工具名和说明里按关键词查（空格分隔，不分大小写），返回匹配的工具名和用途' },
         reason: { type: 'string', description: '一句话：这一轮为什么要用它' },
       },
-      required: ['names'],
     },
   },
 };
@@ -58,6 +58,7 @@ const groupOf = (t) => {
   return null;
 };
 const MAX_GROUP_SAMPLES = 8;
+const MAX_SEARCH_HITS = 15;
 
 /**
  * 组装这一步真正下发的工具表。
@@ -73,6 +74,7 @@ export function composeTools(all, kept, key) {
   if (!hidden.length) return { tools: kept, catalog: '' };
   const s = slot(key);
   s.offered = new Set(hidden.map(nameOf));
+  s.desc = new Map(hidden.map((t) => [nameOf(t), String(t.function?.description || t.description || '')]));
   s.groups = new Map();
   for (const t of hidden) {
     const g = groupOf(t);
@@ -98,7 +100,7 @@ export function composeTools(all, kept, key) {
   }
   const bulk = still.length - named.length - grouped;
   const lines = [...named.map((t) => `${nameOf(t)}：${firstSentence(t.function?.description || t.description)}`), ...groupLines];
-  const catalog = `【收起的工具】下面这些这轮没放进工具表，要用就先调 request_tool 点名取回${groupLines.length ? '（写 MCP 服务名或插件名就整组取回）' : ''}：\n${lines.join('\n')}${bulk ? `\n（另有 ${bulk} 个 MCP/工具包工具，名字以 mcp_ / tp_ 开头）` : ''}`;
+  const catalog = `【收起的工具】下面这些这轮没放进工具表，要用就先调 request_tool 点名取回${groupLines.length ? '（写 MCP 服务名或插件名就整组取回；不知道具体名字先用 search 关键词查）' : ''}：\n${lines.join('\n')}${bulk ? `\n（另有 ${bulk} 个 MCP/工具包工具，名字以 mcp_ / tp_ 开头）` : ''}`;
   return { tools, catalog };
 }
 
@@ -108,7 +110,9 @@ export function requestToolExec(args = {}, ctx = {}) {
   if (!key) return { text: '这一轮没有会话，取不回工具', isError: true };
   const s = state.get(key);
   const want = (Array.isArray(args.names) ? args.names : [args.names]).map((n) => String(n || '').trim()).filter(Boolean).slice(0, 5);
-  if (!want.length) return { text: '请在 names 里写要取回的工具名', isError: true };
+  const q = String(args.search || '').trim();
+  if (!want.length && q) return searchHidden(s, q);
+  if (!want.length) return { text: '请在 names 里写要取回的工具名，或用 search 写关键词先查', isError: true };
   const ok = [], bad = [], shown = [];
   for (const n of want) {
     if (s?.offered.has(n)) { ok.push(n); shown.push(n); continue; }
@@ -125,6 +129,18 @@ export function requestToolExec(args = {}, ctx = {}) {
     text: `已取回：${shown.join('、')}，下一步就能直接调用（本会话保留）。${bad.length ? `没找到：${bad.join('、')}。` : ''}权限、开关和次数限制不变。`,
     isError: false,
   };
+}
+
+// 2026-12-03（参考 OpenAI mcpfs 的本地 /search）：零 token 字面检索收起的工具，只查不取
+function searchHidden(s, q) {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8);
+  const pool = s ? [...s.offered].filter((n) => !s.unlocked.has(n)) : [];
+  const score = (n) => { const hay = `${n} ${s.desc?.get(n) || ''}`.toLowerCase(); return words.filter((w) => hay.includes(w)).length; };
+  const hits = pool.map((n) => [n, score(n)]).filter(([, k]) => k > 0).sort((a, b) => b[1] - a[1]);
+  if (!hits.length) return { text: `收起的工具里没有匹配「${q}」的。换个关键词，或直接点名【收起的工具】里列出的组名`, isError: false };
+  const top = hits.slice(0, MAX_SEARCH_HITS).map(([n]) => `${n}：${firstSentence(String(s.desc?.get(n) || '').replace(/^\[[^\]]+\]\s*/, ''))}`);
+  const more = hits.length > MAX_SEARCH_HITS ? `，只列前 ${MAX_SEARCH_HITS}` : '';
+  return { text: [`匹配「${q}」的收起工具（${hits.length} 个${more}）：`, ...top, '要用哪个，再调 request_tool 把名字写进 names。'].join('\n'), isError: false };
 }
 
 export function unlockedFor(key) { return [...(state.get(String(key || ''))?.unlocked || [])]; }
