@@ -34,7 +34,9 @@
     "stamp-build": "node scripts/stamp-build.mjs",
     "deploy:stamp": "npm run deploy:frontend && node scripts/stamp-build.mjs",
     "release:restart": "node scripts/release-restart.mjs",
-    "release:plan": "node scripts/release-restart.mjs --plan"
+    "release:plan": "node scripts/release-restart.mjs --plan",
+    "deploy:system": "node scripts/deploy-system.mjs --apply",
+    "deploy:check": "node scripts/deploy-system.mjs"
   },
   "bin": {
     "yuanshu": "bin/pi-web.mjs",
