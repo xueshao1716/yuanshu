@@ -176,6 +176,14 @@ function deploy() {
   return verify(repoVersion);
 }
 
+// 独立复验：重新读仓库与装机的版本/盖章，判定是否真一致。与 --check 同一口径。
+function postCheck() {
+  const repoVersion = readJson(path.join(REPO, "version.json"))?.version || "";
+  const installVersion = readJson(path.join(INSTALL, "version.json"))?.version || "";
+  const stamp = readJson(path.join(INSTALL, ".yuanshu-build.json"));
+  return compareBuild({ repoVersion, repoCommit: headCommit(), installVersion, stamp });
+}
+
 async function verify(expectedVersion) {
   const started = Date.now();
   let last = "";
@@ -185,7 +193,15 @@ async function verify(expectedVersion) {
       const body = await res.json().catch(() => ({}));
       last = `HTTP ${res.status} · version=${body.version || "?"}`;
       if (res.ok && (!expectedVersion || body.version === expectedVersion)) {
-        say(`✓ 部署完成：运行版本 ${body.version}（仓库 ${expectedVersion}）`);
+        say(`✓ 运行版本已对齐：${body.version}（仓库 ${expectedVersion}）`);
+        // 2026-12-10：跑起来不算完，再独立复验一次"文件层面是否真的一致"（等同 deploy:check）
+        const post = postCheck();
+        if (!post.ok) {
+          for (const p of post.problems) say(`  ⛔ 复验：${p}`);
+          say("⛔ 部署后复验不通过（运行版本对但文件盖章不一致）");
+          return 3;
+        }
+        say("✓ 复验通过（版本、提交、盖章三者一致）");
         return 0;
       }
     } catch (e) { last = String(e?.message || e); }
