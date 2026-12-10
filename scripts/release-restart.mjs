@@ -206,8 +206,11 @@ sh("sc.exe", ["start", SERVICE], { timeout: 60000 });
 // 否则装机标记停在旧 commit，前端会一直弹「发现新版本」（今天踩过一次）。
 let healthy = false;
 try {
-  healthy = await waitHealth(PORT, 90000);
-  if (!healthy) log(impostor ? `⛔ 8787 回应的是另一份元枢 ${impostor}，不是 ${INSTALL_DIR}` : "⛔ 90 秒内没等到 /api/health 200，去看 记忆/运行时/服务日志-*.log");
+  // 2026-12-10：实测冷启动要加载 37 个模型 + 注册 provider + 挂 MCP，超过 90 秒才监听 8787。
+  // 90 秒上限会把"起来了但慢"误报成重启失败（12-09/12-10 各误报一次），改为默认 180 秒且可调。
+  const healthWaitMs = Number(argOf("health-wait", "180000"));
+  healthy = await waitHealth(PORT, healthWaitMs);
+  if (!healthy) log(impostor ? `⛔ 8787 回应的是另一份元枢 ${impostor}，不是 ${INSTALL_DIR}` : `⛔ ${Math.round(healthWaitMs / 1000)} 秒内没等到 /api/health 200，去看 记忆/运行时/服务日志-*.log`);
   else log("health 200");
 } finally {
   // ── 5. 盖章（无条件执行）──

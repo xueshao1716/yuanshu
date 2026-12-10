@@ -11,9 +11,11 @@
 
 import { TEAM_STAGE_TASKS } from "../team-subagents.mjs";
 
-const STAGE_BY_KEY = new Map(TEAM_STAGE_TASKS.map((s) => [s.key, s]));
+// 2026-12-10：查表改成函数内惰性建。team-subagents.mjs 现在会 import 本模块（执行器接线），
+// 两个模块成环；顶层读 TEAM_STAGE_TASKS 会撞上 TDZ（Cannot access before initialization），
+// 所以只在真正导出 SOP 时读它。
 const stageText = (key) => {
-  const s = STAGE_BY_KEY.get(key);
+  const s = TEAM_STAGE_TASKS.find((x) => x.key === key);
   return s ? `${s.subject}\n${s.detail}` : key;
 };
 

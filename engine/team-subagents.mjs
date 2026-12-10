@@ -7,6 +7,8 @@ import { forkSeedFromHistory } from './subagent-fork.mjs';
 import { inspectTimedSpeech, TEAM_REVIEW_RULES } from './team-delivery-checks.mjs';
 import { parseTeamReview, revisionItems, TEAM_REVISION_RULES, TEAM_REVISION_REVIEW_RULES } from './team-revision.mjs';
 import { boardSummary, formatBoardContext, formatBoardReminder, createTask, listTasks } from './team-board.mjs';
+import { runSop } from './sop/runner.mjs';
+import { teamPipelineToSop } from './sop/from-team.mjs';
 
 export const TEAM_DELIVERY_RULES = `天团必须通过 delegate_team 或真实子任务工具执行，不能用 IDEA/CHALLENGE/EXEC 标题冒充独立调用。简单问题直接回答。
 交付正文必须回应用户原始目标，区分已知事实、假设和待核实项；建议要有选择依据、具体实施材料、成本约束和验证办法。
@@ -24,6 +26,27 @@ export const TEAM_STAGE_TASKS = Object.freeze([
   { key: 'EXEC', subject: 'EXEC：完成最终交付正文', detail: '按方案与质疑完成完整交付正文；缺信息标注保守假设后继续，不写角色表演或讨论纪要。' },
   { key: 'REVIEW', subject: 'REVIEW：独立复核交付', detail: '按复核规则逐项核对正文，输出可执行的修订清单；不代写正文。' },
 ]);
+
+// 2026-12-10：阶段提示词从流水线里抽出来，SOP 执行器与老硬编码流程共用一份，避免两条路走偏。
+const TEAM_STAGE_PROMPTS = Object.freeze({
+  IDEA: '提出最多三个方向，写明假设、选择标准、最小可行试验和实际交付结构。避免套路和未经验证的必火断言。只交内部方案要点，最多 600 字，完整脚本留给 EXEC。',
+  CHALLENGE: '核对方案与用户约束。只指出具体依据、执行缺口及修正办法，不把主观猜测写成事实；给出建议采用方向及理由。最多 700 字，不代写完整脚本。',
+  EXEC: '根据方案和质疑直接完成最终交付正文，不写角色表演或讨论纪要。缺信息则标注保守假设后继续。脚本逐期分别写完整标题、钩子、逐镜时间轴与逐镜口播，不以统一模板代替多期脚本。3秒钩子控制约8至10个汉字；镜头时长必须容得下对应口播。只使用已确认资源，金额和时长逐项验算，不写死实测前未知的结论。计划给具体步骤与用实际可获得数据进行验证的标准。',
+});
+// 复核不通过但没给具体原因时的兜底清单（老路径与 SOP 路径共用）。
+const TEAM_REVISION_FALLBACK_ISSUE = '上轮复核未通过但未给具体原因；重新核查全部约束并列出依据';
+
+// 步骤索引写死成和 state.stages 的老索引一一对应（IDEA=0…REVIEW=3、修订=4、终审 REVIEW=5），
+// 续跑时直接命中已保存的阶段结果，不发模型；老 checkpoint 与新 checkpoint 互相兼容。
+const SOP_STAGE_INDEX = Object.freeze({ idea: 0, challenge: 1, exec: 2, review1: 3, revise: 4, review2: 5 });
+
+/**
+ * 天团执行器是否走 SOP（图驱动）。默认开；YUANSHU_TEAM_SOP=0 回退到老的硬编码流程，
+ * 便于对照行为和出问题时一键回退。读环境变量放在调用时，测试可以临时切换。
+ */
+export function teamSopEnabled(env = process.env) {
+  return String(env?.YUANSHU_TEAM_SOP ?? '1') !== '0';
+}
 
 /**
  * 主控预建任务：只补缺失的 subject（续跑/重跑不会重复建、不会冲掉成员已认领的任务）。
@@ -83,13 +106,15 @@ export async function executeTeam(args = {}, ctx = {}) {
   let boardSnapshot = null;
   try { boardSnapshot = boardSummary(boardTeamId, { wsRoot: ctx.wsRoot }); } catch { boardSnapshot = null; }
   const boardContext = boardSnapshot ? formatBoardContext(boardSnapshot) : '';
-  const stage = async (label, role, instruction, references = prior) => {
+  // fixedIndex：SOP 路径按节点给出固定阶段序号（与 state.stages 老索引一致）；
+  // 不传则沿用调用顺序自增（老路径行为不变）。
+  const stage = async (label, role, instruction, references = prior, fixedIndex) => {
     abort();
-    const n = index++;
+    const n = Number.isInteger(fixedIndex) ? fixedIndex : index++;
     if (state.stages[n]) {
       const saved = state.stages[n];
       if (saved.label !== label) throw new Error('协作阶段已变化，未自动重跑');
-      children.push(saved.child);
+      if (saved.child && !children.some(c => c && c.id === saved.child.id)) children.push(saved.child);
       return saved.result;
     }
     state.inFlight = label; save();
@@ -113,28 +138,112 @@ export async function executeTeam(args = {}, ctx = {}) {
     abort();
     return r.result;
   };
-  const review = async (draft, previousIssues = []) => {
+  const review = async (draft, previousIssues = [], fixedIndex) => {
     const measured = inspectTimedSpeech(draft);
     const raw = await stage('REVIEW', 'reviewer', TEAM_REVIEW_RULES + (previousIssues.length ? '\n' + TEAM_REVISION_REVIEW_RULES : ''), [
       `待复核正文：\n${draft}`, `程序检查（有界检查，不等于内容通过）：${JSON.stringify(measured)}`,
       ...(previousIssues.length ? [`修订清单（逐项验证，不代表旧意见必然正确）：${JSON.stringify(revisionItems(previousIssues))}`] : []),
-    ]);
+    ], fixedIndex);
     const parsed = parseTeamReview(raw, draft, previousIssues);
     return { ...parsed, pass: parsed.pass && !measured.issues.length, issues: [...new Set([...measured.issues, ...parsed.issues])] };
   };
+  // SOP 路径：图决定"下一步能去哪"，runNode 只负责"每个节点做什么"。
+  // 没有新业务逻辑——它调用的还是上面那两个 stage()/review()，阶段序号也写死回老索引，
+  // 所以 state.stages 的老 checkpoint 与新 sopState 可以互相续跑（命中缓存的阶段不发模型）。
+  const runTeamPipelineBySop = async () => {
+    const pipeline = teamPipelineToSop();
+    const savedSop = state.sopState && state.sopState.sopId === pipeline.sopId ? state.sopState : null;
+    const runnerState = {
+      sopId: pipeline.sopId,
+      currentNodeId: savedSop?.currentNodeId || pipeline.startId,
+      steps: Array.isArray(savedSop?.steps) ? savedSop.steps.slice() : [],
+      slots: { ...(savedSop?.slots || {}) },
+      done: false,
+    };
+    // 从中间续跑时，IDEA/CHALLENGE 的结果不会重放，参考材料只能从 slots 恢复。
+    if (Array.isArray(runnerState.slots.prior) && !prior.length) prior.push(...runnerState.slots.prior);
+    // 已完成的子任务记录先按阶段顺序补回 children，续跑后的交付证据与首跑一致。
+    for (const savedStage of state.stages || []) if (savedStage?.child) children.push(savedStage.child);
+    const nodeMemo = new Map();
+    const runNode = async (node) => {
+      if (nodeMemo.has(node.id)) return nodeMemo.get(node.id); // 非法 nextId 重试时不重复调阶段
+      const out = await nodeLogic(node.id, SOP_STAGE_INDEX[node.id]);
+      nodeMemo.set(node.id, out);
+      return out;
+    };
+    const nodeLogic = async (id, n) => {
+      const slots = runnerState.slots;
+      if (id === 'idea') {
+        const r = await stage('IDEA', 'planner', TEAM_STAGE_PROMPTS.IDEA, prior, n);
+        prior.push(r); slots.prior = [...prior];
+        return { status: 'completed', reply: r, nextId: 'challenge' };
+      }
+      if (id === 'challenge') {
+        const r = await stage('CHALLENGE', 'reviewer', TEAM_STAGE_PROMPTS.CHALLENGE, prior, n);
+        prior.push(r); slots.prior = [...prior];
+        return { status: 'completed', reply: r, nextId: 'exec' };
+      }
+      if (id === 'exec') {
+        slots.draft = await stage('EXEC', 'planner', TEAM_STAGE_PROMPTS.EXEC, prior, n);
+        return { status: 'completed', reply: slots.draft, nextId: 'review1' };
+      }
+      if (id === 'review1') {
+        const verdict = await review(slots.draft, [], n);
+        slots.verdict = verdict;
+        if (verdict.pass && !verdict.issues.length)
+          return { status: 'completed', reply: JSON.stringify({ pass: true }), nextId: 'done' };
+        slots.issues = verdict.issues.length ? verdict.issues : [TEAM_REVISION_FALLBACK_ISSUE];
+        return { status: 'completed', reply: JSON.stringify({ pass: false, issues: slots.issues }), nextId: 'revise' };
+      }
+      if (id === 'revise') {
+        const issues = Array.isArray(slots.issues) && slots.issues.length ? slots.issues : [TEAM_REVISION_FALLBACK_ISSUE];
+        slots.issues = issues;
+        slots.draft = await stage('EXEC修订', 'planner', TEAM_REVISION_RULES, [
+          `待修订稿：\n${slots.draft}`, `修订清单：${JSON.stringify(revisionItems(issues))}`,
+        ], n);
+        return { status: 'completed', reply: slots.draft, nextId: 'review2' };
+      }
+      if (id === 'review2') {
+        const verdict = await review(slots.draft, slots.issues || [], n);
+        slots.verdict = verdict;
+        if (!verdict.pass || verdict.issues.length) throw new Error(`正文复核未通过：${verdict.issues.join('；')}`);
+        return { status: 'completed', reply: JSON.stringify({ pass: true }), nextId: 'done' };
+      }
+      throw new Error(`天团 SOP 出现未接线的节点：${id}`);
+    };
+    const result = await runSop(pipeline, {
+      runNode,
+      state: runnerState,
+      // 天团图最多 7 节点；12 是防"图被改坏后空转"的闸门，正常永远走不到。
+      budget: { maxNodes: 12, maxInvalidTransitions: 3 },
+      onEvent: (type) => {
+        if (type !== 'node_completed') return;
+        state.sopState = runnerState; save();
+      },
+    });
+    state.sopState = runnerState;
+    if (result.status !== 'completed')
+      throw new Error(result.error || `天团流程停在 ${result.currentNodeId}（${result.status}）`);
+    return { draft: runnerState.slots.draft, verdict: runnerState.slots.verdict };
+  };
   try {
-    prior.push(await stage('IDEA', 'planner', '提出最多三个方向，写明假设、选择标准、最小可行试验和实际交付结构。避免套路和未经验证的必火断言。只交内部方案要点，最多 600 字，完整脚本留给 EXEC。'));
-    prior.push(await stage('CHALLENGE', 'reviewer', '核对方案与用户约束。只指出具体依据、执行缺口及修正办法，不把主观猜测写成事实；给出建议采用方向及理由。最多 700 字，不代写完整脚本。'));
-    let draft = await stage('EXEC', 'planner', '根据方案和质疑直接完成最终交付正文，不写角色表演或讨论纪要。缺信息则标注保守假设后继续。脚本逐期分别写完整标题、钩子、逐镜时间轴与逐镜口播，不以统一模板代替多期脚本。3秒钩子控制约8至10个汉字；镜头时长必须容得下对应口播。只使用已确认资源，金额和时长逐项验算，不写死实测前未知的结论。计划给具体步骤与用实际可获得数据进行验证的标准。');
-    let verdict = await review(draft);
-    if (!verdict.pass || verdict.issues.length) {
-      const issues = verdict.issues.length ? verdict.issues : ['上轮复核未通过但未给具体原因；重新核查全部约束并列出依据'];
-      draft = await stage('EXEC修订', 'planner', TEAM_REVISION_RULES, [
-        `待修订稿：\n${draft}`, `修订清单：${JSON.stringify(revisionItems(issues))}`,
-      ]);
-      verdict = await review(draft, issues);
+    let draft, verdict;
+    if (teamSopEnabled()) {
+      ({ draft, verdict } = await runTeamPipelineBySop());
+    } else {
+      prior.push(await stage('IDEA', 'planner', TEAM_STAGE_PROMPTS.IDEA));
+      prior.push(await stage('CHALLENGE', 'reviewer', TEAM_STAGE_PROMPTS.CHALLENGE));
+      draft = await stage('EXEC', 'planner', TEAM_STAGE_PROMPTS.EXEC);
+      verdict = await review(draft);
+      if (!verdict.pass || verdict.issues.length) {
+        const issues = verdict.issues.length ? verdict.issues : [TEAM_REVISION_FALLBACK_ISSUE];
+        draft = await stage('EXEC修订', 'planner', TEAM_REVISION_RULES, [
+          `待修订稿：\n${draft}`, `修订清单：${JSON.stringify(revisionItems(issues))}`,
+        ]);
+        verdict = await review(draft, issues);
+      }
+      if (!verdict.pass || verdict.issues.length) throw new Error(`正文复核未通过：${verdict.issues.join('；')}`);
     }
-    if (!verdict.pass || verdict.issues.length) throw new Error(`正文复核未通过：${verdict.issues.join('；')}`);
     abort();
     const delivery = await stageGeneralTeamDelivery({ wsRoot: ctx.wsRoot, runId: ctx.runId, sessionId: ctx.sessionId,
       deliveryId: state.deliveryId, content: draft + '\n', children, verdict });
