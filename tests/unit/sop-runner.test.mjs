@@ -243,14 +243,20 @@ test('sopId 不一致的续跑状态直接拒绝（防止拿错 checkpoint 续�
 test('readBudget 兜底：坏值回落默认，永不低于 1', () => {
   assert.deepEqual(readBudget({}), DEFAULT_BUDGET);
   assert.deepEqual(readBudget({ maxNodes: 0, maxInvalidTransitions: -2 }), DEFAULT_BUDGET);
-  assert.deepEqual(readBudget({ maxNodes: '5', maxInvalidTransitions: 2.9 }), { maxNodes: 5, maxInvalidTransitions: 2 });
+  assert.deepEqual(
+    readBudget({ maxNodes: '5', maxInvalidTransitions: 2.9 }),
+    { maxNodes: 5, maxInvalidTransitions: 2, handoffTtlMs: DEFAULT_BUDGET.handoffTtlMs },
+  );
 });
 
-test('runner 是纯逻辑：只 import model/graph，不碰 fs/fetch/子进程', () => {
+test('runner 是纯逻辑：只 import model/graph，不碰 fs/fetch/子进程，也不读时钟', () => {
   const source = readFileSync(fileURLToPath(new URL('../../engine/sop/runner.mjs', import.meta.url)), 'utf8');
   const imports = [...source.matchAll(/from\s+["']([^"']+)["']/g)].map((m) => m[1]);
   assert.deepEqual(imports.sort(), ['./graph.mjs', './model.mjs'], 'runner 只能依赖图与模型两个纯模块');
   assert.doesNotMatch(source, /\bfetch\s*\(/, 'runner 不调网络');
   assert.doesNotMatch(source, /node:(fs|net|http|https|child_process)/, 'runner 不做 IO');
-  assert.doesNotMatch(source, /Date\.now\(|new Date\(/, 'runner 不读时钟，保证同样输入同样结果');
+  // 2026-12-10 转人工超时：runner 仍然不读时钟，过期时间只由调用方传入的 options.now 决定；
+  // 唯一的 Date 用法是把调用方给的毫秒格式化成 expiresAt（纯函数性质不变）。
+  assert.doesNotMatch(source, /Date\.now\(/, 'runner 不读时钟，保证同样输入同样结果');
+  assert.match(source, /new Date\(nowMs \+ handoffTtlMs\)/, 'expiresAt 只由调用方传入的 now 推导');
 });

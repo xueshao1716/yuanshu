@@ -19,13 +19,16 @@
 //   · 终点（endIds）不调用 runNode，到达即结束——终点是"结果"，不是"再干一步"。
 //   · ask / handoff 不推进 currentNodeId、不写 steps，原样挂起等外部恢复。
 //   · 失败 / 预算耗尽 / 非法超限都返回 ok:false，由调用方决定是否转人工或回滚。
+//   · runner 自身不读时钟：要算 handoff 过期时间，调用方传 options.now；
+//     过期后怎么走由 resumeHandoff() 决定（未过期回原节点、过期沿默认出口、无出口则 failed）。
 
 import { validateSop } from "./model.mjs";
 import { allowedNext, checkTransition, defaultNext, isTerminal, nodeById } from "./graph.mjs";
 
-export const DEFAULT_BUDGET = Object.freeze({ maxNodes: 30, maxInvalidTransitions: 3 });
+export const DEFAULT_BUDGET = Object.freeze({ maxNodes: 30, maxInvalidTransitions: 3, handoffTtlMs: 24 * 60 * 60 * 1000 });
 export const NODE_STATUSES = Object.freeze(["completed", "ask", "handoff", "failed"]);
 const SUMMARY_CHARS = 300;
+const DEFAULT_HANDOFF_TTL_MS = DEFAULT_BUDGET.handoffTtlMs;
 
 const toInt = (value, fallback, min) => {
   const n = Number(value);
@@ -38,7 +41,19 @@ export function readBudget(budget = {}) {
   return {
     maxNodes: toInt(b.maxNodes, DEFAULT_BUDGET.maxNodes, 1),
     maxInvalidTransitions: toInt(b.maxInvalidTransitions, DEFAULT_BUDGET.maxInvalidTransitions, 1),
+    // 转人工挂起的默认有效期（24h）；人一直不回时由 handoff-sweep 按它判定过期。
+    handoffTtlMs: toInt(b.handoffTtlMs, DEFAULT_HANDOFF_TTL_MS, 1),
   };
+}
+
+/** 调用方传进来的时间戳（数字或 ISO 字符串）；没传就是 null（runner 自己不读时钟） */
+function resolveNow(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return Math.floor(value);
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
 }
 
 function summarize(text) {
@@ -86,12 +101,16 @@ export function createSopState(rawSop, overrides = {}) {
  * @param {{
  *   runNode: (node: object, ctx: {
  *     node: object, slots: object, allowed: Array, stepIndex: number,
- *     attempt: number, lastError: null | { reason, allowed, allowedIds, previous, message, attempt }
- *   }) => Promise<{ status: 'completed'|'ask'|'handoff'|'failed', reply?: string, slots?: object, nextId?: string, error?: string }>,
- *   state?: object, budget?: { maxNodes?: number, maxInvalidTransitions?: number },
- *   onEvent?: (type: string, payload: object) => void,
+ *     attempt: number, lastError: null | { reason, allowed, allowedIds, previous, message, attempt },
+ *     reply: string
+ *   }) => Promise<{ status: 'completed'|'ask'|'handoff'|'failed', reply?: string, slots?: object, nextId?: string,
+ *     error?: string, contextChars?: number }>,
+ *   state?: object, budget?: { maxNodes?: number, maxInvalidTransitions?: number, handoffTtlMs?: number },
+ *   now?: number|string, onEvent?: (type: string, payload: object) => void,
  * }} options
- * @returns {Promise<object>} 见下方 status 说明；state 字段与传入的 state 是同一个对象
+ * @returns {Promise<object>} 见下方 status 说明；state 字段与传入的 state 是同一个对象。
+ *   status='handoff' 时额外返回 { resume: { sopId, currentNodeId, slots, steps, defaultNextId, expiresAt }, expiresAt }，
+ *   resume 可原样存档，之后交给 resumeHandoff() 决定"恢复原节点"还是"过期后沿默认出口继续"。
  */
 export async function runSop(rawSop, options = {}) {
   const { runNode, onEvent } = options;
@@ -100,7 +119,8 @@ export async function runSop(rawSop, options = {}) {
   const checked = validateSop(rawSop);
   if (!checked.ok) throw new Error(`SOP 不可执行：${checked.errors.join("；")}`);
   const sop = checked.sop;
-  const { maxNodes, maxInvalidTransitions } = readBudget(options.budget);
+  const { maxNodes, maxInvalidTransitions, handoffTtlMs } = readBudget(options.budget);
+  const nowMs = resolveNow(options.now);
 
   const st = options.state && typeof options.state === "object" ? options.state : {};
   if (st.sopId && st.sopId !== sop.sopId)
@@ -159,7 +179,11 @@ export async function runSop(rawSop, options = {}) {
 
     while (!outcome) {
       attempt += 1;
-      const ctx = { node, slots: st.slots, allowed, stepIndex, attempt, lastError };
+      const ctx = {
+        node, slots: st.slots, allowed, stepIndex, attempt, lastError,
+        // 人工回填的回复（resumeHandoff 恢复时写进 state.handoffReply）：节点据此继续，不必重问。
+        reply: typeof st.handoffReply === 'string' ? st.handoffReply : '',
+      };
       const raw = await runNode(node, ctx);
       const res = raw && typeof raw === "object" ? raw : { status: "failed", reply: String(raw ?? "") };
       if (res.slots && typeof res.slots === "object" && !Array.isArray(res.slots))
@@ -209,6 +233,7 @@ export async function runSop(rawSop, options = {}) {
     }
 
     if (outcome.kind === "completed") {
+      const reportedChars = outcome.res.contextChars;
       st.steps.push({
         stepIndex,
         nodeId: current,
@@ -216,6 +241,10 @@ export async function runSop(rawSop, options = {}) {
         nextId: outcome.target,
         attempts: outcome.attempts,
         summary: summarize(outcome.res.reply),
+        // 实际塞进模型提示的上下文字符数（由 runNode 上报）；没有上报就不写，别拿 0 冒充。
+        ...(typeof reportedChars === "number" && Number.isFinite(reportedChars)
+          ? { contextChars: Math.max(0, Math.floor(reportedChars)) }
+          : {}),
       });
       st.currentNodeId = outcome.target;
       emit("node_completed", {
@@ -229,11 +258,27 @@ export async function runSop(rawSop, options = {}) {
     if (outcome.kind === "ask" || outcome.kind === "handoff") {
       // 挂起：不推进、不写 steps，原样把 runNode 的返回交回调用方。
       emit("node_suspended", { nodeId: current, status: outcome.kind });
-      return {
+      const suspended = {
         ...base(), ok: true, status: outcome.kind, nodeId: current,
         reply: outcome.res.reply, nextId: outcome.res.nextId ?? null,
         result: outcome.res, lastError, done: false,
       };
+      if (outcome.kind === "handoff") {
+        // 转人工必须留一份可存档的 resume 载荷：人回了 → 从原节点继续；
+        // 人一直不回 → 过期后沿当前节点的默认出口继续（没有默认出口就 failed，见 resumeHandoff）。
+        const expiresAt = nowMs == null ? null : new Date(nowMs + handoffTtlMs).toISOString();
+        suspended.expiresAt = expiresAt;
+        suspended.resume = {
+          sopId: sop.sopId,
+          currentNodeId: current,
+          slots: { ...st.slots },
+          steps: st.steps.slice(),
+          defaultNextId: defaultNext(sop, current),
+          expiresAt,
+        };
+        emit("handoff_suspended", { nodeId: current, expiresAt, defaultNextId: suspended.resume.defaultNextId });
+      }
+      return suspended;
     }
 
     const error = String(outcome.error || outcome.res?.reply || "节点执行失败");
@@ -243,4 +288,54 @@ export async function runSop(rawSop, options = {}) {
       reply: outcome.res?.reply, error, lastError, done: false,
     };
   }
+}
+
+/**
+ * 恢复一次转人工挂起。三态清晰，不猜：
+ *   · 未过期  → status='resumed'：state.currentNodeId 还是原节点，人工回复写进 state.handoffReply，
+ *               调用方拿 state 再跑 runSop 就只补这一节点（ctx.reply 里能读到回复）。
+ *   · 已过期且有默认出口 → status='fallback'：state.currentNodeId 直接落到默认出口，沿它继续。
+ *   · 已过期且没有默认出口 → ok:false / status='failed'，error 里写清节点和原因。
+ * expiresAt 缺失/坏掉时按"未过期"处理（不因坏数据误杀流程）。
+ *
+ * @param {object} resume runSop(...).resume 原样（或其存档副本）
+ * @param {{ reply?: string, now?: number|string, expiredAction?: 'fallback'|'failed' }} [options]
+ *   now 由调用方给（runner 不读时钟）；expiredAction 默认 'fallback'（沿默认出口继续），
+ *   传 'failed' 则过期即失败——用于"宁可停下也不要自动走"的严谨流程。
+ */
+export function resumeHandoff(resume, { reply = "", now, expiredAction = "fallback" } = {}) {
+  const rec = resume && typeof resume === "object" ? resume : {};
+  const nowMs = resolveNow(now);
+  const expiresMs = Date.parse(String(rec.expiresAt ?? ""));
+  const expired = nowMs != null && Number.isFinite(expiresMs) ? nowMs >= expiresMs : false;
+  const state = {
+    sopId: rec.sopId,
+    currentNodeId: rec.currentNodeId,
+    steps: Array.isArray(rec.steps) ? rec.steps.slice() : [],
+    slots: rec.slots && typeof rec.slots === "object" && !Array.isArray(rec.slots) ? { ...rec.slots } : {},
+    handoffReply: String(reply ?? ""),
+    resumedFromHandoff: true,
+  };
+  if (!expired) {
+    return { ok: true, status: "resumed", expired: false, from: state.currentNodeId, state, reply: state.handoffReply };
+  }
+  const action = String(expiredAction || "fallback").toLowerCase();
+  if (action === "fail" || action === "failed") {
+    return {
+      ok: false, status: "failed", expired: true, from: rec.currentNodeId, state,
+      error: `转人工已超时（expiresAt=${rec.expiresAt || "未设置"}），按 expiredAction=failed 不自动继续，停在节点 ${rec.currentNodeId || "（未知）"}`,
+    };
+  }
+  const to = rec.defaultNextId == null ? "" : String(rec.defaultNextId).trim();
+  if (to) {
+    state.currentNodeId = to;
+    return {
+      ok: true, status: "fallback", expired: true, from: rec.currentNodeId,
+      fallbackTo: to, state, reply: state.handoffReply,
+    };
+  }
+  return {
+    ok: false, status: "failed", expired: true, from: rec.currentNodeId, state,
+    error: `转人工已超时（expiresAt=${rec.expiresAt || "未设置"}）且节点 ${rec.currentNodeId || "（未知）"} 没有默认出口，流程无法自动继续`,
+  };
 }

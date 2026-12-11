@@ -1070,6 +1070,16 @@ const runMemoryHygieneQuietly = async () => {
 };
 setTimeout(() => { void runMemoryHygieneQuietly() }, 5 * 60_000).unref?.();
 setInterval(() => { void runMemoryHygieneQuietly() }, 6 * 3600_000).unref?.();
+// 2026-12-11：SOP 转人工的过期扫描。人工不回不能永久占着流程——过期后按默认出口继续，
+// 没有默认出口就标失败（不假装批准）。扫描幂等：连跑两次结果一致。
+const runSopHandoffSweepQuietly = async () => {
+  try {
+    const r = await sweepExpiredHandoffs({ wsRoot: WS_ROOT });
+    if (r?.expired?.length) console.log(`[sop] 人工挂起过期 ${r.expired.length} 条（fallback ${r.fallback || 0} / failed ${r.failed || 0}）`);
+  } catch (e) { console.log("[sop] 挂起过期扫描失败:", String(e?.message || e).slice(0, 120)); }
+};
+setTimeout(() => { void runSopHandoffSweepQuietly(); }, 2 * 60_000).unref?.();
+setInterval(() => { void runSopHandoffSweepQuietly(); }, 30 * 60_000).unref?.();
 memWatch.start(() => ({ runs: runStore.list().length, sessions: activeSessions.size, streams: chatStreams.size(), jobs: jobPool.summary().running }));
 // 2026-10-24：GC 观测。长停顿到底是 GC 还是别的，用它把话说死：
 // 超过 50ms 的 GC 会打一行 [gc] <kind> <ms>，和 loop-lag 的时间轴对得上就能确认。
@@ -4760,6 +4770,7 @@ async function runDreamCycle(fresh = false) {
 }
 
 import { createPendingApi } from "./engine/pending-api.mjs";
+import { createSopHandoffApi, sweepExpiredHandoffs } from "./engine/sop/handoff-sweep.mjs";
 import { createBoardApi } from "./engine/board-api.mjs";
 import { createHistoryApi } from "./engine/history-api.mjs";
 import { createWorkbenchRoutes } from "./engine/workbench-routes.mjs";
@@ -4858,6 +4869,8 @@ const API_ROUTES = [
   ["GET", /^\/api\/pending\/([^/]+)$/, (res, req, url, m) => pendingApi.get(res, m[1])],
   ["POST", /^\/api\/pending\/([^/]+)\/accept$/, (res, req, url, m) => pendingApi.accept(res, m[1])],
   ["POST", /^\/api\/pending\/([^/]+)\/reject$/, async (res, req, url, m) => pendingApi.reject(res, m[1], await readBody(req, 4))],
+  // 转人工挂起队列（2026-12-10，只读）：GET /api/sop/handoffs?status=pending|expired
+  ["GET", "/api/sop/handoffs", (res, req, url) => sopHandoffsApi.list(res, url?.searchParams?.get("status") || "pending")],
   // ── 连续创作编排（阶段一：项目/Story Bible/镜头运行记录）──
   ["GET", "/api/story/projects", (res) => handleStoryProjects({ root: WS_ROOT }, res)],
   ["POST", "/api/story/projects", async (res, req) => handleStoryProjects({ root: WS_ROOT }, res, await readBody(req, 4))],
@@ -7941,6 +7954,9 @@ const corsPolicy = createCorsPolicy(CONFIG.corsOrigins);
 // withCache 的实例在 API_ROUTES 之前创建。
 //
 const pendingApi = createPendingApi({ wsRoot: WS_ROOT, json, readBody });
+// 2026-12-10：SOP 转人工挂起队列（只读）。过期扫描是幂等函数，暴露给定时任务/接口调用；
+// 这里只挂查询入口，方便排查"流程卡在哪个 handoff 节点、是不是已经过期"。
+const sopHandoffsApi = createSopHandoffApi({ wsRoot: WS_ROOT, json });
 const historyApi = createHistoryApi({ wsRoot: WS_ROOT, json, readBody });
 const boardApi = createBoardApi({
   json,
