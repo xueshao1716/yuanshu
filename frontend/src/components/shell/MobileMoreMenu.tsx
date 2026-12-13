@@ -18,6 +18,7 @@ const MORE_ROUTES: { route: Route; icon: typeof Sparkles; label: string }[] = [
   { route: 'soul', icon: Sparkles, label: ROUTE_LABELS.soul },
   { route: 'goals', icon: Target, label: ROUTE_LABELS.goals },
   { route: 'followups', icon: ListTodo, label: ROUTE_LABELS.followups },
+  { route: 'sop', icon: Workflow, label: ROUTE_LABELS.sop },
   { route: 'aboutme', icon: UserRound, label: ROUTE_LABELS.aboutme },
   { route: 'grants', icon: ShieldCheck, label: ROUTE_LABELS.grants },
   { route: 'tv', icon: Film, label: ROUTE_LABELS.tv },

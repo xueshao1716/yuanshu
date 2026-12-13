@@ -9,7 +9,13 @@ import { ROUTE_LABELS } from "./route-labels.mjs";
 export const TARGETS = [
   { words: ["定时任务", "任务清单", "任务列表", "待办", "任务"], route: "tasks" },
   { words: ["事务台", "路由器", "路由判断", "待你拍板", "交付门", "脑区"], route: "gateway" },
-  { words: ["插件商店", "插件中心", "插件"], route: "plugins" },
+  { words: ["技能商店", "插件商店", "插件中心", "插件"], route: "plugins" },
+  { words: ["运行健康"], route: "health" },
+  { words: ["协作 agent", "协作 Agent"], route: "agents" },
+  { words: ["流程与时间线", "SOP", "sop"], route: "sop" },
+  { words: ["目标"], exact: true, route: "goals" },
+  { words: ["跟进"], exact: true, route: "followups" },
+  { words: ["关于你"], exact: true, route: "aboutme" },
   { words: ["授权中心", "权限", "授权"], route: "grants" },
   { words: ["自动补丁", "补丁"], route: "autopatch" },
   { words: ["灵魂培养", "培养", "人格"], route: "soul" },
@@ -83,7 +89,12 @@ export function parseOpenIntent(text) {
   if (!OPEN_VERB.test(t)) return null;
   // 先匹配更长的词
   const flat = [];
-  for (const target of TARGETS) for (const w of target.words) flat.push({ word: w, route: target.route });
+  for (const target of TARGETS) {
+    for (const w of target.words) {
+      if (target.exact && t.replace(OPEN_VERB, "").trim() !== w) continue;
+      flat.push({ word: w, route: target.route });
+    }
+  }
   flat.sort((a, b) => b.word.length - a.word.length);
   for (const item of flat) {
     if (!t.includes(item.word)) continue;

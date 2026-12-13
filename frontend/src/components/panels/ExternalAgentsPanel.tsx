@@ -12,7 +12,19 @@ export default function ExternalAgentsPanel() {
   const [st, setSt] = useState<ExternalAgentsStatus | null>(null)
   const [busy, setBusy] = useState(false)
 
-  useEffect(() => { SystemApi.externalAgents().then(setSt).catch(() => setSt(null)) }, [])
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const load = () => {
+    setFailed(false)
+    setAttempt(n => n + 1)
+  }
+  useEffect(() => {
+    let active = true
+    SystemApi.externalAgents()
+      .then(value => { if (active) setSt(value) })
+      .catch(() => { if (active) setFailed(true) })
+    return () => { active = false }
+  }, [attempt])
 
   const save = async (patch: { enabled?: boolean; dailyCap?: number; agents?: Record<string, boolean> }) => {
     setBusy(true)
@@ -25,7 +37,13 @@ export default function ExternalAgentsPanel() {
     } finally { setBusy(false) }
   }
 
-  if (!st) return <div className="text-xs text-pi-dim2">读取中…</div>
+  if (failed) return (
+    <div role="alert" className="flex items-center gap-2 text-sm text-pi-text">
+      读取协作智能体失败
+      <button type="button" className="btn-ghost min-h-11 px-3" onClick={load}>重试</button>
+    </div>
+  )
+  if (!st) return <div role="status" className="text-xs text-pi-dim2">读取中…</div>
   const on = st.enabled
 
   return (

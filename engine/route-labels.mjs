@@ -24,5 +24,11 @@ export const ROUTE_LABELS = {
   tv: "影视",
   autopatch: "自动补丁",
   gateway: "事务台",
-  plugins: "插件商店",
+  plugins: "技能商店",
+  health: "运行健康",
+  agents: "协作 agent",
+  goals: "目标",
+  sop: "流程与时间线",
+  followups: "跟进",
+  aboutme: "关于你",
 };

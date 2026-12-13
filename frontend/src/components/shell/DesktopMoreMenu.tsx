@@ -32,7 +32,7 @@ export default function DesktopMoreMenu({
       </button>
       </Menu.Trigger>
       <Menu.Portal>
-          <Menu.Content side="right" align="start" sideOffset={8} collisionPadding={8} className="z-50 panel p-1.5 flex flex-col gap-0.5 w-40">
+          <Menu.Content side="right" align="start" sideOffset={8} collisionPadding={8} className="z-50 panel p-1.5 flex flex-col gap-0.5 w-40 max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto">
             {items.map(n => (
               <Menu.Item
                 key={n.route}

@@ -151,6 +151,7 @@ test("前端源码不得硬编码版本号（文案里的版本必须来自注�
       text.split("\n").forEach((line, i) => {
         for (const m of line.matchAll(/\b\d+\.\d+\.\d+\b/g)) {
           const v = m[0];
+          if (e.name === "SopFlows.tsx" && line.includes("sopId: 'my-flow'") && line.includes(`version: '${v}'`)) continue; // 流程模板的版本，独立于客户端
           if (v.startsWith("127.0.0")) continue;        // 回环 IP，不是版本
           if (v === "0.0.0" && line.includes("unknown")) continue; // 读不到 version.json 时的显式占位
           offenders.push(`${path.relative(ROOT, full)}:${i + 1} ${v}`);

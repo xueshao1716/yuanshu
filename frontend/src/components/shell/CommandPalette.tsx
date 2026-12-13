@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as D from '@radix-ui/react-dialog'
 import { useRestoreFocus } from '../../hooks/useRestoreFocus'
-import { Bot, Film, MessagesSquare, BrainCircuit, ClipboardCheck, Images, Clock4, LayoutGrid, FolderClosed, Package, SquareTerminal, Settings2, Plus, CornerDownLeft, LayoutDashboard, Sparkles, Factory, Palette, Database, MonitorCog, Cpu, Activity, ChevronsLeftRight, ShieldCheck, Workflow, Download, Plug, Target, ListTodo, UserRound } from 'lucide-react'
+import { Bot, Film, GitCompare, MessagesSquare, BrainCircuit, ClipboardCheck, Images, Clock4, LayoutGrid, FolderClosed, Package, SquareTerminal, Settings2, Plus, CornerDownLeft, LayoutDashboard, Sparkles, Factory, Palette, Database, MonitorCog, Cpu, Activity, ChevronsLeftRight, ShieldCheck, Workflow, Download, Plug, Target, ListTodo, UserRound } from 'lucide-react'
 import { useApp } from '../../store'
 import { toast } from './Toast'
 import { useLiquidGlass } from './LiquidGlass'
@@ -70,6 +70,8 @@ export default function CommandPalette({ open, onClose, nav, onRightPanel, onMod
       page('health', '打开运行健康（机制新鲜度 / 退化 / 审计）', Activity),
       page('grants', '打开授权中心（放权 / 提权 / 批准）', ShieldCheck),
       page('goals', '打开目标（长期目标的完整时间线）', Target),
+      page('sop', '打开流程与时间线（SOP）', Workflow),
+      page('autopatch', '打开自动补丁', GitCompare),
       page('followups', '打开跟进（你说过要办的事 · 快用完的东西）', ListTodo),
       page('aboutme', '打开关于你（她记得你什么，可改可删）', UserRound),
       { key: 'rp-inspect', icon: ClipboardCheck, label: '右栏 · 任务检查', hint: '对话页', run: () => { onRightPanel('inspect'); nav('chat'); onClose() } },

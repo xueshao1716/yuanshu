@@ -8,6 +8,13 @@ import { ROUTE_LABELS } from "../../engine/route-labels.mjs";
 
 const root = path.resolve(import.meta.dirname, "../..");
 
+test("独立页面名称精确导航，普通句子不误跳", () => {
+  for (const route of ["health", "agents", "goals", "sop", "followups", "aboutme", "plugins"]) {
+    assert.equal(parseOpenIntent("打开" + ROUTE_LABELS[route])?.route, route);
+  }
+  assert.equal(parseOpenIntent("看看目标是否合适"), null);
+});
+
 test("打开任务清单 → tasks", () => {
   const r = parseOpenIntent("打开任务清单");
   assert.equal(r.route, "tasks");

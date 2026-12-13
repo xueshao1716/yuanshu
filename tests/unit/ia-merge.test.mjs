@@ -3,6 +3,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 const read = f => fs.readFileSync(new URL(`../../frontend/src/${f}`, import.meta.url), 'utf8');
 
+test('流程与自动补丁在桌面和手机更多菜单、命令面板都有入口', () => {
+  const desktop = read('nav.ts').match(/RAIL_MORE\s*=\s*\[([^\]]*)\]/)[1];
+  const mobile = read('components/shell/MobileMoreMenu.tsx');
+  for (const route of ['sop', 'autopatch']) {
+    assert.ok(desktop.includes(`'${route}'`), route);
+    assert.ok(mobile.includes(`route: '${route}'`), route);
+    assert.ok(read('components/shell/CommandPalette.tsx').includes(`page('${route}',`), route);
+  }
+});
+
 test('相近页面并入同一板块：旧路由保留为深链别名并归属所在板块', () => {
   const nav = read('nav.ts');
   const more = nav.match(/RAIL_MORE\s*=\s*\[([^\]]*)\]/)[1];
