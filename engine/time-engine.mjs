@@ -40,6 +40,19 @@ export function createTimeEngine(runner, opts = {}) {
       if (fs.existsSync(taskFile)) {
         const d = JSON.parse(fs.readFileSync(taskFile, "utf8"));
         tasks = (Array.isArray(d.tasks) ? d.tasks : []).map(migrate);
+        let changed = false;
+        for (const t of tasks) {
+          const run = t.scheduledRun;
+          if (run?.status !== "started") continue;
+          run.status = "interrupted";
+          const startedAt = Date.parse(run.startedAt);
+          recordRun(t, run.queueId, Number.isFinite(startedAt) ? startedAt : Date.now(),
+            "interrupted", "服务重启，执行和通知结果未确认；未自动重跑", run.runId, "schedule");
+          t.history[0].durationMs = null;
+          if (t.type === "once" && t.state === "active") t.state = "archived";
+          changed = true;
+        }
+        if (changed) save();
       }
     } catch { tasks = []; }
   }
@@ -47,7 +60,8 @@ export function createTimeEngine(runner, opts = {}) {
     try {
       fs.mkdirSync(path.dirname(taskFile), { recursive: true });
       atomicWriteJson(taskFile, { tasks, updatedAt: new Date().toISOString() });
-    } catch {}
+      return true;
+    } catch { return false; }
   }
 
   // 注册：type=once(需 date+at) / daily(at) / weekly(day+at, 周一=1)
@@ -100,17 +114,37 @@ export function createTimeEngine(runner, opts = {}) {
   function archive(id) { return setState(id, "archived"); }
 
   // ── 执行身份与运行历史 ──
-  function recordRun(t, queueId, startedAt, status, result, runId = "") {
+  function recordRun(t, queueId, startedAt, status, result, runId = "", trigger) {
     t.history = t.history || [];
     // runId = 内部 run 的可追 id（看门狗/审计行用它指认这次执行）；老记录没有这个字段也不影响读取。
-    t.history.unshift({ queueId, runId, startedAt, durationMs: Date.now() - startedAt, status, result: String(result || "").slice(0, RESULT_CAP) });
+    t.history.unshift({ queueId, runId, startedAt, durationMs: Date.now() - startedAt, status, result: String(result || "").slice(0, RESULT_CAP), ...(trigger ? { trigger } : {}) });
     if (t.history.length > HISTORY_CAP) t.history.length = HISTORY_CAP;
   }
 
   // 执行一次（调度到期 or 手动 runNow 共用）；返回 queueId
-  async function execute(t, trigger = "schedule") {
+  async function execute(t, trigger = "schedule", slotDay = "") {
     const queueId = randomUUID().slice(0, 12);
     const startedAt = Date.now();
+    const previousStart = t.lastStart;
+    const previousSchedule = t.scheduledRun;
+    // Legacy timestamps do not identify the trigger. Keep their conservative
+    // dedupe decision, but never use a new manual run as schedule evidence.
+    if (trigger === "manual" && !Object.hasOwn(t, "scheduledRun")) {
+      const legacy = legacyStart(t);
+      t.scheduledRun = legacy ? { startedAt: legacy.toISOString(), status: "legacy" } : null;
+    }
+    t.lastStart = new Date(startedAt).toISOString();
+    if (trigger === "schedule") {
+      t.scheduledRun = { slotDay, queueId, startedAt: t.lastStart, status: "started" };
+    }
+    // A run that can send notifications or mutate files needs a durable claim.
+    if (!save()) {
+      if (previousSchedule === undefined) delete t.scheduledRun;
+      else t.scheduledRun = previousSchedule;
+      if (previousStart === undefined) delete t.lastStart;
+      else t.lastStart = previousStart;
+      return { error: "任务启动记录写入失败，未执行", status: "error" };
+    }
     const controller = new AbortController();
     // 先建内部轮次：成功/失败/取消都要在 finally 收尾（不能只有开始）。
     const round = rounds ? rounds.begin({
@@ -124,9 +158,6 @@ export function createTimeEngine(runner, opts = {}) {
     running.set(t.id, queueId);
     controllers.set(t.id, controller);
     stopRequested.delete(t.id);
-    // 开跑前先落盘：执行中进程崩溃时 lastRun 写不进去，补跑判定靠它避免重启后反复重跑同一天。
-    t.lastStart = new Date(startedAt).toISOString();
-    save();
     let status = "ok", result = "";
     try {
       const runOnce = () => (runner ? runner({ ...t, firedAt: new Date().toISOString(), queueId, trigger, internalRunId: round?.runId || "" }, controller.signal) : null);
@@ -147,16 +178,42 @@ export function createTimeEngine(runner, opts = {}) {
       else if (!confirmed) status = status === "error" ? "error" : "stopped";
       t.lastRun = new Date(startedAt).toISOString();
       t.runs = (t.runs || 0) + 1;
-      recordRun(t, queueId, startedAt, status, result, round?.runId || "");
+      recordRun(t, queueId, startedAt, status, result, round?.runId || "", trigger);
+      const historyRow = t.history[0];
+      const expectsNotice = !!onTaskFinished && (status === "error" || (status === "ok" && t.notify === true));
+      if (expectsNotice) historyRow.delivery = { status: "unconfirmed" };
+      if (trigger === "schedule") {
+        t.scheduledRun.status = status;
+        t.scheduledRun.finishedAt = new Date().toISOString();
+      }
       if (t.type === "once" && t.state === "active") t.state = "done"; // 一次性完成自动入档
-      save();
+      const saved = save();
       // 收尾内部 run：ok→completed、error→failed、stopped→stopped（取消也写终态）。
       if (round) {
         const finalStatus = status === "ok" ? "completed" : status === "stopped" ? "stopped" : "failed";
         round.finish(finalStatus, { error: finalStatus === "completed" ? "" : result });
       }
-      if (onTaskFinished) {
-        try { Promise.resolve(onTaskFinished({ id: t.id, label: t.label || String(t.prompt || "").slice(0, 60), title: t.title || "", status, result: String(result || "").slice(0, 400), notify: t.notify === true, trigger })).catch(() => {}); } catch {}
+      if (onTaskFinished && saved) {
+        const finish = async () => {
+          try {
+            const receipt = await onTaskFinished({ id: t.id, queueId, label: t.label || String(t.prompt || "").slice(0, 60), title: t.title || "", status, result: String(result || "").slice(0, 400), notify: t.notify === true, trigger });
+            if (!expectsNotice || !receipt) return;
+            const channel = value => String(value || "skipped").split(":")[0];
+            const wechat = channel(receipt.wechat), pushplus = channel(receipt.pushplus);
+            const channels = [wechat, pushplus];
+            historyRow.delivery = {
+              status: channels.includes("sent") ? "sent" : channels.includes("failed") ? "failed"
+                : channels.includes("paused") ? "paused" : receipt.id ? "in-app" : "unconfirmed",
+              wechat, pushplus, eventId: receipt.id || null,
+            };
+            save();
+          } catch (e) {
+            console.log(`[time-engine] 任务 ${t.id} 通知结果未确认：${String(e?.message || e).slice(0, 100)}`);
+          }
+        };
+        void finish();
+      } else if (!saved) {
+        console.log(`[time-engine] 任务 ${t.id} 结束记录写入失败，保留启动记录，不发送完成通知`);
       }
       // 技能自主沉淀钩子：任务成功且有实质结果 → 异步评估是否值得沉淀为技能（Hermes 闭环）
       if (onTaskDone && status === "ok" && result && result.length >= 120) {
@@ -171,8 +228,8 @@ export function createTimeEngine(runner, opts = {}) {
     const t = find(id);
     if (!t) return { error: "任务不存在" };
     if (running.has(t.id)) return { error: "任务正在执行中", queueId: running.get(t.id) };
-    const { queueId } = await execute(t, "manual");
-    return { ok: true, queueId };
+    const { queueId, error } = await execute(t, "manual");
+    return error ? { error } : { ok: true, queueId };
   }
 
   // stopRun：请求停止当前执行。拿到业务确认（running 移除该 queueId）才算成功；
@@ -190,6 +247,10 @@ export function createTimeEngine(runner, opts = {}) {
 
   // 判断任务在 now 是否到期（含防重复）
   const localYmd = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  function legacyStart(t) {
+    const stamps = [t.lastRun, t.lastStart].map(s => Date.parse(s)).filter(Number.isFinite);
+    return stamps.length ? new Date(Math.max(...stamps)) : null;
+  }
   // 到点之后当天都算到期（不再要求恰好在那一分钟）：服务在 at 那分钟宕机或重启，
   // 起来后当天补跑一次。当天新建/在 at 之后才建的任务不补跑，免得一建就触发。
   function isDue(t, now) {
@@ -201,42 +262,48 @@ export function createTimeEngine(runner, opts = {}) {
     const today = localYmd(now);
     const created = t.created ? new Date(t.created) : null;
     if (created && localYmd(created) === today && created > slot) return false;
-    const stamps = [t.lastRun, t.lastStart].filter(Boolean).map(v => new Date(v)).filter(d => !Number.isNaN(d.getTime()));
-    const last = stamps.length ? new Date(Math.max(...stamps.map(d => d.getTime()))) : null;
+    const scheduled = t.scheduledRun;
+    const startedAt = Object.hasOwn(t, "scheduledRun")
+      ? (scheduled?.startedAt ? new Date(scheduled.startedAt) : null)
+      : legacyStart(t);
+    const lastDay = scheduled?.slotDay || (startedAt && localYmd(startedAt));
     if (t.type === "once") {
       if (t.date !== today) return false;
-      if (last) return false;
+      if (startedAt || (t.runs || 0) > 0) return false;
       return true;
     }
     if (t.type === "daily") {
-      if (last && localYmd(last) === today) return false;
+      if (lastDay === today) return false;
       return true;
     }
     if (t.type === "weekly") {
       const dow = now.getDay() || 7;
       if (dow !== t.day) return false;
-      if (last && localYmd(last) === today) return false;
+      if (lastDay === today) return false;
       return true;
     }
     return false;
   }
 
   async function check() {
-    const now = new Date();
     for (const t of [...tasks]) {
-      if (running.has(t.id)) continue;
-      if (isDue(t, now)) await execute(t, "schedule");
+      if (running.has(t.id) || find(t.id) !== t) continue;
+      const now = new Date();
+      if (t.type === "once" && t.state === "active" && /^\d{4}-\d{2}-\d{2}$/.test(t.date) && t.date < localYmd(now)) {
+        t.state = "archived";
+        recordRun(t, "", now.getTime(), legacyStart(t) ? "interrupted" : "missed",
+          "已过一次性任务日期；未自动重跑", "", "schedule");
+        save();
+      } else if (isDue(t, now)) {
+        const run = await execute(t, "schedule", localYmd(now));
+        if (run.error) console.log(`[time-engine] 任务 ${t.id}：${run.error}`);
+      }
     }
-    // 过期 once 清理仅针对已 done/archived 的（active 的保留补跑权）
-    const today = localYmd(now);
-    const before = tasks.length;
-    tasks = tasks.filter(t => !(t.type === "once" && t.date < today && t.state !== "active"));
-    if (tasks.length !== before) save();
   }
 
   function start() {
-    load();
     if (timer) return;
+    load();
     console.log(`[time-engine] 任务中心已启动（${tasks.filter(t => t.state === "active").length} 个调度中 / 共 ${tasks.length} 个，每 ${CHECK_MS / 1000}s 检查）`);
     timer = setInterval(check, CHECK_MS);
     check(); // 启动立即检查一次（补跑重启期间到点的任务）

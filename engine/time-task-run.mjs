@@ -218,8 +218,23 @@ lessons 0-3 条，没有真教训就给空数组，别凑。同一个坑跨天�
 就永远是清单上的一条。`;
 }
 
+export function timeTaskKind(task) {
+  const label = String(task?.label || "").trim();
+  if (label === "自我反思") return "reflection";
+  if (label === "早报" || label === "晚报") return "brief";
+  return "general";
+}
+
 export function composeTimeTaskMessages(task, ctx) {
-  return [{ role: "user", content: buildTimeTaskPrompt(task, collectTimeTaskBrief(ctx)) }];
+  const kind = timeTaskKind(task);
+  if (kind === "reflection") {
+    return [{ role: "user", content: buildTimeTaskPrompt(task, collectTimeTaskBrief(ctx)) }];
+  }
+  const prompt = String(task?.prompt || "");
+  const rule = kind === "brief"
+    ? "只输出正文，不要调用发送工具或修改文件。通知由任务中心统一发送；材料不足时如实注明。"
+    : "按任务要求直接执行，并记录实际结果。";
+  return [{ role: "user", content: `${prompt}\n\n【任务执行规则】${rule}` }];
 }
 
 export function timeTaskReadTools(all = []) {

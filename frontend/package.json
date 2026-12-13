@@ -1,7 +1,7 @@
 {
   "name": "yuanshu-frontend",
   "private": true,
-  "version": "2.242.1",
+  "version": "2.242.2",
   "type": "module",
   "scripts": {
     "dev": "vite",

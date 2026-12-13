@@ -42,7 +42,11 @@ const RUN_STATUS: Record<string, { label: string; tone: string; icon: typeof Che
   error: { label: '失败', tone: 'text-pi-danger bg-pi-danger/10 border-pi-danger/25', icon: CircleX },
   stopped: { label: '已停止', tone: 'text-pi-warning bg-pi-warning/10 border-pi-warning/25', icon: Square },
   stop_requested: { label: '停止中', tone: 'text-pi-warning bg-pi-warning/10 border-pi-warning/25', icon: Square },
+  missed: { label: '已错过', tone: 'text-pi-warning bg-pi-warning/10 border-pi-warning/25', icon: Timer },
+  interrupted: { label: '已中断', tone: 'text-pi-warning bg-pi-warning/10 border-pi-warning/25', icon: Square },
 }
+
+const DELIVERY_LABEL = { sent: '已发送', failed: '发送失败', paused: '发送已暂停', 'in-app': '仅站内', unconfirmed: '结果未确认' }
 
 function runStatus(status: string) {
   return RUN_STATUS[status] || { label: status || '未知', tone: 'text-pi-dim2 bg-pi-bg3 border-pi-border-soft', icon: Timer }
@@ -82,10 +86,11 @@ function runTimestamp(startedAt: string) {
 }
 
 function RunHistory({ id }: { id: string }) {
-  const { data, isLoading } = useSWR(`task-history-${id}`, () => TasksApi.history(id), { dedupingInterval: 5000 })
+  const { data, error, isLoading } = useSWR(`task-history-${id}`, () => TasksApi.history(id), { dedupingInterval: 5000, refreshInterval: 15000 })
   const [expandedResults, setExpandedResults] = useState<Set<string>>(new Set())
   if (isLoading) return <div className="text-[11px] text-pi-dim2 py-2">加载历史…</div>
   const hist = data?.history || []
+  if (!hist.length && error) return <div role="status" className="text-[11px] text-pi-danger py-2">运行记录加载失败</div>
   if (!hist.length) return <div className="text-[11px] text-pi-dim2 py-2">暂无运行记录</div>
 
   // 历史最多展示最近 10 条，先按自然日分组，让长记录变成可扫描的时间轴。
@@ -151,11 +156,13 @@ function RunHistory({ id }: { id: string }) {
                         <StatusIcon className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden="true" />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                           <span className={`inline-flex items-center rounded-pi-pill border px-1.5 py-0.5 text-[10px] font-medium ${status.tone}`}>{status.label}</span>
                           <time className="text-[11px] font-medium tabular-nums text-pi-text" dateTime={h.startedAt}>{formatRunTime(h.startedAt)}</time>
-                          <span className="ml-auto inline-flex items-center gap-1 text-[10px] text-pi-dim2"><Timer className="h-3 w-3" />{formatRunDuration(h.durationMs)}</span>
+                          {h.trigger && <span className="text-[10px] text-pi-dim2">{h.trigger === 'manual' ? '手动' : '定时'}</span>}
+                          {h.status !== 'missed' && h.status !== 'interrupted' && <span className="ml-auto inline-flex items-center gap-1 text-[10px] text-pi-dim2"><Timer className="h-3 w-3" />{formatRunDuration(h.durationMs)}</span>}
                         </div>
+                        {h.delivery && <div className="mt-1 text-[11px] text-pi-dim2">通知 · {DELIVERY_LABEL[h.delivery.status]}</div>}
                         <div className="task-run-result mt-1.5 flex items-start gap-2">
                           <span className="text-[10px] font-medium uppercase tracking-[0.08em] text-pi-dim2">任务结果</span>
                           {result ? (

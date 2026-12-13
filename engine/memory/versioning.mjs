@@ -36,14 +36,11 @@ function ensureRepo(wsRoot) {
   if (fs.existsSync(inited)) return { ws, gitDir };
   fs.mkdirSync(gitDir, { recursive: true });
   git(ws, ["--git-dir", gitDir, "--work-tree", ws, "init"]);
-  // 只跟踪记忆相关文件
+  // 即使手工查看 git status，也默认隐藏未列出的文件。
   const ignore = path.join(gitDir, "info");
   fs.mkdirSync(ignore, { recursive: true });
   fs.writeFileSync(path.join(ignore, "exclude"), [
     "*",
-    "!记忆.md",
-    "!记忆/**",
-    "记忆/.memgit/**",
     "记忆/**/*.bak",
   ].join("\n"), "utf8");
   return { ws, gitDir };
@@ -54,11 +51,14 @@ export function commitMemory({ wsRoot, message = "memory update", now = Date.now
   try {
     const { ws, gitDir } = ensureRepo(wsRoot);
     const base = ["--git-dir", gitDir, "--work-tree", ws];
-    git(ws, [...base, "add", "-A"]);
-    const status = git(ws, [...base, "status", "--porcelain"]).trim();
+    const tracked = new Set(git(ws, [...base, "ls-files", "-z"]).split("\0"));
+    const files = MEMORY_FILES.filter(f => tracked.has(f) || fs.lstatSync(path.join(ws, f), { throwIfNoEntry: false })?.isFile());
+    if (!files.length) return { ok: true, committed: false, reason: "no_change" };
+    git(ws, [...base, "add", "-f", "-A", "--", ...files]);
+    const status = git(ws, [...base, "status", "--porcelain", "--", ...files]).trim();
     if (!status) return { ok: true, committed: false, reason: "no_change" };
     git(ws, [...base, "-c", "user.name=元枢记忆", "-c", "user.email=memory@local",
-      "commit", "-m", `${String(message).slice(0, 100)} | ${new Date(now).toISOString().slice(0, 19)}`]);
+      "commit", "--only", "-m", `${String(message).slice(0, 100)} | ${new Date(now).toISOString().slice(0, 19)}`, "--", ...files]);
     const sha = git(ws, [...base, "rev-parse", "--short", "HEAD"]).trim();
     return { ok: true, committed: true, commit: sha, files: status.split(/\r?\n/).length };
   } catch (e) {
@@ -93,8 +93,12 @@ export function rollbackMemory({ wsRoot, commit } = {}) {
     const { ws, gitDir } = ensureRepo(wsRoot);
     const base = ["--git-dir", gitDir, "--work-tree", ws];
     // 先提交当前状态，回滚本身也可回滚
-    commitMemory({ wsRoot, message: `回滚前快照（到 ${target.slice(0, 7)}）` });
-    git(ws, [...base, "checkout", target, "--", "."]);
+    const before = commitMemory({ wsRoot, message: `回滚前快照（到 ${target.slice(0, 7)}）` });
+    if (!before.ok) return { ok: false, error: before.reason };
+    const tree = new Set(git(ws, [...base, "ls-tree", "-r", "--name-only", "-z", target]).split("\0"));
+    const files = MEMORY_FILES.filter(f => tree.has(f));
+    if (!files.length) return { ok: false, error: "目标提交没有可恢复的记忆文件" };
+    git(ws, [...base, "checkout", target, "--", ...files]);
     const after = commitMemory({ wsRoot, message: `回滚到 ${target.slice(0, 7)}` });
     return { ok: true, to: target, snapshot: after.commit || null };
   } catch (e) {

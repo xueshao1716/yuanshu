@@ -480,7 +480,7 @@ import { triageReport } from "./engine/crash-triage.mjs";
 import { readReportLedger } from "./engine/telemetry.mjs";
 import { setEnvWorkspace } from "./engine/runtime-env.mjs";
 import { loadSelfPolicy, selfTools, recordSelfAction, withinDailyLimit } from "./engine/self-agency.mjs";
-import { composeTimeTaskMessages, timeTaskReadTools, recordReflectionActions, parseReflectionActions, yesterdayYmd } from "./engine/time-task-run.mjs";
+import { composeTimeTaskMessages, timeTaskKind, timeTaskReadTools, recordReflectionActions, parseReflectionActions, yesterdayYmd } from "./engine/time-task-run.mjs";
 import { promoteReflectionLessons, buildLessonProposal, loadLessonLedger } from "./engine/lesson-promotion.mjs";
 import { buildLastNight } from "./engine/last-night.mjs";
 import { planReflectionExecution, recordActionAttempt, summarizeExecution, runOnTheSpotFix, executeReflectionAction, REFLECTION_EXEC_BUDGET_MS } from "./engine/reflection-exec.mjs";
@@ -9061,10 +9061,12 @@ setInterval(() => heartbeat(WS_ROOT, { pid: process.pid, version: String(APP_VER
         let out = "(无输出)";
         try {
           console.log(`[time-engine] 触发任务 ${task.id}(${task.queueId}): ${String(task.prompt).slice(0, 60)}`);
-          try { invalidateSessionCache(); } catch {}
+          const taskKind = timeTaskKind(task);
+          const isReflection = taskKind === "reflection";
+          if (isReflection) try { invalidateSessionCache(); } catch {}
           const messages = composeTimeTaskMessages(task, {
             wsRoot: CONFIG.cwd,
-            sessions: getSessionList(),
+            sessions: isReflection ? getSessionList() : [],
             now: new Date(),
           });
           // 2026-11-07：派活任务先开一棵独立 worktree（有授权 = 派活），
@@ -9101,11 +9103,11 @@ setInterval(() => heartbeat(WS_ROOT, { pid: process.pid, version: String(APP_VER
           console.log(`[time-engine] 自主执行：${selfPolicy.enabled ? '开' : '关'} · 工具 ${selfRun.map(t => t?.function?.name).join(',') || '（只读）'}`);
           // 2026-11-07：工单授权开始管工具面——只有派活（有授权）的任务才按授权裁，
           // 定时复盘/做梦这类没有授权对象，维持原样。只裁写/命令/git/发布/花钱，读类永远放行。
-          let taskTools = selfToolDefs;
+          let taskTools = taskKind === "general" ? selfToolDefs : timeTaskReadTools(selfToolDefs);
           try {
             const ticket = getMandate(WS_ROOT, task.id);
             if (ticket) {
-              const cut = filterToolsByScope(selfToolDefs, ticket.scope);
+              const cut = filterToolsByScope(taskTools, ticket.scope);
               taskTools = cut.tools;
               if (cut.dropped.length) console.log(`[mandate] ${task.id} 按授权裁掉 ${cut.dropped.join(',')}`);
             }
@@ -9137,7 +9139,7 @@ setInterval(() => heartbeat(WS_ROOT, { pid: process.pid, version: String(APP_VER
           });
           const r = failover.result;
           const completed = signal?.aborted || r?.aborted ? null : completedTaskText(r);
-          console.log(`[time-engine] 任务 ${task.id} 复盘轮用时 ${Math.round((Date.now() - tReflect0) / 60000)} 分钟`);
+          console.log(`[time-engine] 任务 ${task.id} ${isReflection ? "复盘轮用时" : "执行用时"} ${Math.round((Date.now() - tReflect0) / 60000)} 分钟`);
           if (signal?.aborted || r?.aborted) return { aborted: true };
           out = completed || "(无输出)";
           // 留痕：她这一轮做了什么（只读动作不记，动手才记）
@@ -9155,6 +9157,7 @@ ${String(out).slice(0, 16000)}
 `;
           if (signal?.aborted) return { aborted: true };
           try { fs.appendFileSync(logFile, entry); } catch {}
+          if (!isReflection) return String(out);
           // 复盘的行动清单落成承诺：这样"今天要做的"才可追踪——下一轮复盘会看到它、
           // 台前「待兑现承诺」会列它，结清仍只能由人给结论。没有 JSON 块的任务是无操作。
           if (signal?.aborted) return { aborted: true };
@@ -9339,8 +9342,8 @@ ${rows.map((r) => `- [${r.status}${r.closed ? "/已结清" : ""}] ${r.text}\n  �
               }
             }
           } catch (e) { console.log("[harness-probe] 跳过:", String(e?.message || e).slice(0, 100)); }
-          if (t.status === "error") return notifier.notify({ kind: "task", title: "元枢 · 定时任务失败", body: `${taskName}：${t.result}`, key: `task:${t.id}` });
-          if (t.status === "ok" && t.notify) return notifier.notify({ kind: "task", title: `元枢 · ${taskName} 已完成`, body: t.result || "任务已完成", key: `task:${t.id}`, toWechat: true });
+          if (t.status === "error") return notifier.notify({ kind: "task", title: "元枢 · 定时任务失败", body: `${taskName}：${t.result}`, key: `task:${t.id}:${t.queueId}` });
+          if (t.status === "ok" && t.notify) return notifier.notify({ kind: "task", title: `元枢 · ${taskName} 已完成`, body: t.result || "任务已完成", key: `task:${t.id}:${t.queueId}`, toWechat: true });
         },
       }); // 技能自主沉淀钩子（09-03，Hermes 闭环）
       timeEngine.start();
@@ -9456,7 +9459,10 @@ ${rows.map((r) => `- [${r.status}${r.closed ? "/已结清" : ""}] ${r.text}\n  �
     // 2026-10-28：承诺到点自动干活。
     // 之前只记「欠了什么事」，到点也没人去干；现在到点自己开跑，结果从出站层推给伙伴。
     const promiseChat = createLoopbackChat({ base: () => `http://127.0.0.1:${CONFIG.port}`, token: () => CONFIG.token });
+    let promiseSweepRunning = false;
     const promiseSweep = async () => {
+      if (promiseSweepRunning) return;
+      promiseSweepRunning = true;
       try {
         try { reapPromises({ wsRoot: WS_ROOT }); } catch {}
         const due = duePromises({ wsRoot: WS_ROOT, limit: 1 });
@@ -9471,6 +9477,7 @@ ${rows.map((r) => `- [${r.status}${r.closed ? "/已结清" : ""}] ${r.text}\n  �
         });
         if (out.fired || out.failed) console.log("[承诺] 本轮执行：完成", out.fired, "失败", out.failed);
       } catch (e) { console.log("[承诺] 扫描失败（忽略）：", String(e?.message || e).slice(0, 100)) }
+      finally { promiseSweepRunning = false; }
     };
     setTimeout(promiseSweep, 30 * 1000);
     setInterval(promiseSweep, 60 * 1000);
