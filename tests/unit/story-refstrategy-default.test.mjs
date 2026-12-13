@@ -6,6 +6,7 @@
 //  2) 项目级默认配方：把"这套设置"变成**项目的默认**，新段落自动套用，
 //     段落自己没说的地方由它兜底——否则同一部片子 10 个段落还是要点 10 遍。
 import test from 'node:test';
+import crypto from 'node:crypto';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -128,12 +129,15 @@ test('项目默认配方是"段落没说时的兜底"：负向/参数/变体数/
   await writeProject(root, project);
   const api = createStoryOrchestrator({ root, getModelList: () => [{ provider: 'p', id: 'img-1', capabilities: IMG_CAPS }] });
 
+  t.mock.method(crypto, 'randomInt', () => 42);
   const p1 = await planOf(api, {}, 'pd');
   assert.equal(detail(p1, '负向提示词').includes('配方负向'), true, '段落没写负向 → 用默认配方的');
   assert.equal(detail(p1, '参考图策略'), '2 张 · 定妆照优先', '策略也兜底');
   assert.equal(detail(p1, '上送参数').includes('832x1472'), true, '参数兜底');
   const seedShown = detail(p1, 'seed');
-  assert.doesNotMatch(seedShown, /999/, '**seed 刻意不从默认配方取**：那会让每一段都是同一个 seed');
+  assert.equal(seedShown, '42 ~ 44（3 个变体）', '使用本次随机值，不从默认配方取 seed');
+  const edge = await planOf(api, { seed: 999 }, 'pd');
+  assert.equal(detail(edge, 'seed'), '999、0、1（3 个变体）', '预览和实际变体必须在同一点回绕');
   assert.ok(Number.isFinite(Number(seedShown.split(' ')[0])), `seed 要是现掷出来的真数字，实际是「${seedShown}」`);
   assert.match(seedShown, /3 个变体/, '变体数兜底（配方说 3 版）');
   assert.match(detail(p1, '项目默认配方') || '', /项目默认/);

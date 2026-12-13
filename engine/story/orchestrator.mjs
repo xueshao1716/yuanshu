@@ -260,6 +260,15 @@ export function createStoryOrchestrator({ root, clock = {}, adapters = {}, gener
   // 单次生成能出几个变体（ComfyUI 的 batch_size）。上限刻意压到 4：
   // 每多一版就是一次真实计费调用，批量不该变成手滑烧钱。
   const VARIANT_MAX = 4;
+  const variantSeed = (seed, i) => SEED_RANGE.min + (seed - SEED_RANGE.min + i) % (SEED_RANGE.max - SEED_RANGE.min + 1);
+  function describeSeeds({ seed, variants }) {
+    if (variants === 1) return String(seed);
+    const last = variantSeed(seed, variants - 1);
+    const range = last < seed
+      ? Array.from({ length: variants }, (_, i) => variantSeed(seed, i)).join('、')
+      : `${seed} ~ ${last}`;
+    return `${range}（${variants} 个变体）`;
+  }
   const kindLabel = { novel: '文字段落', image: '画面', video: '视频片段' };
 
   // 一次生成要做的事，全部在这里算清楚。**预览与实跑共用它**：
@@ -364,7 +373,7 @@ export function createStoryOrchestrator({ root, clock = {}, adapters = {}, gener
     const steps = [
       { label: '输出类型', detail: kindLabel[plan.kind] || plan.kind },
       { label: '模型', detail: plan.model?.provider ? `${plan.model.provider}/${plan.model.id}` : '（未指定，交给上游默认）' },
-      { label: 'seed', detail: plan.variants > 1 ? `${plan.seed} ~ ${plan.seed + plan.variants - 1}（${plan.variants} 个变体）` : String(plan.seed) },
+      { label: 'seed', detail: describeSeeds(plan) },
       { label: '参考图', detail: plan.refStrategy.images === 0 ? '不使用（配方/设置里把参考图关掉了）' : plan.usedRefs.length ? `${plan.usedRefs.length} 张` : plan.caps.supported.reference ? '无（没有可用定妆照/素材）' : '未注入（模型未声明支持参考资产）' },
       { label: '参考图策略', detail: plan.refStrategy.images === 0 ? '不用参考图' : `${plan.refStrategy.images} 张 · ${plan.refStrategy.prefer === 'material' ? '素材优先' : '定妆照优先'}` },
       { label: '参考图清单', detail: plan.usedRefs.map((u, i) => `${i + 1}. ${String(u).slice(0, 90)}`).join('\n') || '—' },
@@ -527,7 +536,7 @@ export function createStoryOrchestrator({ root, clock = {}, adapters = {}, gener
       for (let i = 0; i < plan.variants; i++) {
         // 变体 seed 依次递增，但**不许越过上游区间**：999 + 变体数会直接换来一个 400。
         // 到头了就绕回区间开头（宁可两版撞 seed，也不能因为"第 4 版"整批失败）。
-        const seed = (plan.seed + i) % (SEED_RANGE.max + 1);
+        const seed = variantSeed(plan.seed, i);
         const run = createGenerationRun({
           ...input, kind: plan.kind, model: plan.model, projectId: id, sceneId: scene.id, beatId: beat.id,
           beatNo, sceneTitle: scene.title, seed, params: plan.params,
