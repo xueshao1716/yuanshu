@@ -221,6 +221,10 @@ import { configureTicketKey, issueTicket, verifyTicket, ticketScopeForPath, isTi
 import { mediaObservations } from "./engine/media/observations.mjs";
 import { createRunStore, runTitleOf } from "./engine/run-store.mjs";
 import { listInterruptedSessions, resumeSummaryLine } from "./engine/session-resume.mjs";
+import { listSops, getSop, validateOnly, saveSop, deleteSop } from "./engine/sop/store.mjs";
+import { buildTimeline, timelineSummary } from "./engine/timeline.mjs";
+import { listBoardsForTimeline } from "./engine/team-board.mjs";
+import { listHandoffs } from "./engine/sop/handoff-sweep.mjs";
 import { createInternalRounds } from "./engine/internal-rounds.mjs";
 import { createRunEventLog, pruneRunEvents } from "./engine/run-event-log.mjs";
 import { createRunManager } from "./engine/run-manager.mjs";
@@ -7666,7 +7670,37 @@ const API_ROUTES = [
   }],
   ["POST", "/api/runs", async (res, req) => { try { globalThis.__lastUserMsgAt = Date.now(); markRecentActivity(WS_ROOT); markOutreachReplied(WS_ROOT) } catch {} return runApi.create(res, await readBody(req, 12), req) }],
   // 2026-12-13：被中断、可续跑的会话清单（只读；自动续仍由 runManager.recover 管，有批次限流）
-  ["GET", "/api/sessions/interrupted", (res, req, url) => {
+  // 2026-12-13：流程定义（SOP）的只读 + 编辑接口。存储 记忆/流程/<id>.json，保存前强校验。
+  ["GET", "/api/sop/list", (res) => json(res, 200, listSops({ wsRoot: WS_ROOT }))],
+  ["GET", "/api/sop/get", (res, req, url) => {
+    const out = getSop({ wsRoot: WS_ROOT, sopId: url.searchParams.get("id") || "" });
+    return json(res, out.ok ? 200 : 404, out);
+  }],
+  ["POST", "/api/sop/validate", async (res, req) => {
+    const body = await readBody(req);
+    return json(res, 200, validateOnly({ sop: body?.sop || body }));
+  }],
+  ["POST", "/api/sop/save", async (res, req) => {
+    const body = await readBody(req);
+    const out = saveSop({ wsRoot: WS_ROOT, sop: body?.sop || body });
+    return json(res, out.ok ? 200 : 400, out);
+  }],
+  ["POST", "/api/sop/delete", async (res, req) => {
+    const body = await readBody(req);
+    const out = deleteSop({ wsRoot: WS_ROOT, sopId: body?.sopId || "" });
+    return json(res, out.ok ? 200 : 400, out);
+  }],
+  // 2026-12-13：时间线（只读聚合：运行 / 团队看板 / 人工挂起）
+  ["GET", "/api/timeline", (res, req, url) => {
+    try {
+      const t = buildTimeline({
+        runStore, wsRoot: WS_ROOT,
+        limit: Number(url.searchParams.get("limit")) || 40,
+        listBoards: listBoardsForTimeline, listHandoffs,
+      });
+      return json(res, 200, { ...t, summary: timelineSummary(t) });
+    } catch (e) { return json(res, 500, { ok: false, error: String(e?.message || e).slice(0, 160) }); }
+  }],  ["GET", "/api/sessions/interrupted", (res, req, url) => {
     try {
       const limit = Number(url.searchParams.get("limit")) || 20;
       json(res, 200, listInterruptedSessions({ runStore, limit }));

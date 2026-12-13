@@ -13,7 +13,7 @@ const TERMINAL = new Set(["completed", "failed", "stopped", "interrupted"]);
  * 列出被中断、且仍可续跑的会话（按会话聚合，取每条会话最近一次可续运行）。
  * @param {{ runStore: object, limit?: number, now?: number, staleMs?: number }} opts
  */
-export function listInterruptedSessions({ runStore, limit = 20, now = Date.now(), staleMs = 60_000 } = {}) {
+export function listInterruptedSessions({ runStore, limit = 20, now = Date.now(), staleMs = 60_000, maxAgeDays = 30 } = {}) {
   let runs = [];
   try { runs = runStore?.list?.({ includeInternal: true }) || []; } catch { return { ok: false, items: [], error: "运行记录读取失败" }; }
 
@@ -25,6 +25,10 @@ export function listInterruptedSessions({ runStore, limit = 20, now = Date.now()
       || (TERMINAL.has(status) && r.resumeAvailable === true)
       || (!TERMINAL.has(status) && Number(r.updatedAt ? Date.parse(r.updatedAt) : 0) < now - staleMs);
     if (!interrupted) continue;
+    // 2026-12-13：太老的不进清单（30 天前的中断留在清单里只会让人以为"还有活没干"）。
+    // 只影响展示，不改运行记录——想找回可以按会话 id 直接查。
+    { const at = Date.parse(r.updatedAt || r.startedAt || r.createdAt || 0) || 0;
+      if (maxAgeDays > 0 && at && now - at > maxAgeDays * 86400_000) continue; }
     // 内部轮次（定时任务/子代理）不进用户清单：它们不是"会话"
     if (String(r.kind || "") === "internal") continue;
     const prev = bySession.get(r.sessionId);

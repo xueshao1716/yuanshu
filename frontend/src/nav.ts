@@ -28,6 +28,7 @@ export const ROUTE_LABELS = {
   plugins: '技能商店',
   agents: '协作 agent',
   goals: '目标',
+  sop: '流程与时间线',
   followups: '跟进',
   aboutme: '关于你',
 } as const

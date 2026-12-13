@@ -38,6 +38,7 @@ const BoardPage = lazy(() => import('./pages/Board'))
 const SystemPage = lazy(() => import('./pages/System'))
 // 2026-11-10：运行健康——机制新鲜度 / 退化自评 / 定时审计 / 自证与旁路，全部只读
 const HealthPage = lazy(() => import('./pages/Health'))
+const SopFlowsPage = lazy(() => import('./pages/SopFlows'))
 const ExternalAgentsPage = lazy(() => import('./pages/ExternalAgents'))
 const SoulPage = lazy(() => import('./pages/Soul'))
 const AutoPatchesPage = lazy(() => import('./pages/AutoPatches'))
@@ -102,6 +103,7 @@ type PageRoute = {
 const PAGE_ROUTES: PageRoute[] = [
   { route: 'soul', icon: Sparkles, label: ROUTE_LABELS.soul, Page: SoulPage },
   { route: 'goals', icon: Target, label: ROUTE_LABELS.goals, Page: GoalsPage },
+  { route: 'sop', icon: Workflow, label: ROUTE_LABELS.sop, Page: SopFlowsPage },
   { route: 'followups', icon: ListTodo, label: ROUTE_LABELS.followups, Page: FollowupsPage },
   { route: 'aboutme', icon: UserRound, label: ROUTE_LABELS.aboutme, Page: AboutMePage },
   { route: 'grants', icon: ShieldCheck, label: ROUTE_LABELS.grants, Page: GrantsPage },

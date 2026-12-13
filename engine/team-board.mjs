@@ -613,3 +613,30 @@ export function executeTeamBoard(args = {}, ctx = {}) {
 //    极端情况下后写者会覆盖前写者的一处 revision 递增。这里**不引入锁**是刻意的：
 //    file-lock 给每次 claim 加锁会让看板（协作提示层）成为延迟与死锁来源，而看板里的活本身
 //    还有 claim-board 认领板 + 交付验收在兜底。真需要跨进程强一致时，应把看板搬进 SQLite（memory-db 那套）。
+
+/**
+ * 2026-12-13：给时间线用的看板摘要（只读、轻量）。
+ * 不返回任务明细——时间线只要"几个在跑、几个待领、有没有写作用域冲突"。
+ */
+export function listBoardsForTimeline({ wsRoot } = {}) {
+  const dir = path.join(String(wsRoot || "."), "记忆", "运行时", "团队看板");
+  let names = [];
+  try { names = fs.readdirSync(dir).filter((n) => n.endsWith(".json") && !n.endsWith(".bak.json")); } catch { return []; }
+  const out = [];
+  for (const name of names) {
+    const teamId = name.slice(0, -5);
+    try {
+      const sum = boardSummary(teamId, { wsRoot });
+      if (!sum || sum.ok === false) continue;
+      out.push({
+        teamId,
+        pending: Number(sum.byStatus?.pending || 0),
+        inProgress: Number(sum.byStatus?.in_progress || 0),
+        completed: Number(sum.byStatus?.completed || 0),
+        conflicts: Array.isArray(sum.conflicts) ? sum.conflicts.length : 0,
+        updatedAt: sum.updatedAt || null,
+      });
+    } catch { /* 单张板坏了不影响其它 */ }
+  }
+  return out;
+}
