@@ -11,6 +11,18 @@ import { createRunManager } from '../../engine/run-manager.mjs'
 import { createRunEffects, canonicalStepKey } from '../../engine/run-effects.mjs'
 
 const tick = () => new Promise(resolve => setImmediate(resolve))
+test('a run with unverified writes cannot finish as completed', async () => {
+  const fx = fixture(async (_req, res) => res.end(), {
+    checkRunDelivery: () => ({ complete: false, message: '有改动未验证' }),
+  })
+  try {
+    const run = fx.manager.create({ sessionId: 'delivery', clientRequestId: 'one', message: 'build' })
+    await waitFor(() => ['failed', 'completed'].includes(fx.manager.get(run.id).status))
+    assert.equal(fx.manager.get(run.id).status, 'failed')
+    assert.equal(fx.manager.get(run.id).error, '有改动未验证')
+    assert.equal(fx.manager.readAfter(run.id, 0).some(e => e.type === 'completed'), false)
+  } finally { fx.cleanup() }
+})
 test('completion intake callback runs once and its failure cannot fail the delivered task', async () => {
   let called = 0
   const fx = fixture(async (_req, res) => res.end(), { onRunFinished: run => {

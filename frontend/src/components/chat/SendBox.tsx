@@ -25,8 +25,18 @@ const SLASH_COMMANDS = [
 
 export interface FileAttachment { path: string; content: string }
 
+export interface ExecutionBudget {
+  rounds: number
+  tools: number
+  tokens: number | null
+  contextWindow: number | null
+  outputBudget: number
+  deadlineAt: number
+}
+
 interface Props {
   streaming: boolean
+  executionBudget?: ExecutionBudget
   onStop: () => void
   onSend: (text: string, files: FileAttachment[]) => void
   /** 任务进行中时发送 = 中途插话；返回是否送达（失败保留输入）。 */
@@ -48,7 +58,7 @@ interface Props {
   onUploaded?: (r: { attachedTo?: string | null; guessedSession?: boolean }) => void
 }
 
-export default function SendBox({ streaming, onStop, onSend, onSteer, onCommand, onVoice, voiceBusy, onOpenCall, onVoiceTextReady, sessionId, ensureSession, onUploaded }: Props) {
+export default function SendBox({ streaming, executionBudget, onStop, onSend, onSteer, onCommand, onVoice, voiceBusy, onOpenCall, onVoiceTextReady, sessionId, ensureSession, onUploaded }: Props) {
   const callActive = useCallActive()
   const taRef = useRef<HTMLTextAreaElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -351,7 +361,7 @@ export default function SendBox({ streaming, onStop, onSend, onSteer, onCommand,
             }
           }} />
 
-        <UsageChip sessionId={sessionId || ''} busy={streaming} />
+        <UsageChip sessionId={sessionId || ''} busy={streaming} budget={streaming ? executionBudget : undefined} />
         {/* 底部操作栏：模型选择 + 工具按钮 */}
         <div className="composer-toolbar">
           {/* 模型选择器（嵌入输入框） */}
@@ -427,7 +437,15 @@ export default function SendBox({ streaming, onStop, onSend, onSteer, onCommand,
 }
 
 /** 用量状态条（2026-10-24）：tok/s、缓存命中率、上下文占用，数据来自 provider 真实 usage */
-function UsageChip({ sessionId, busy }: { sessionId: string; busy?: boolean }) {
+function UsageChip({ sessionId, busy, budget }: { sessionId: string; busy?: boolean; budget?: ExecutionBudget }) {
+  const [now, setNow] = useState(Date.now)
+  const deadline = budget?.deadlineAt
+  useEffect(() => {
+    if (!deadline) return
+    setNow(Date.now())
+    const tick = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(tick)
+  }, [deadline])
   // 2026-11-11：轮询只在"执行中"开（4s），空闲不轮询 —— 原来固定 20s 一次，
   // 手机端既费电、又让"20 秒"这个数字混进状态排查里（它从来不管执行状态）。
   const { data, mutate } = useSWR<SessionUsage>(
@@ -441,6 +459,14 @@ function UsageChip({ sessionId, busy }: { sessionId: string; busy?: boolean }) {
     if (prevBusy.current && !busy) void mutate()
     prevBusy.current = !!busy
   }, [busy, mutate])
+  if (budget) {
+    const minutes = Math.max(0, Math.ceil((budget.deadlineAt - now) / 60_000))
+    const usage = budget.tokens === null ? '用量未知' : `${budget.tokens.toLocaleString()} tok`
+    const limit = budget.contextWindow === null ? '模型窗口未知' : `模型窗口 ${budget.contextWindow.toLocaleString()} tok`
+    return <span className="usage-chip" title={`本次模型回合和工具结果计数；累计用量以模型返回为准。单次输出上限 ${budget.outputBudget.toLocaleString()} tok · ${limit}`}>
+      {`${budget.rounds} 轮 · ${budget.tools} 工具 · ${usage} · ${minutes ? `余约 ${minutes} 分钟` : '预算到限'}`}
+    </span>
+  }
   if (!sessionId || !data || !data.measured) return null
   const parts: string[] = []
   if (typeof data.lastTps === 'number' && data.lastTps > 0) {

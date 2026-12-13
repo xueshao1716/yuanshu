@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createUnifiedToolExecutor } from '../../engine/tools/unified-tools.mjs';
+import { createRunCheckpointWriter } from '../../engine/chat-history.mjs';
+import { providerRoundTokens } from '../../engine/task-continuation.mjs';
 import { initUnifiedChat, unifiedChat, createRunHistorySnapshot } from '../../engine/unified-chat.mjs';
 import { initDshKeys } from '../../engine/dsh-keys.mjs';
 import { readOpenAIChatStream } from '../../engine/openai-stream.mjs';
@@ -19,23 +25,30 @@ async function fixture(reply, run, native = false, execute = (_name, args) => ({
   const readJsonFile = file => file === 'auth' ? { [model.provider]: { key: 'fixture' } } : { [model.provider]: { models: [model] } };
   initDshKeys({ authPath: 'auth', modelsPath: 'models', readJsonFile });
   initUnifiedChat({ authPath: 'auth', modelsPath: 'models', readJsonFile, getModelList: () => [model],
-    UNIFIED_TOOLS: [{ type: 'function', function: { name: 'lookup', parameters: { type: 'object', properties: { page: { type: 'number' } } } } }],
+    UNIFIED_TOOLS: [{ type: 'function', function: { name: 'lookup', parameters: { type: 'object', properties: { page: { type: 'number' } } } } },
+      { type: 'function', function: { name: 'write', parameters: { type: 'object' } } }],
     executeUnifiedTool: async (name, args) => { executed.push({ name, args }); return execute(name, args); },
   });
   try { await run({ model, requests, executed, chat: opts => unifiedChat(model, [{ role: 'user', content: '逐页收集并验证交付' }], opts) }); }
   finally { await new Promise(resolve => server.close(resolve)); }
 }
-const answer = text => ({ choices: [{ message: { content: text }, finish_reason: 'stop' }] });
-const call = n => ({ choices: [{ message: { content: `处理第 ${n} 页`, tool_calls: [{ id: `c${n}`, type: 'function', function: { name: 'lookup', arguments: JSON.stringify({ page: n }) } }] }, finish_reason: 'tool_calls' }] });
+const answer = text => ({ choices: [{ message: { content: text }, finish_reason: 'stop' }], usage: { prompt_tokens: 3, completion_tokens: 2 } });
+const call = n => ({ choices: [{ message: { content: `处理第 ${n} 页`, tool_calls: [{ id: `c${n}`, type: 'function', function: { name: 'lookup', arguments: JSON.stringify({ page: n }) } }] }, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 3, completion_tokens: 2 } });
 
 test('progressing task continues past 20 turns without replay or model switch', async () => {
   await fixture(n => n <= 25 ? call(n) : answer('已验证25页'), async ({ chat, executed, requests }) => {
-    const notes = [], checkpoints = [];
-    const result = await chat({ onNote: text => notes.push(text), onCheckpoint: cp => checkpoints.push(cp) });
+    const notes = [], checkpoints = [], budgets = [];
+    const result = await chat({ onNote: text => notes.push(text), onCheckpoint: cp => checkpoints.push(cp), onBudget: budget => budgets.push(budget) });
     assert.equal(result.error, undefined); assert.equal(result.text, '已验证25页');
     assert.equal(requests.length, 26); assert.equal(executed.length, 25);
     assert.equal(new Set(executed.map(x => x.args.page)).size, 25);
     assert.ok(notes.some(text => text.includes('自动接续')));
+    assert.match(notes.find(text => text.includes('执行进度')) || '', /20 轮 · 20 次工具 · 100 token · .*剩余约/);
+    assert.equal(budgets.at(-1).rounds, 26);
+    assert.equal(budgets.at(-1).tools, 25);
+    assert.equal(budgets.at(-1).tokens, 130);
+    assert.equal(budgets.at(-1).contextWindow, 32000);
+    assert.ok(budgets.at(-1).remainingMs > 0);
     assert.equal(checkpoints.at(-1).turn, 26);
   });
 });
@@ -131,6 +144,64 @@ test('OpenAI length resumes text automatically and preserves partial answer', as
     assert.equal(requests.length, 2); assert.equal(result.text, '第一部分。第二部分。');
     assert.match(requests[1].messages.at(-1).content, /无需.*分块写/);
   });
+});
+
+test('a manual resume after text truncation restores the continuation instruction and prefix', async () => {
+  await fixture(n => n === 1 ? { choices: [{ message: { content: '第一部分。' }, finish_reason: 'length' }] } : answer('第二部分。'), async ({ chat, requests }) => {
+    let checkpoint;
+    const first = await chat({ maxTurns: 1, onCheckpoint: createRunCheckpointWriter({ push() {} }, { saveCheckpoint: cp => { checkpoint = structuredClone(cp); } }) });
+    assert.equal(first.paused, true);
+    const resumed = await chat({ resumeSnapshot: checkpoint.historySnapshot, resumeCheckpointKind: checkpoint.checkpointKind });
+    assert.equal(resumed.text, '第一部分。第二部分。');
+    assert.ok(requests[1].messages.some(m => /无需.*分块写/.test(m.content || '')));
+  });
+});
+
+test('a long paused reply retains its full prefix but passes only its recent ending to the model', async () => {
+  const prefix = '第一行。' + '内容。'.repeat(17000) + '断点前最后一句。';
+  await fixture(n => n === 1 ? { choices: [{ message: { content: prefix }, finish_reason: 'length' }] } : answer('结尾。'), async ({ chat, requests }) => {
+    let cp;
+    const first = await chat({ maxTurns: 1, onCheckpoint: createRunCheckpointWriter({ push() {} }, { saveCheckpoint: data => { cp = structuredClone(data); } }) });
+    assert.equal(first.paused, true);
+    const result = await chat({ resumeSnapshot: cp.historySnapshot, resumeCheckpointKind: cp.checkpointKind });
+    assert.ok(result.text === prefix + '结尾。');
+    const modelInput = JSON.stringify(requests[1].messages);
+    assert.ok(modelInput.includes('断点前最后一句。'));
+    assert.ok(modelInput.length < 30000);
+  });
+});
+
+test('usage is unknown without provider data and cached input is counted once', () => {
+  assert.equal(providerRoundTokens(null), null);
+  assert.equal(providerRoundTokens({ prompt_tokens: 500 }), null);
+  assert.equal(providerRoundTokens({ prompt_tokens: 100, completion_tokens: 3, prompt_cache_hit_tokens: 80 }), 103);
+  assert.equal(providerRoundTokens({ input_tokens: 20, output_tokens: 3, cache_read_input_tokens: 80 }, true), 103);
+});
+
+test('truncated write resumes with complete chunks and never repeats a saved append', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yuanshu-split-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const write = createUnifiedToolExecutor({ cwd: () => root, safePath: p => path.resolve(root, p) });
+  const chunks = ['第一段。'.repeat(790), '第二段。'.repeat(780), '结尾。'.repeat(700)];
+  const target = 'test.md';
+  const request = n => {
+    if (n > 4) return answer('完成');
+    const args = n === 1 ? '{"path":"test.md","content":"未完成' : JSON.stringify({ path: target, content: chunks[n - 2], append: n > 2 });
+    return { choices: [{ message: { tool_calls: [{ id: 'w' + n, type: 'function', function: { name: 'write', arguments: args } }] }, finish_reason: n === 1 ? 'length' : 'tool_calls' }] };
+  };
+  await fixture(request, async ({ chat, executed, requests }) => {
+    let cp;
+    const opts = { sandboxMode: 'workspace-write', sandboxWsRoot: root };
+    const first = await chat({ ...opts, maxTurns: 3, onCheckpoint: info => { cp = info; } });
+    assert.equal(first.paused, true);
+    assert.match(requests[1].messages.at(-1).content, /append:true/);
+    assert.equal(fs.readFileSync(path.join(root, target), 'utf8'), chunks.slice(0, 2).join(''));
+    const result = await chat({ ...opts, resumeSnapshot: cp, resumeCheckpointKind: cp.phase });
+    assert.equal(result.text, '完成');
+    assert.equal(executed.length, 3);
+    assert.ok(requests.at(-1).messages.some(m => m.role === 'system' && m.content.includes('verify_check')));
+    assert.deepEqual(fs.readFileSync(path.join(root, target)), Buffer.from(chunks.join('')));
+  }, false, write);
 });
 
 test('malformed tool arguments never execute; retry asks for bounded chunks', async () => {

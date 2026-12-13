@@ -14,7 +14,7 @@ import { classifyAnomaly, recordReply, lastAssistantReply } from "./output-guard
 import { settleTurnMemory } from "./memory/autostore.mjs";
 import { clampOutputTokens, escalateOutputTokens, maxTokensFieldOf, declaredContextWindow, OUTPUT_TOKEN_FALLBACK } from "./output-budget.mjs";
 import { budgetWithinWindow, estimateHistoryTokens } from "./context-headroom.mjs";
-import { continuationLimits, truncationRecoveryPrompt, toolTurnLimitResult } from "./task-continuation.mjs";
+import { continuationLimits, truncationRecoveryPrompt, toolTurnLimitResult, providerRoundTokens } from "./task-continuation.mjs";
 import { shrinkToolResult, NEEDS_PRO_RE, scavengeToolCalls, projectToolResult } from "./reasonix-tools.mjs";
 import { normalizeToolArgs } from "./tool-args.mjs";
 import { extractMessages, extractText, attachmentLines } from "./session/utils.mjs";
@@ -348,6 +348,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
   const nativeMessages = (mdef?.api || model.api) === "anthropic-messages";
   let history = sanitizeToolCalls([...messages]);
   const restoredHistory = restoreRunHistorySnapshot(opts.resumeSnapshot);
+  const savedRecovery = restoredHistory && opts.resumeSnapshot?.textRecovery;
   if (restoredHistory?.length) {
     // Older snapshots did not retain the user request. Repair from the real
     // session context, without replaying its already-completed tool history.
@@ -518,10 +519,12 @@ async function _unifiedChatCore(model, messages, opts = {}) {
   // 单次输出预算：起步 = min(模型声明, 32k)，命中截断时往上抬（见 escalateOutputTokens）。
   // 2026-09-18 补：还要受**剩余窗口**约束——上下文快满时向窗口装不下的量要输出，
   // 上游要么 400，要么提前截断（"说到一半被打断"）。窗口未知时不算，保持原样。
+  const contextWindow = declaredContextWindow(mdef || model);
   const historyTokens = estimateHistoryTokens(history);
+  let declaredOutputBudget = clampOutputTokens(mdef);
   let outputBudget = budgetWithinWindow({
-    declaredMaxTokens: clampOutputTokens(mdef),
-    contextWindow: declaredContextWindow(mdef),
+    declaredMaxTokens: declaredOutputBudget,
+    contextWindow,
     usedTokens: historyTokens,
     fallback: OUTPUT_TOKEN_FALLBACK,
   });
@@ -533,7 +536,31 @@ async function _unifiedChatCore(model, messages, opts = {}) {
   const continuation = continuationLimits(opts, Math.max(1, Math.round(maxTurns * planBatchFactor(brainNow()))), turn);
   let batchLimit = continuation.limit;
   let pauseReason = 'tool_turn_limit';
-  let continuedText = "";
+  const executionStartedAt = Date.now();
+  let executionToolCount = 0;
+  let modelResponses = 0;
+  let measuredTokens = 0;
+  let hasUnknownUsage = false;
+  const usageTotal = () => modelResponses > 0 && !hasUnknownUsage ? measuredTokens : null;
+  const reportBudget = () => {
+    const now = Date.now();
+    try { opts.onBudget?.({ rounds: modelResponses, tools: executionToolCount, tokens: usageTotal(),
+      contextWindow: contextWindow || null, outputBudget, elapsedMs: now - executionStartedAt,
+      remainingMs: Math.max(0, continuation.deadline - now), deadlineAt: continuation.deadline }); } catch {}
+  };
+  const trackToolEnd = (...args) => { executionToolCount++; try { opts.onToolEnd?.(...args); } catch {} reportBudget(); };
+  const restoredText = typeof savedRecovery?.text === 'string' ? savedRecovery.text : "";
+  let continuedText = restoredText;
+  let recoveryActive = !!savedRecovery;
+  if (recoveryActive) {
+    const instruction = truncationRecoveryPrompt(outputBudget, 1);
+    if (!history.some(m => m.role === 'system' && m.content === instruction)) history.push({ role: 'system', content: instruction });
+  }
+  const verificationReminder = '若本次成功写入或编辑文件，请在最后一次改动后、报告完成前验证交付物。文档用 verify_check 核对实际文件，代码运行相应测试或检查。无法验证时说明原因，不要声称完成。';
+  const snapshot = turn => createRunHistorySnapshot(history, {
+    // Reassembly needs the whole prefix; only the model's history is trimmed.
+    turn, textRecovery: recoveryActive ? { text: continuedText } : null,
+  });
   let usedModel = null; // provenance：记录实际使用的模型（Auto 路由/降级时前端可见）
   const jitInjected = new Set(); // 本会话 JIT 目录规则已注入集合（每目录一次）
   const seenCalls = new Map();
@@ -573,7 +600,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       execute: _executeUnifiedTool,
       signal: opts.signal,
       onTool: opts.onTool,
-      onToolEnd: opts.onToolEnd,
+      onToolEnd: trackToolEnd,
       onNote: noteToolProgress,
       seenCalls,
       jitInjected,
@@ -586,7 +613,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       toolDefs,
       executionContext: { ...(opts.executionContext || {}), turn: resumeTurn },
     }));
-    try { opts.onCheckpoint?.({ phase: "tool_results", turn: resumeTurn, toolPlan: toolPlanFor(resumeCalls, resumed.toolPlan), ...createRunHistorySnapshot(history, { turn: resumeTurn }) }); } catch {}
+    try { opts.onCheckpoint?.({ phase: "tool_results", turn: resumeTurn, toolPlan: toolPlanFor(resumeCalls, resumed.toolPlan), ...snapshot(resumeTurn) }); } catch {}
     if (resumed.stop) return resumed.stop;
     turn = resumeTurn;
   }
@@ -610,16 +637,23 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       // A recoverable tool failure at a batch boundary must reach the model
       // for correction. Abort, elapsed budget and loop guards remain active.
       batchLimit += maxTurns;
-      opts.onNote?.(`本次已执行 ${turn - continuation.startTurn} 轮，正在保留已有结果自动接续；剩余自动执行时间约 ${Math.ceil((continuation.deadline - Date.now()) / 60000)} 分钟。`);
+      const elapsedSeconds = Math.max(1, Math.round((Date.now() - executionStartedAt) / 1000));
+      opts.onNote?.(`执行进度：${turn - continuation.startTurn} 轮 · ${executionToolCount} 次工具 · ${usageTotal() === null ? "用量未知" : `${usageTotal()} token`} · ${elapsedSeconds}s；剩余约 ${Math.ceil(Math.max(0, continuation.deadline - Date.now()) / 60000)} 分钟，正在自动接续。`);
     }
     // request_tool 取回了新工具 → 从这一步起下发（工具事实与目录同步刷新）
     if (toolDefs && unlockKey && unlockedFor(unlockKey).join(",") !== unlockSig) {
       toolDefs = composeToolDefs();
       pinToolFacts();
     }
+    const previous = history.findLast(m => m.role === 'assistant' || m.role === 'user');
+    if (previous?.tool_calls?.some(call => CHANGE_TOOLS.has(call.function?.name))
+        && !history.some(m => m.role === 'system' && m.content === verificationReminder)) {
+      history.push({ role: 'system', content: verificationReminder });
+    }
     turn++;
-    outputBudget = budgetWithinWindow({ declaredMaxTokens: outputBudget, contextWindow: declaredContextWindow(mdef), usedTokens: estimateHistoryTokens(history), fallback: OUTPUT_TOKEN_FALLBACK });
-    try { opts.onCheckpoint?.({ phase: "model_request", turn, toolPlan: [], ...createRunHistorySnapshot(history, { turn }) }); } catch {}
+    outputBudget = budgetWithinWindow({ declaredMaxTokens: declaredOutputBudget, contextWindow, usedTokens: estimateHistoryTokens(history), fallback: OUTPUT_TOKEN_FALLBACK });
+    reportBudget();
+    try { opts.onCheckpoint?.({ phase: "model_request", turn, toolPlan: [], ...snapshot(turn) }); } catch {}
     let r;
     // An empty streaming round is retried on the same model as a JSON response.
     // Keep this transport choice only until the round makes real progress.
@@ -698,7 +732,12 @@ async function _unifiedChatCore(model, messages, opts = {}) {
     opts.onModel?.(usedModel);
     // 2026-10-24：把 provider 返回的 usage 交出去（之前直接丢弃，导致
     // 会话文件里没有 usage，界面也就无法显示 tok/s、缓存命中率、上下文占用）。
-    try { if (parsed.usage) opts.onUsage?.(parsed.usage, { model: usedModel, turn }) } catch {}
+    modelResponses++;
+    const responseTokens = providerRoundTokens(parsed.usage, nativeMessages);
+    if (responseTokens === null) hasUnknownUsage = true;
+    else measuredTokens += responseTokens;
+    try { if (parsed.usage) opts.onUsage?.(parsed.usage, { model: usedModel, turn }); } catch {}
+    reportBudget();
     const msg = parsed.message || {};
     const inspected = inspectToolCalls(msg.tool_calls);
     const lengthLimited = ['length', 'max_tokens'].includes(parsed.finishReason);
@@ -712,8 +751,10 @@ async function _unifiedChatCore(model, messages, opts = {}) {
           text: !msg.tool_calls?.length ? (continuedText + tail) || lastPartialAssistantText(history) : lastPartialAssistantText(history), streamed };
       }
       truncatedToolRetries += 1;
+      recoveryActive = true;
       // 截断多半是"这次要写的东西超过了预算"→ 先把预算抬上去再重试，别急着让用户拆任务
-      const bumped = budgetWithinWindow({ declaredMaxTokens: escalateOutputTokens(outputBudget, mdef), contextWindow: declaredContextWindow(mdef), usedTokens: estimateHistoryTokens(history), fallback: OUTPUT_TOKEN_FALLBACK });
+      declaredOutputBudget = Math.max(declaredOutputBudget, escalateOutputTokens(declaredOutputBudget, mdef));
+      const bumped = budgetWithinWindow({ declaredMaxTokens: declaredOutputBudget, contextWindow, usedTokens: estimateHistoryTokens(history), fallback: OUTPUT_TOKEN_FALLBACK });
       if (bumped > outputBudget) {
         console.log(`[元枢] 工具调用被截断 → 单次输出预算 ${outputBudget} → ${bumped} token，重试`);
         outputBudget = bumped;
@@ -727,15 +768,15 @@ async function _unifiedChatCore(model, messages, opts = {}) {
         history.push({ role: "assistant", content: msg.content || null, tool_calls: validCalls,
           ...(msg.anthropic_content ? { anthropic_content: msg.anthropic_content, anthropic_model: `${model.provider}/${model.id}` } : {}),
           ...(typeof msg.reasoning_content === "string" ? { reasoning_content: msg.reasoning_content } : {}) });
-        try { opts.onCheckpoint?.({ phase: "tool_plan", turn, toolPlan: toolPlanFor(validCalls), ...createRunHistorySnapshot(history, { turn }) }); } catch {}
+        try { opts.onCheckpoint?.({ phase: "tool_plan", turn, toolPlan: toolPlanFor(validCalls), ...snapshot(turn) }); } catch {}
         const recovered = await withToolIdentity(opts.executionContext, () => runYuanshuToolRound({
           toolCalls: validCalls, history, execute: _executeUnifiedTool, signal: opts.signal,
-          onTool: opts.onTool, onToolEnd: opts.onToolEnd, onNote: noteToolProgress, seenCalls, jitInjected, spill: spillIfHuge,
+          onTool: opts.onTool, onToolEnd: trackToolEnd, onNote: noteToolProgress, seenCalls, jitInjected, spill: spillIfHuge,
           stuckEvents, sandboxMode: opts.sandboxMode, sandboxWsRoot: opts.sandboxWsRoot || _cwd,
           sandboxAsk: resumeSandboxAsk, effects: opts.effects, toolDefs,
           executionContext: { ...(opts.executionContext || {}), turn },
         }));
-        try { opts.onCheckpoint?.({ phase: "tool_results", turn, toolPlan: toolPlanFor(validCalls, recovered.toolPlan), ...createRunHistorySnapshot(history, { turn }) }); } catch {}
+        try { opts.onCheckpoint?.({ phase: "tool_results", turn, toolPlan: toolPlanFor(validCalls, recovered.toolPlan), ...snapshot(turn) }); } catch {}
         if (recovered.stop) return recovered.stop;
       } else {
         const { think, text } = splitAssistantPayload(msg);
@@ -756,7 +797,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       await maybeCompactMidLoop();
       // The next loop may pause immediately on its time budget. Save the
       // received fragment AND continuation instruction before that boundary.
-      try { opts.onCheckpoint?.({ phase: "model_response", turn, toolPlan: [], ...createRunHistorySnapshot(history, { turn }) }); } catch {}
+      try { opts.onCheckpoint?.({ phase: "model_response", turn, toolPlan: [], ...snapshot(turn) }); } catch {}
       continue;
     }
     truncatedToolRetries = 0;
@@ -770,19 +811,20 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       history.push({ role: "assistant", content: msg.content || null, tool_calls: tcs,
         ...(msg.anthropic_content ? { anthropic_content: msg.anthropic_content, anthropic_model: `${model.provider}/${model.id}` } : {}),
         ...(typeof msg.reasoning_content === "string" ? { reasoning_content: msg.reasoning_content } : {}) });
-      try { opts.onCheckpoint?.({ phase: "tool_plan", turn, toolPlan: toolPlanFor(tcs), ...createRunHistorySnapshot(history, { turn }) }); } catch {}
+      recoveryActive = false;
+      continuedText = "";
+      try { opts.onCheckpoint?.({ phase: "tool_plan", turn, toolPlan: toolPlanFor(tcs), ...snapshot(turn) }); } catch {}
       const official = await withToolIdentity(opts.executionContext, () => runYuanshuToolRound({
         toolCalls: tcs, history, execute: _executeUnifiedTool, signal: opts.signal,
-        onTool: opts.onTool, onToolEnd: opts.onToolEnd, onNote: noteToolProgress, seenCalls, jitInjected, spill: spillIfHuge,
+        onTool: opts.onTool, onToolEnd: trackToolEnd, onNote: noteToolProgress, seenCalls, jitInjected, spill: spillIfHuge,
         stuckEvents, sandboxMode: opts.sandboxMode, sandboxWsRoot: opts.sandboxWsRoot || _cwd,
         sandboxAsk: opts.sandboxAsk,
         effects: opts.effects,
         toolDefs,
         executionContext: { ...(opts.executionContext || {}), turn },
       }));
-      try { opts.onCheckpoint?.({ phase: "tool_results", turn, toolPlan: toolPlanFor(tcs, official.toolPlan), ...createRunHistorySnapshot(history, { turn }) }); } catch {}
+      try { opts.onCheckpoint?.({ phase: "tool_results", turn, toolPlan: toolPlanFor(tcs, official.toolPlan), ...snapshot(turn) }); } catch {}
       if (official.stop) return official.stop;
-      continuedText = "";
       await maybeCompactMidLoop();
       continue;
     }
@@ -797,19 +839,20 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       const scavCalls = scavenged.map(s => ({ id: s.id, type: "function", function: { name: s.name, arguments: JSON.stringify(s.args) } }));
       history.push({ role: "assistant", content: msg.content || null, tool_calls: scavCalls,
         ...(typeof msg.reasoning_content === "string" ? { reasoning_content: msg.reasoning_content } : {}) });
-      try { opts.onCheckpoint?.({ phase: "tool_plan", turn, toolPlan: toolPlanFor(scavCalls), ...createRunHistorySnapshot(history, { turn }) }); } catch {}
+      recoveryActive = false;
+      continuedText = "";
+      try { opts.onCheckpoint?.({ phase: "tool_plan", turn, toolPlan: toolPlanFor(scavCalls), ...snapshot(turn) }); } catch {}
       const scavengedRound = await withToolIdentity(opts.executionContext, () => runYuanshuToolRound({
         toolCalls: scavCalls, history, execute: _executeUnifiedTool, signal: opts.signal,
-        onTool: opts.onTool, onToolEnd: opts.onToolEnd, onNote: noteToolProgress, seenCalls, jitInjected, spill: spillIfHuge,
+        onTool: opts.onTool, onToolEnd: trackToolEnd, onNote: noteToolProgress, seenCalls, jitInjected, spill: spillIfHuge,
         stuckEvents, sandboxMode: opts.sandboxMode, sandboxWsRoot: opts.sandboxWsRoot || _cwd,
         sandboxAsk: opts.sandboxAsk,
         effects: opts.effects,
         toolDefs,
         executionContext: { ...(opts.executionContext || {}), turn },
       }));
-      try { opts.onCheckpoint?.({ phase: "tool_results", turn, toolPlan: toolPlanFor(scavCalls, scavengedRound.toolPlan), ...createRunHistorySnapshot(history, { turn }) }); } catch {}
+      try { opts.onCheckpoint?.({ phase: "tool_results", turn, toolPlan: toolPlanFor(scavCalls, scavengedRound.toolPlan), ...snapshot(turn) }); } catch {}
       if (scavengedRound.stop) return scavengedRound.stop;
-      continuedText = "";
       await maybeCompactMidLoop();
       continue;
     }
@@ -831,12 +874,14 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       }
       return { empty: true, think, text: null, history, usedModel, streamed, emptyDiagnostic };
     }
-    return { think, text: (continuedText + text) || null, history, usedModel, streamed };
+    return { think, text: (continuedText + text) || null, history, usedModel, streamed,
+      restoreStreamText: !!(restoredText && continuedText) };
   }
   // 超过轮数上限：尽量返回中间结果（不直接丢错误）。出图旁路已在跑时不要用 20 轮红字盖住图。
   const partial = lastPartialAssistantText(history);
   if (opts.imageIntent) return { text: partial, partial: true, history, usedModel, streamed, truncated: true };
-  return toolTurnLimitResult(turn - continuation.startTurn, history, usedModel, streamed, continuedText || partial, pauseReason);
+  return { ...toolTurnLimitResult(turn - continuation.startTurn, history, usedModel, streamed, continuedText || partial, pauseReason),
+    checkpointedText: !!continuedText, restoreStreamText: !!(restoredText && continuedText) };
 }
 
 // ══ Gateway 2.0：插件化引擎（dsh 设计沉淀——模型/工具/存储/循环全是可替换插件）══
@@ -1677,9 +1722,10 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     persistTrace(result.history || []);
     const pausedText = await localizeAssistantText(result.text || "");
     const text = [pausedText, result.message].filter(Boolean).join('\n\n');
-    const body = claimAssistantBody(text);
+    const body = claimAssistantBody(result.checkpointedText && runContext?.saveCheckpoint ? result.message : text);
     if (body !== null) persistYuanshuAssistant(entry.sm, assistantContentWithMedia(body, mediaItems), [], metadataFor(result));
-    if (pausedText && !result.streamed) writer.push('delta', { text: pausedText });
+    if (pausedText && result.restoreStreamText && result.streamed) writer.push('response_replace', { text: pausedText });
+    else if (pausedText && !result.streamed) writer.push('delta', { text: pausedText });
     collected = text;
     clearTask(taskId, 'interrupted');
     settleTurnMemory({ sessionId: sessionId || 'new', user: emotionInput.message, assistant: text, executionIdentity: runContext?.executionIdentity, model: result.usedModel }); // 暂停态也沉淀（内容已完成）
@@ -1701,6 +1747,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     executionBudgetMs: runContext?.executionBudgetMs,
     executionDeadlineAt: runContext?.executionDeadlineAt,
     onNote: text => writer.push('note', { text }),
+    onBudget: budget => writer.push('execution_budget', budget),
     onModel: model => writer.push('model_used', { model, requestedModel }),
     onTool: onToolStart,
     onToolEnd,
@@ -1974,7 +2021,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   // 最终落库/广播前统一归档正文里的外链图。流式回复可能已经把远端地址发出去过，
   // 这里再推一条 response_replace 把界面上那条消息覆盖成本地地址（前端兜底先挡住裂图）。
   const localizedFinal = await localizeAssistantText(text);
-  if (localizedFinal !== text) {
+  if (localizedFinal !== text || result.restoreStreamText) {
     text = localizedFinal;
     if (result.streamed) {
       try { writer.push("response_replace", { text, think: result.think || "" }); } catch {}

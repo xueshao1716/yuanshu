@@ -195,3 +195,31 @@ export function judgeRun({ rows = [], runId = "", changedFiles = [], verified = 
   const scoped = runId ? rows.filter((r) => String(r.runId || "") === String(runId)) : rows;
   return judgeDelivery({ rows: scoped, changedFiles, verified });
 }
+
+// Completion uses successful tool receipts, not model prose or a declaration
+// in delivery_check. A new write invalidates older verification, across resumes.
+export function checkAuditedRunCompletion(rows, runId) {
+  if (!runId) return { complete: true };
+  const pending = new Map();
+  let latestWrite = -1;
+  let latestCheck = -1;
+  let checked = false;
+  for (const [i, row] of rows.entries()) {
+    if (row?.runId !== runId) continue;
+    const key = `${row.tool}:${row.argsHash || ''}`;
+    if (row.phase === 'before') {
+      pending.set(key, row);
+      continue;
+    }
+    if (row.phase !== 'after') continue;
+    const before = pending.get(key);
+    pending.delete(key);
+    if (CHANGE_TOOLS.has(row.tool) && row.ok === true) latestWrite = i;
+    const isShell = ['bash', 'pwsh', 'run_code'].includes(row.tool);
+    const isCheck = row.tool === 'verify_check' || (isShell && VERIFY_CMD.test(String(before?.argsPreview || '')));
+    if (isCheck) { latestCheck = i; checked = row.ok === true; }
+  }
+  return latestWrite < 0 || (latestCheck > latestWrite && checked)
+    ? { complete: true }
+    : { complete: false, message: '检测到文件改动，但最后一次改动后没有通过的验证。任务尚未完成。' };
+}

@@ -47,7 +47,8 @@ function assertPaired(messages, expected) {
 test('resume reconstructs pending calls dropped by checkpoint budget before appending results', async t => {
   const calls = [callFor('pending', 'x'.repeat(11000))];
   const history = [1, 2, 3].map(n => ({ role: 'system', content: `${n}`.repeat(12000) }));
-  history.push(task, { role: 'assistant', content: 'a'.repeat(12000), tool_calls: calls });
+  history.push(task, { role: 'assistant', content: 'a'.repeat(12000), tool_calls: calls,
+    anthropic_content: [{ type: 'thinking', thinking: 'x'.repeat(50000), signature: 'fixture' }] });
   const { request, executed, checkpoints, snapshot } = await resumeFixture(t, history, planFor(calls));
   assert.equal(snapshot.messages.some(m => m.tool_calls?.length), false);
   assertPaired(request.messages, calls);

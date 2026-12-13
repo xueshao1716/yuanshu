@@ -94,14 +94,8 @@ export class StandardAgentLoop {
       return { think: r.think, text: r.text, history: messages };
     }
 
-    // 超轮数：尽量返回中间结果
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const m0 = messages[i];
-      if (m0.role === "assistant" && m0.content && !m0.tool_calls) {
-        return { text: String(m0.content), partial: true, history: messages };
-      }
-    }
-    return { error: `工具调用超过 ${this.maxTurns} 轮，已停止（任务过于复杂或陷入循环）`, history: messages };
+    return { paused: true, partial: true, pauseReason: "tool_turn_limit",
+      message: `工具调用已达到 ${this.maxTurns} 轮，本轮任务尚未完成；已有工具结果已保留。`, history: messages };
   }
 }
 

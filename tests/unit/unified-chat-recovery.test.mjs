@@ -10,11 +10,13 @@ function sseMessage(message) {
 
 test("unifiedChat：截断工具参数后保留已完成步骤并继续任务", async () => {
   let requests = 0;
+  const budgets = [];
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", chunk => { body += chunk; });
     req.on("end", () => {
       requests += 1;
+      budgets.push(JSON.parse(body).max_tokens);
       res.writeHead(200, { "content-type": "text/event-stream" });
       if (requests === 1) {
         res.end(sseMessage({
@@ -54,6 +56,7 @@ test("unifiedChat：截断工具参数后保留已完成步骤并继续任务", 
     assert.equal(result.text, "已完成全部文件生成。");
     assert.deepEqual(executed, [{ name: "write", args: { path: "out.txt", content: "第一步" } }]);
     assert.equal(requests, 3);
+    assert.ok(budgets[2] > budgets[1], `截断后的实际请求必须提高上限：${budgets}`);
   } finally {
     await new Promise(resolve => server.close(resolve));
   }

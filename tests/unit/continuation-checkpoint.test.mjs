@@ -33,6 +33,7 @@ test('snapshot reserves space for current task even with large system context', 
   for (let n = 1; n <= 10; n++) history.push(...exchange(n));
   const snapshot = createRunHistorySnapshot(history);
   assert.ok(snapshot.messages.some(m => m.role === 'user' && m.content === task.content));
+  assert.ok(snapshot.messages.some(m => m.tool_call_id === 'c10'), 'system prompt must not crowd out the latest tool evidence');
   assert.ok(JSON.stringify(snapshot.messages).length < 50 * 1024);
 });
 

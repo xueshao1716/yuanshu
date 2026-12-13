@@ -22,7 +22,7 @@ import { emoTooltip } from '../../lib/emotion'
 import { useCompanionContext } from '../xiaoyu/CompanionProvider'
 import { MoodOrb } from '../MoodOrb'
 import { MoodPanel } from '../panels/MoodPanel'
-import type { FileAttachment } from './SendBox'
+import type { ExecutionBudget, FileAttachment } from './SendBox'
 import type { ChatMessage, RunningTool } from '../../types'
 import { saveMessage, getMessages, deleteMessage, mergeMessages, type LocalMessage } from '../../lib/local-db'
 import { notifyTaskDone } from '../../lib/notify'
@@ -50,6 +50,7 @@ interface StreamState {
   images: string[]
   audios: string[]
   videos: string[]
+  executionBudget?: ExecutionBudget
   error?: string
   model?: { provider: string; id: string }
   requestedModel?: { provider: string; id: string }
@@ -775,6 +776,9 @@ export default function ChatArea({ compactHeader, rightPanel, onRightPanel, onVo
     const d = event.data || {}
 
     switch (event.type) {
+      case 'execution_budget':
+        updStream(p => ({ ...p, executionBudget: d }))
+        break
       case 'model_selected':
         if (d.requestedModel) updStream(p => ({ ...p, requestedModel: d.requestedModel }))
         break
@@ -1593,7 +1597,7 @@ export default function ChatArea({ compactHeader, rightPanel, onRightPanel, onVo
       )}
       <div className="mobile-composer border-t border-pi-border bg-pi-bg1 px-3 sm:px-4 py-2.5 flex-shrink-0">
         <div className="chat-reading-column mx-auto">
-          <SendBox key={sessionViewKey} streaming={requestInFlight} onStop={stop} onSend={send} onSteer={steer} onCommand={runCommand}
+          <SendBox key={sessionViewKey} streaming={requestInFlight} executionBudget={stream?.executionBudget} onStop={stop} onSend={send} onSteer={steer} onCommand={runCommand}
             onOpenCall={() => setVoiceOpen(true)}
             voiceBusy={voiceBusy} onVoice={handleVoice} onVoiceTextReady={fn => { voiceTextRef.current = fn }}
             sessionId={currentSessionId} ensureSession={ensureSessionId}

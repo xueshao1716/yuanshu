@@ -48,7 +48,7 @@ test('两条请求路径都必须用预算模块，不能再用写死的 8192（
     assert.ok(!/Math\.min\(mdef\?\.maxTokens \|\| (opts\.maxTokens \|\| )?8192, 8192\)/.test(src), `${f} 不许再写死 8192`);
   }
   const uc = fs.readFileSync('engine/unified-chat.mjs', 'utf8');
-  assert.match(uc, /escalateOutputTokens\(outputBudget, mdef\)/, '截断时要自动抬预算再重试');
+  assert.match(uc, /escalateOutputTokens\(declaredOutputBudget, mdef\)/, '截断后抬高目标预算，再按当前窗口限流');
   assert.match(uc, /maxTokensFieldOf\(compat\)/, '字段名要走 compat');
   const st = fs.readFileSync('engine/yuanshu-stability.mjs', 'utf8');
   assert.ok(!/请把任务拆小再试/.test(st), '不再把锅甩给用户');

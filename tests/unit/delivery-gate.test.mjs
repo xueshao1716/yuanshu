@@ -1,7 +1,7 @@
 // 交付门：证据抽取与 GREEN/YELLOW/RED 判定（2026-10-31）
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { extractEvidence, judgeDelivery, describeVerdict, pathOfRow, CHANGE_TOOLS } from "../../engine/delivery-gate.mjs";
+import { extractEvidence, judgeDelivery, describeVerdict, pathOfRow, CHANGE_TOOLS, checkAuditedRunCompletion } from "../../engine/delivery-gate.mjs";
 
 const rows = [
   { at: 1000, phase: "before", tool: "write", argsPreview: '{"path":"src/a.mjs","content":"x"}' },
@@ -9,6 +9,19 @@ const rows = [
   { at: 2000, phase: "before", tool: "bash", argsPreview: '{"command":"node --test tests/a.test.mjs"}' },
   { at: 2500, phase: "after", tool: "bash", ok: true },
 ];
+
+test('completion uses the latest run-local verification after successful file changes', () => {
+  const events = rows.map(row => ({ ...row, runId: 'task' }));
+  const complete = list => checkAuditedRunCompletion(list, 'task').complete;
+  assert.equal(complete([]), true);
+  assert.equal(complete(events), true);
+  assert.equal(complete([...events, events[1]]), false);
+  assert.equal(complete(events.slice(0, 2)), false);
+  assert.equal(complete([...events.slice(0, 2), ...events.slice(2).map(row => ({ ...row, runId: 'other' }))]), false);
+  assert.equal(complete([...events, { runId: 'task', tool: 'verify_check', phase: 'after', ok: false }]), false);
+  assert.equal(complete([events[1], { runId: 'task', tool: 'image', phase: 'after', ok: true }]), false);
+  assert.equal(complete([events[1], { runId: 'task', tool: 'verify_check', phase: 'after', ok: true }]), true);
+});
 
 test("改动 + 之后有验证 → GREEN", () => {
   const r = judgeDelivery({ rows });

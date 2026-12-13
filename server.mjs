@@ -141,7 +141,7 @@ import { compareCandidates, recordCompare } from "./engine/candidate-compare.mjs
 import { pickColdSession, readBudget, spendBudget, isQuietHours, withJitter } from "./engine/proactive.mjs";
 import { savePlan, listPlans, readPlan, exportPlanFile, planStats } from "./engine/scene3d.mjs";
 import { createAsk, listAsks, handleReply, quietHours, pickAsk, resolveAsk } from "./engine/router-pending.mjs";
-import { judgeRun, describeVerdict } from "./engine/delivery-gate.mjs";
+import { judgeRun, describeVerdict, checkAuditedRunCompletion } from "./engine/delivery-gate.mjs";
 import { runWithInitiator, DEFAULT_RULES } from "./engine/tools/initiator.mjs";
 import { getTeamToolContext } from "./engine/team-tool-context.mjs";
 import { createPolicyProvider, readPolicy, writePolicy, rollbackPolicy } from "./engine/tools/policy-store.mjs";
@@ -4231,6 +4231,7 @@ const runManager = createRunManager({
   instanceId: RUN_INSTANCE_ID,
   effects: runEffects,
   workspaceScope: () => CONFIG.cwd,
+  checkRunDelivery: run => checkAuditedRunCompletion(auditGate.tail(4000), run.id),
   onRunFinished: run => {
     try { const d = checkDelivery({ runId: run?.id || "" }); if (d.verdict !== "GREEN") console.log(`[deliver] ${run?.id?.slice(0, 8)} ${d.verdict}：${d.summary}`.slice(0, 220)) } catch {}
     // 2026-10-31：她说要"做完自动推到手机/微信"——之前只发应用内，微信收不到，这次补上。

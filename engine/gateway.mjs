@@ -129,7 +129,7 @@ export async function createGateway(options = {}) {
           timeout: opts.timeout,
         },
       });
-      if (opts.sessionId && !r.error) {
+      if (opts.sessionId && !r.error && !r.paused && !r.partial && !r.truncated) {
         await store.save({ id: opts.sessionId, title: opts.title || String(message).slice(0, 40), history: r.history, updatedAt: Date.now() });
       }
       return r;

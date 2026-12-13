@@ -123,3 +123,17 @@ test("同批次并行重复也计入连续次数", async () => {
   assert.ok(r.error);
   assert.equal(tools.calls.length, 3);
 });
+
+test("达到轮数上限时不把旧会话 assistant 回复冒充本轮结果", async () => {
+  const tools = makeTools();
+  const loop = new StandardAgentLoop({ maxTurns: 1 });
+  const r = await loop.run({
+    message: "继续刚才的工作",
+    history: [{ role: "assistant", content: "这是上一次任务的答案" }],
+    model: { id: "test-model" }, tools,
+    opts: { modelAdapter: makeAdapter([{ toolCalls: [tc("1", "read", { path: "next" })] }]) },
+  });
+  assert.equal(r.partial, true);
+  assert.equal(r.text, undefined);
+  assert.equal(r.paused, true);
+});

@@ -80,7 +80,7 @@ function createExecutionIo({ headers = {}, socket = {}, onEvent }) {
   return { req, res, close }
 }
 
-export function createRunManager({ store, eventLog, executeChat, instanceId, onSessionUpdated = null, onRunFinished = null, effects = null, workspaceScope = () => null, scheduleRecovery, identityNow = Date.now }) {
+export function createRunManager({ store, eventLog, executeChat, instanceId, onSessionUpdated = null, onRunFinished = null, checkRunDelivery = null, effects = null, workspaceScope = () => null, scheduleRecovery, identityNow = Date.now }) {
   const executions = new Map()
   const identities = createRunExecutionIdentity({ store, executions, instanceId, workspaceScope, now: identityNow })
   let recovery
@@ -305,7 +305,12 @@ export function createRunManager({ store, eventLog, executeChat, instanceId, onS
         const committed = store.get(running.id)
         try { onSessionUpdated?.({ run: committed || running }) } catch {}
         append(committed || running, 'session_updated', { sessionId: running.sessionId })
-        finish(running.id, 'completed', {})
+        const delivery = checkRunDelivery?.(committed || running)
+        if (delivery?.complete === false) {
+          finish(running.id, 'failed', { reason: 'delivery_unverified', message: delivery.message || '文件改动尚未验证，任务未完成。' })
+        } else {
+          finish(running.id, 'completed', {})
+        }
       }
     } catch (error) {
       const current = store.get(running.id)

@@ -204,28 +204,34 @@ export function snapshotMessage(message, maxChars) {
   return out;
 }
 
-export function createRunHistorySnapshot(history, { turn = 0, maxMessages = RUN_HISTORY_SNAPSHOT_MAX_MESSAGES, maxChars = RUN_HISTORY_SNAPSHOT_MAX_CHARS } = {}) {
+export function createRunHistorySnapshot(history, { turn = 0, maxMessages = RUN_HISTORY_SNAPSHOT_MAX_MESSAGES, maxChars = RUN_HISTORY_SNAPSHOT_MAX_CHARS, textRecovery } = {}) {
   const list = Array.isArray(history) ? history.filter(Boolean) : [];
   const limit = Math.max(1, Math.min(64, Number(maxMessages) || RUN_HISTORY_SNAPSHOT_MAX_MESSAGES));
-  const systems = list.filter(message => message?.role === "system");
-  const tail = list.slice(-limit).filter(message => message?.role !== "system");
+  const isAuthority = message => ['system', 'developer'].includes(message.role);
+  const systems = list.filter(isAuthority);
+  const tail = list.filter(message => !isAuthority(message)).slice(-limit);
   // Pin the current request: tail-only snapshots lose the task after a few
   // tool rounds, which also makes resumed tool-trace persistence skip it.
   const currentUser = list.findLast(message => message?.role === "user");
-  const selected = [...systems, ...(currentUser && !tail.includes(currentUser) ? [currentUser] : []), ...tail];
-  const pinnedUser = currentUser ? snapshotMessage(currentUser, Math.min(12_000, maxChars)) : null;
-  let reserved = pinnedUser ? JSON.stringify(pinnedUser).length : 0;
-  let messages = [];
-  let size = 0;
-  for (const message of selected) {
+  const fragment = textRecovery?.text && list.findLast(m => m.role === 'assistant' && !m.tool_calls?.length);
+  // Allocate to the request and newest tool evidence before old instructions.
+  // Emit in chronological order, with authorities first as in legacy snapshots.
+  const retained = new Map();
+  let size = 2;
+  for (const message of [currentUser, ...tail.toReversed(), ...systems.toReversed()]) {
+    if (!message || retained.has(message)) continue;
     const item = snapshotMessage(message, Math.min(12_000, maxChars));
     if (!item) continue;
-    const itemSize = JSON.stringify(item).length;
-    if (message === currentUser) reserved = 0;
-    if (message !== currentUser && size + itemSize + reserved > maxChars) continue;
-    messages.push(item);
+    if (message === fragment && typeof message.content === 'string') {
+      item.content = message.content.slice(-Math.min(12_000, maxChars));
+    }
+    const itemSize = JSON.stringify(item).length + 1;
+    if (message !== currentUser && size + itemSize > maxChars) continue;
+    retained.set(message, item);
     size += itemSize;
   }
+  let messages = [...systems, ...(currentUser && !tail.includes(currentUser) ? [currentUser] : []), ...tail]
+    .flatMap(message => retained.has(message) ? [retained.get(message)] : []);
   // A byte/message boundary must not split a completed tool exchange. Keep
   // genuinely pending plans, but omit completed calls whose result was cut.
   const completedIds = new Set(list.filter(m => m.role === "tool").map(m => m.tool_call_id));
@@ -238,6 +244,7 @@ export function createRunHistorySnapshot(history, { turn = 0, maxMessages = RUN_
     turn: Number.isInteger(turn) ? turn : 0,
     messages,
     digest: hashArgs(messages),
+    ...(textRecovery ? { textRecovery } : {}),
   };
 }
 
@@ -273,6 +280,7 @@ export function createRunCheckpointWriter(writer, runContext) {
         turn: Number.isInteger(snapshot.turn) ? snapshot.turn : 0,
         messages: Array.isArray(snapshot.messages) ? snapshot.messages : [],
         digest: snapshot.digest || null,
+        ...(snapshot.textRecovery ? { textRecovery: snapshot.textRecovery } : {}),
       };
       const checkpoint = {
         ...snapshot,

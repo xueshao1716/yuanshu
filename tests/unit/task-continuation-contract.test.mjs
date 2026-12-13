@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as continuation from '../../engine/task-continuation.mjs';
+import { budgetWithinWindow } from '../../engine/context-headroom.mjs';
+import { createRunHistorySnapshot } from '../../engine/chat-history.mjs';
 import { summarizeRun } from '../../engine/run-observability.mjs';
 import * as session from '../../engine/yuanshu-session.mjs';
 
@@ -34,6 +36,8 @@ test('noninteractive callers reject paused partial work instead of parsing it as
   assert.throws(() => continuation.completedTaskText({ paused: true, pauseReason: 'execution_budget', text: '{"status":"done"}' }), { code: 'execution_paused' });
   assert.throws(() => continuation.completedTaskText({ error: 'unavailable', text: 'partial' }), /unavailable/);
   assert.throws(() => continuation.completedTaskText({ aborted: true, text: 'partial' }), /停止/);
+  assert.throws(() => continuation.completedTaskText({ partial: true, text: '{"status":"done"}' }), { code: 'execution_partial' });
+  assert.throws(() => continuation.completedTaskText({ truncated: true, text: 'done' }), { code: 'execution_partial' });
   assert.equal(continuation.completedTaskText({ text: 'verified' }), 'verified');
   const source = fs.readFileSync(new URL('../../server.mjs', import.meta.url), 'utf8').split('\n');
   const callers = source.flatMap((line, i) => line.includes('= await chatWithFailover(') ? [i] : []);
@@ -44,6 +48,23 @@ test('noninteractive callers reject paused partial work instead of parsing it as
     assert.ok(end >= index && source[end + 1].includes(`completedTaskText(${name})`), `background caller at ${index + 1} must reject incomplete results`);
   }
   assert.ok(source.some(line => line.includes('return wrapped?.result;')));
+});
+
+test('output budget recovers after context compaction without exceeding declared ceiling', () => {
+  const initial = budgetWithinWindow({ declaredMaxTokens: 32768, contextWindow: 64000, usedTokens: 50000 });
+  assert.equal(initial, 9904);
+  assert.equal(budgetWithinWindow({ declaredMaxTokens: 32768, contextWindow: 64000, usedTokens: 10000 }), 32768);
+  assert.equal(budgetWithinWindow({ declaredMaxTokens: 32768, contextWindow: 64000, usedTokens: 10000, floor: 1 }), 32768);
+});
+
+test('checkpoint prioritizes recent tool results and the user goal over a large system prompt', () => {
+  const goal = { role: 'user', content: 'produce evidence' };
+  const evidence = { role: 'tool', tool_call_id: 'c1', content: 'verified output' };
+  const snapshot = createRunHistorySnapshot([
+    { role: 'system', content: 'x'.repeat(700) }, goal,
+    { role: 'assistant', content: null, tool_calls: [{ id: 'c1', function: { name: 'read', arguments: '{}' } }] }, evidence
+  ], { maxChars: 400 });
+  assert.deepEqual(snapshot.messages.filter(m => m.role === 'user' || m.role === 'tool'), [goal, evidence]);
 });
 
 test('resume does not append the original user or already persisted tools again', () => {
