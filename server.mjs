@@ -220,6 +220,7 @@ import { watchAgentIdle, DEFAULT_CHAT_IDLE_MS } from "./engine/agent-idle-watchd
 import { configureTicketKey, issueTicket, verifyTicket, ticketScopeForPath, isTicketScopeAllowed, ALLOWED_TICKET_SCOPE_PREFIXES } from "./engine/media-ticket.mjs";
 import { mediaObservations } from "./engine/media/observations.mjs";
 import { createRunStore, runTitleOf } from "./engine/run-store.mjs";
+import { listInterruptedSessions, resumeSummaryLine } from "./engine/session-resume.mjs";
 import { createInternalRounds } from "./engine/internal-rounds.mjs";
 import { createRunEventLog, pruneRunEvents } from "./engine/run-event-log.mjs";
 import { createRunManager } from "./engine/run-manager.mjs";
@@ -7664,6 +7665,13 @@ const API_ROUTES = [
     return json(res, 200, { active: true, taskKey: tk || null, sessionId: sid || null, stage: t.stage, toolName: t.toolName || null, startedAt: t.startedAt, updatedAt: t.updatedAt });
   }],
   ["POST", "/api/runs", async (res, req) => { try { globalThis.__lastUserMsgAt = Date.now(); markRecentActivity(WS_ROOT); markOutreachReplied(WS_ROOT) } catch {} return runApi.create(res, await readBody(req, 12), req) }],
+  // 2026-12-13：被中断、可续跑的会话清单（只读；自动续仍由 runManager.recover 管，有批次限流）
+  ["GET", "/api/sessions/interrupted", (res, req, url) => {
+    try {
+      const limit = Number(url.searchParams.get("limit")) || 20;
+      json(res, 200, listInterruptedSessions({ runStore, limit }));
+    } catch (e) { json(res, 500, { ok: false, error: String(e?.message || e).slice(0, 160) }); }
+  }],
   ["POST", new RegExp('^/api/runs/([^/]+)/recovery/disable$'), (res, req, url, m) => runApi.disableRecovery(res, decodeURIComponent(m[1]))],
   ["GET", /^\/api\/runs\/([^/]+)$/, (res, req, url, m) => runApi.get(res, decodeURIComponent(m[1]))],
   ["GET", /^\/api\/runs\/([^/]+)\/state$/, (res, req, url, m) => runApi.state(res, decodeURIComponent(m[1]))],
@@ -8813,6 +8821,7 @@ function startServer() {
     if (!restartGuard.allowAutoResume()) console.log("[runs] 上次启动刚自动续过又很快重启，疑似续跑拖垮服务：本次不自动续，留给手动继续");
     voiceTaskRuntime.start();
     if (recoveredRuns.length) console.log(`[runs] 已检查 ${recoveredRuns.length} 个旧实例任务，仅安全检查点可后台接续`);
+    try { const l = listInterruptedSessions({ runStore }); if (l.count) console.log(`[resume] ${resumeSummaryLine(l)}`); } catch {}
     listenAttempt = 0; // 监听成功 → 重置重试计数
     // 实例登记（2026-09-18）：此刻起"这份就是持有端口的那一份"，写进心跳让外面看得见。
     try {
