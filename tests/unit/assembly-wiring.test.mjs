@@ -19,7 +19,8 @@ import { CAPABILITIES } from "../../engine/assembly-specs.mjs";
 import { VERIFY_CHECK_STATUS } from "../../engine/tools/verify-check.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-const server = fs.readFileSync(path.join(ROOT, "server.mjs"), "utf8");
+// Keep source slicing deterministic across Windows CRLF and Unix LF checkouts.
+const server = fs.readFileSync(path.join(ROOT, "server.mjs"), "utf8").replace(/\r\n/g, "\n");
 
 // 这一轮新增的只读路由：路径 → 装配清单里的能力 id
 const READ_ONLY_ROUTES = [

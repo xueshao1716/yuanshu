@@ -83,7 +83,7 @@ test('源码契约：XiaoyuAvatar 保留原型视觉语言与工程护栏', () =
     "particleSphere(N)", "dustField(DUST)", "tickRingAlpha(i, TICKS, head, energy, now)",
     "readoutLines(", "const N = 220", "const DUST = 90", "const TICKS = 72", "SCAN_PERIOD = 6.0",
     "Math.min(window.devicePixelRatio || 1, 2)", "DT_MAX", "visibilitychange",
-    "prefers-reduced-motion", "ResizeObserver", "role=\"img\"",
+    "const reduced = lessMotion()", "if (reduced)", "ResizeObserver", "role=\"img\"",
   ]) assert.ok(src.includes(needle), `XiaoyuAvatar 应含 ${needle}`)
   assert.ok(!/fetch\(|axios/.test(src), '形象组件不自己发请求')
   // effect 依赖不含 state：SWR 轮询新对象不得重建画布

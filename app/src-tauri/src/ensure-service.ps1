@@ -9,8 +9,8 @@ function Test-YuanshuHealth {
 }
 function Ensure-YuanshuService {
   if (Test-YuanshuHealth) { return 'READY' }
-  # 2026-11-19：装了 Windows 服务就只拉服务，不碰守护计划任务。
-  # 以前这里会把被禁用的 yuanshu-watchdog 重新启用，和服务抢 8787，形成反复重启。
+  # When installed, start only the Windows service. Re-enabling the disabled
+  # watchdog would cause a restart loop as both compete for port 8787.
   $svc = Get-Service -Name 'YuanShuService' -ErrorAction SilentlyContinue
   if ($svc) {
     if ($svc.Status -ne 'Running') {

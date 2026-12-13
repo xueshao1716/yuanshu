@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "frontend", "src");
-const read = (...parts) => readFileSync(join(SRC, ...parts), "utf8");
+const read = (...parts) => readFileSync(join(SRC, ...parts), "utf8").replace(/\r\n/g, "\n");
 
 const KEPT = ["liquid-glass", "mist", "shuimo", "obsidian", "bridge"];
 const MERGED = { kraft: "shuimo", bamboo: "shuimo", wood: "shuimo", ink: "obsidian", violet: "obsidian", sepia: "obsidian", moss: "obsidian", azure: "obsidian" };

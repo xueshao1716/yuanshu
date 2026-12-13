@@ -115,7 +115,7 @@ test("unifiedChat 必须开 stream:true，边到边推 onDelta，完成不得再
   if (thinkLine) {
     assert.ok(!thinkLine.includes("think_end"), "每个思考 token 不得立刻 think_end，否则思考块会闪一下就收起");
   }
-  assert.ok(/if\s*\(\s*!result\.streamed\s*\)/.test(h) || /if\s*\(\s*!result\?\.streamed/.test(h), "已经流过的正文不得在 done 前再整段 push");
+  assert.match(h, /if\s*\(!result\.streamed && !finalDeltaPushed\)\s*\{\s*finalDeltaPushed = true;\s*writer\.push\("delta"/, "已经流过的正文不得在 done 前再整段 push");
 });
 
 // 2026-11-29：Aiken gemini-4-* 把英文思考段落写进 content，前面的英文段落要分到思考里

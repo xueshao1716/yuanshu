@@ -39,16 +39,16 @@ test('空回复备用模型接续工具进度，切换先通知；失败仍保�
     ? {fixture:{key:'test'},agnes:{key:'test'}}
     : {fixture:{models:[primary]},agnes:{models:[fallback]}};
   initDshKeys({authPath:'auth',modelsPath:'models',readJsonFile});
-  initModelRouter({getModelList:()=>models,getDefaultModel:()=>primary});
+  initModelRouter({getModelList:()=>models,getDefaultModel:()=>primary,configModel:'fixture/fable-fixture'});
   initContextLoader({cwd:root}); initYuanshuWorkmem(root); initEmotion(root);
   initUnifiedChat({authPath:'auth',modelsPath:'models',readJsonFile,getModelList:()=>models,
     getDefaultModel:()=>primary,cwd:root,sessionDir:root,getAgentDir:()=>root,
     UNIFIED_TOOLS:[{type:'function',function:{name:'lookup',parameters:{type:'object'}}}],
     executeUnifiedTool:async(name,args)=>{executed.push(args.step);return {text:`evidence-${args.step}`};}});
   try {
-    const entry = {modelKey:primary,sm:{appendMessage:m=>saved.push(m),getTree:()=>[],getSessionName:()=>'test'}};
+    const entry = {modelKey:null,sm:{appendMessage:m=>saved.push(m),getTree:()=>[],getSessionName:()=>'test'}};
     await handleUnifiedChat(null, entry, '查询结果', 'empty-fallback-test', {}, undefined,
-      {push:(type,data)=>events.push({type,data})}, false, 'empty-fallback-test', primary);
+      {push:(type,data)=>events.push({type,data})}, false, 'empty-fallback-test');
     // 2026-11-10 P1：收尾已改成响应后异步队列。本测试 finally 会删工作区，
     // 不排空队列的话收尾会在删完之后重建目录（写完再退出），断言不受影响但会留下垃圾。
     await flushCloseoutQueue();

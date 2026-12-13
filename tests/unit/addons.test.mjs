@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { ADDONS, listAddons, installAddon, FFMPEG_SHA } from '../../engine/addons.mjs';
 
 const tmpEnv = () => ({ YUANSHU_RUNTIME: fs.mkdtempSync(path.join(os.tmpdir(), 'addon-rt-')), PATH: '' });
@@ -24,7 +25,9 @@ test('addons: list reports installed state from probes without touching the netw
     return { ok: true, out: JSON.stringify(Object.fromEntries(asked.map((m) => [m, !!have[m]]))) };
   };
   const by = Object.fromEntries((await listAddons({ run, env })).map((a) => [a.id, a.installed]));
-  assert.deepEqual(by, { media: false, cutout: false, data: true, pdf: false, asr: true });
+  const vendor = path.join(path.dirname(fileURLToPath(new URL('../../engine/addons.mjs', import.meta.url))), 'py', 'vendor');
+  const asrInstalled = fs.existsSync(path.join(vendor, 'faster_whisper')) && fs.existsSync(path.join(vendor, 'ctranslate2'));
+  assert.deepEqual(by, { media: false, cutout: false, data: true, pdf: false, asr: asrInstalled });
 });
 
 test('addons: media install tries mirrors in order, gunzips, and rejects a bad checksum', async () => {

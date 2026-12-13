@@ -72,12 +72,12 @@ test('ChatArea：心情 pill 渲染 MoodOrb，emoji 不再出现在 pill 内', (
   assert.match(chat, /<MoodOrb\b/, 'pill 应渲染 MoodOrb 灵珠')
   // 2026-11-06：ChatArea 已移入 components/chat/，MoodOrb 留在根 —— 导入变成上一层
   assert.match(chat, /import\s*\{[^}]*MoodOrb[^}]*\}\s*from\s*'\.\.\/MoodOrb'/, '应导入 MoodOrb 灵珠')
-  const pill = chat.match(/emo-pill[\s\S]{0,600}?\n        <\/div>/)
+  const pill = chat.match(/emo-pill[\s\S]*?<\/button>/)
   assert.ok(pill, '应能定位 emo-pill 渲染块')
   assert.ok(!pill[0].includes('emo.meta.emoji'), 'pill 内不得再渲染 emoji')
-  assert.match(pill[0], /w-\[30px\] h-\[30px\]/, '2026-09-03 三调：30px 容器（40 手机端偏大）')
+  assert.match(pill[0], /min-w-\[44px\] min-h-\[44px\]/, '按钮触控区域至少 44px')
   assert.ok(!pill[0].includes('border-pi-border-soft'), '裸球模式去外框')
-  assert.match(pill[0], /size=\{24\}/, '灵珠 24px')
+  assert.match(pill[0], /size=\{26\}/, '灵珠 26px')
   assert.match(chat, /emoTooltip\(/, 'tooltip 文案（情绪+性格）必须保留')
 })
 

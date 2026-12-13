@@ -8,7 +8,9 @@ const source = fs.readFileSync(new URL('../../app/src-tauri/src/ensure-service.p
 const windows = process.platform === 'win32';
 function run(mocks, { timeout = false } = {}) {
   // Run the real helper, substituting only OS/network boundaries. Never touch real tasks.
-  const script = `${mocks}\n${timeout ? source.replace('AddSeconds(45)', 'AddSeconds(0)') : source}`;
+  const script = `function Get-Service { $null }
+    function Start-Service { throw 'unexpected service start' }
+    ${mocks}\n${timeout ? source.replaceAll('AddSeconds(45)', 'AddSeconds(0)') : source}`;
   return execFileSync(path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
     ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
     { encoding: 'utf8', timeout: 15000, windowsHide: true }).trim();

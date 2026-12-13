@@ -203,7 +203,7 @@ test('server mounts authenticated voice APIs and starts runtime only after run r
   assert.ok(lines.some(line => line.includes('voiceTaskApi.stop') && line.includes('stop')))
   assert.ok(lines.some(line => line.includes('createVoiceTaskApi(') && line.includes('authorize: authorizeVoiceTask')))
   assert.ok(lines.some(line => line.includes('createVoiceTaskAuthorizer(') && line.includes('origins: voiceOrigins')))
-  const recovery = source.indexOf('const recoveredRuns = runManager.recover();'), start = source.indexOf('voiceTaskRuntime.start();')
+  const recovery = source.indexOf('const recoveredRuns = runManager.recover('), start = source.indexOf('voiceTaskRuntime.start();')
   assert.ok(start > recovery && recovery > source.indexOf('server.listen('))
   assert.ok(lines.some(line => line.includes("server.on('close'") && line.includes('voiceTaskRuntime.close()')))
 })
