@@ -2,6 +2,7 @@
 // 支持 streamable-http 和 SSE 传输；动态发现工具并注册到元枢工具集。
 // autoStart: 配置了 cmd 就自动 spawn 进程，不用用户手动跑 shell。
 import { randomUUID } from 'node:crypto';
+import { negotiationPlan, initializeParams, discoverParams, shouldFallback, answerServerRequest, isToolsListChanged, normalizeToolList } from './mcp-protocol.mjs';
 import path from 'node:path';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -82,10 +83,13 @@ export function stopStdioServer(name) {
 }
 process.on('exit', () => { for (const c of stdioChildren.values()) { try { c.kill(); } catch {} } });
 
-export function createStdioConnection({ name, cmd, cwd, timeoutMs = 120000 }) {
+export function createStdioConnection({ name, cmd, cwd, timeoutMs = 120000, protocol = 'auto' }) {
+  const protocolOpt = protocol || 'auto';
   let tools = [], connected = false, error = null;
   const pending = new Map();
   let child = null, buf = '';
+  // server 会问"你的工作区根是什么"（roots/list）；我们能给的就是这个子进程的工作目录
+  const cwdForRoots = () => (cwd ? [cwd] : []);
   const rpc = (method, params = {}) => new Promise((resolve, reject) => {
     if (!child || !child.stdin?.writable) return reject(new Error(`MCP ${name}: stdio 服务未在运行`));
     const id = randomUUID();
@@ -102,8 +106,26 @@ export function createStdioConnection({ name, cmd, cwd, timeoutMs = 120000 }) {
       const entry = pending.get(msg.id); pending.delete(msg.id);
       if (msg.error) entry.reject(new Error(`MCP ${name}: ${msg.error.message || JSON.stringify(msg.error)}`));
       else entry.resolve(msg.result);
+      return;
     }
+    // server → client 的请求（roots/list、ping…）：必须应答，否则 server 会一直等应答
+    if (msg.id !== undefined && msg.method) {
+      const ans = answerServerRequest({ method: msg.method, roots: rootsForAnswer() });
+      const reply = ans.handled
+        ? { jsonrpc: '2.0', id: msg.id, result: ans.result }
+        : { jsonrpc: '2.0', id: msg.id, error: ans.error };
+      try { child?.stdin?.write(JSON.stringify(reply) + '\n'); } catch {}
+      return;
+    }
+    // 工具列表变化：重新拉一次，让模型看到新工具（拉失败就保留旧列表，不影响既有连接）
+    if (isToolsListChanged(msg)) void refreshTools().catch(() => {});
   };
+  const rootsForAnswer = () => (typeof cwdForRoots === 'function' ? cwdForRoots() : [cwdForRoots]).filter(Boolean);
+  async function refreshTools() {
+    const result = await rpc('tools/list', {});
+    tools = normalizeToolList(result, name);
+    return tools;
+  }
   async function connect() {
     try {
       // cmd 是整条命令行（含空格/参数），所有平台都必须走 shell；否则 Linux 上整串当可执行名 → ENOENT
@@ -122,11 +144,30 @@ export function createStdioConnection({ name, cmd, cwd, timeoutMs = 120000 }) {
       child.stderr.on('data', chunk => { const m = chunk.trim(); if (m) console.log(`[MCP:${name}] ${m.slice(0, 120)}`); });
       child.on('exit', code => { stdioChildren.delete(name); child = null; connected = false;
         for (const [, entry] of pending) entry.reject(new Error(`MCP ${name}: 进程退出 code=${code}`)); pending.clear(); });
-      // 握手：initialize → initialized 通知 → tools/list
-      const init = await rpc('initialize', { protocolVersion: '2025-03-26', capabilities: { tools: {} }, clientInfo: { name: 'yuanshu', version: '2.127.10' } });
-      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+      // 2026-12-13：按协商计划握手——老 server 只认 initialize，新 server 可能只认 server/discover。
+      // 顺序由 mcp-protocol.negotiationPlan 决定（纯函数，有单测），这里只负责按顺序试。
+      let handshakeDone = false, lastErr = null, protocolUsed = '';
+      for (const step of negotiationPlan({ protocol: protocolOpt })) {
+        try {
+          if (step.kind === 'discover') {
+            await rpc('server/discover', discoverParams());
+          } else {
+            await rpc('initialize', initializeParams(step.version));
+            child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+          }
+          protocolUsed = step.version;
+          handshakeDone = true;
+          break;
+        } catch (e) {
+          lastErr = e;
+          // 只有"明确不认这个方式"才换下一种；进程已退出/其它硬错误直接失败，别浪费时间
+          if (!shouldFallback(e)) throw e;
+        }
+      }
+      if (!handshakeDone) throw lastErr || new Error(`MCP ${name}: 握手失败`);
+      if (protocolUsed) console.log(`  [MCP:${name}] 协商协议 ${protocolUsed}`);
       const result = await rpc('tools/list', {});
-      tools = (result?.tools || []).map(t => ({ name: t.name, description: t.description || '', inputSchema: t.inputSchema || { type: 'object', properties: {} }, readOnly: t.annotations?.readOnlyHint === true, serverName: name }));
+      tools = normalizeToolList(result, name);
       connected = true; error = null;
       return tools;
     } catch (e) { connected = false; error = e.message; tools = [];
@@ -147,7 +188,8 @@ export function createStdioConnection({ name, cmd, cwd, timeoutMs = 120000 }) {
 // 协议：JSON-RPC 2.0，通过 HTTP POST (streamable-http) 或 SSE 传输。
 // Windows-MCP 默认是 streamable-http；SSE 也支持。
 
-export function createMcpConnection({ url, name, transport = 'streamable-http' }) {
+export function createMcpConnection({ url, name, transport = 'streamable-http', protocol = 'auto' }) {
+  const protocolOpt = protocol || 'auto';
   let tools = [];        // 已发现的工具列表
   let connected = false;
   let error = null;
@@ -198,21 +240,25 @@ export function createMcpConnection({ url, name, transport = 'streamable-http' }
   // 初始化握手 + 发现工具
   async function connect() {
     try {
-      // initialize 握手
-      await rpc('initialize', {
-        protocolVersion: '2024-11-05',
-        capabilities: { tools: {} },
-        clientInfo: { name: 'yuanshu', version: '2.123.1' },
-      });
+      // 2026-12-13：与 stdio 走同一套协商计划（老握手优先，被明确拒绝再试无状态修订）
+      let handshakeDone = false, lastErr = null, protocolUsed = '';
+      for (const step of negotiationPlan({ protocol: protocolOpt })) {
+        try {
+          if (step.kind === 'discover') await rpc('server/discover', discoverParams());
+          else await rpc('initialize', initializeParams(step.version));
+          protocolUsed = step.version;
+          handshakeDone = true;
+          break;
+        } catch (e) {
+          lastErr = e;
+          if (!shouldFallback(e)) throw e;
+        }
+      }
+      if (!handshakeDone) throw lastErr || new Error(`MCP ${name}: 握手失败`);
+      if (protocolUsed) console.log(`  [MCP:${name}] 协商协议 ${protocolUsed}`);
       // 发现工具列表
       const result = await rpc('tools/list', {});
-      tools = (result?.tools || []).map(t => ({
-        name: t.name,
-        description: t.description || '',
-        inputSchema: t.inputSchema || { type: 'object', properties: {} },
-        readOnly: t.annotations?.readOnlyHint === true,
-        serverName: name,
-      }));
+      tools = normalizeToolList(result, name);
       connected = true;
       error = null;
       return tools;
@@ -263,11 +309,11 @@ export function createMcpManager({ wsRoot }) {
         let conn;
         if (s.transport === 'stdio') {
           // 2026-10-12 接 REA：stdio 服务由连接内部托管子进程
-          conn = createStdioConnection({ name: s.name, cmd: s.cmd, cwd: s.cwd });
+          conn = createStdioConnection({ name: s.name, cmd: s.cmd, cwd: s.cwd, protocol: s.protocol });
         } else {
           // 2026-10-08 autoStart：配置了 cmd 就自动 spawn 进程，不用用户手跑 shell
           await autoStartServer(s);
-          conn = createMcpConnection({ url: s.url, name: s.name, transport: s.transport || 'streamable-http' });
+          conn = createMcpConnection({ url: s.url, name: s.name, transport: s.transport || 'streamable-http', protocol: s.protocol });
         }
         await conn.connect();
         connections.set(s.name, conn);
@@ -284,11 +330,11 @@ export function createMcpManager({ wsRoot }) {
     let conn;
     if (serverCfg.transport === 'stdio') {
       // 2026-10-12 接 REA：stdio 服务由连接内部托管子进程
-      conn = createStdioConnection({ name: serverCfg.name, cmd: serverCfg.cmd, cwd: serverCfg.cwd });
+      conn = createStdioConnection({ name: serverCfg.name, cmd: serverCfg.cmd, cwd: serverCfg.cwd, protocol: serverCfg.protocol });
     } else {
       // 2026-10-08 autoStart：配置了 cmd 就自动 spawn 进程，不用用户手跑 shell
       await autoStartServer(serverCfg);
-      conn = createMcpConnection({ url: serverCfg.url, name: serverCfg.name, transport: serverCfg.transport || 'streamable-http' });
+      conn = createMcpConnection({ url: serverCfg.url, name: serverCfg.name, transport: serverCfg.transport || 'streamable-http', protocol: serverCfg.protocol });
     }
     await conn.connect();
     connections.set(serverCfg.name, conn);
