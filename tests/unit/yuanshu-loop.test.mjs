@@ -178,7 +178,11 @@ test("attachYuanshuCodeTool 把 run_code 挂进工具表", () => {
 test("unifiedChat 工具轮必须走 runYuanshuToolRound；handleUnifiedChat 启动时 initEngine", () => {
   const src = readFileSync(join(ROOT, "engine", "unified-chat.mjs"), "utf8");
   const start = src.indexOf("export async function unifiedChat");
-  const fn = src.slice(start, start + 14000);
+  assert.ok(start >= 0, "找不到 unifiedChat 定义");
+  // 2026-12-13：原来用固定 14000 字符窗口，函数一长就假红（实测距离 14094，差 94 字）。
+  // 改成按"下一个顶层 export"切边界，行为不变但不再随代码长度误报。
+  const nextExport = src.indexOf("\nexport ", start + 10);
+  const fn = src.slice(start, nextExport > start ? nextExport : start + 40000);
   assert.ok(fn.includes("runYuanshuToolRound"), "主循环不能再手写串行 await execute");
   const h = src.slice(src.indexOf("export async function handleUnifiedChat"), src.indexOf("export async function handleUnifiedChat") + 2500);
   // 2026-09-09：initEngine 热身升级为 ensureEngineInit（可观察可重试，见 yuanshu-engine-hardening）

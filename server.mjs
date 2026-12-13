@@ -370,6 +370,7 @@ import { VERIFY_CHECK_TOOL, VERIFY_CHECK_STATUS, executeVerifyCheck } from "./en
 // （grep serve.log 的状态码分布、读 PNG 头、翻 server.mjs 与 workspace-api.mjs、verify_check、
 // delivery_check），而图其实是好的。这个工具把那条自证链收成一次调用，并给一行结论。
 import { DELIVERY_PROBE_TOOL, executeDeliveryProbe } from "./engine/tools/delivery-probe.mjs";
+import { CAPABILITY_INFO_TOOL, executeCapabilityInfo, listCapabilities } from "./engine/capability-info.mjs";
 // 2026-11-09：反模式台账（移植林心语 anti_patterns.json）。prompt 只注入最相关 2 条，
 // 这个工具是她主动把台账取回来对一遍的入口；纯读，不拦任何动作。
 // 2026-11-10：装配分级补只读观测口——loadAntiPatterns/statsOf 给 GET /api/anti-patterns 用。
@@ -1623,6 +1624,7 @@ const UNIFIED_TOOLS = [
   VERIFY_CHECK_TOOL,
   // 2026-11-14：交付探测。出图/出片后先调它一次，替代"翻日志 + 读源码 + 反复 verify_check"。
   DELIVERY_PROBE_TOOL,
+  CAPABILITY_INFO_TOOL,
   // 2026-11-09：反模式对照。注入的 2 条之外，她主动查全台账用这个。
   ANTI_PATTERN_CHECK_TOOL,
 ];
@@ -2109,6 +2111,7 @@ const extraToolExecutors = {
     }),
     // 一次确认交付（2026-11-14）：路径归一/越界边界走 workspace-api（与 /api/ws/file 同口径，
     // 所以不传 roots——保留"同机其它工作区根"的回落），HTTP 探测打自己监听的端口。
+    capability_info: (args) => executeCapabilityInfo(args, { wsRoot: CONFIG.cwd }),
     delivery_probe: (args) => executeDeliveryProbe(args, {
       baseUrl: `http://127.0.0.1:${CONFIG.port}`,
     }),
@@ -7534,6 +7537,13 @@ const API_ROUTES = [
   }],
   // ── 技能/搜索/Git/文件 ──
   ["GET", "/api/skills", (res) => handleSkills(res)],
+  // 2026-12-13：能力自省（技能/插件/MCP 一屏看全）。模型侧用 capability_info 工具走同一份数据。
+  ["GET", "/api/capabilities", async (res) => {
+    try {
+      const data = await listCapabilities({ wsRoot: CONFIG.cwd });
+      json(res, 200, data);
+    } catch (e) { json(res, 500, { ok: false, error: String(e?.message || e).slice(0, 200) }); }
+  }],
   ["GET", "/api/skills/read", (res, req, url) => handleSkillRead(res, url.searchParams.get("path") || "")],
   ["GET", "/api/search", (res, req, url) => handleSearch(res, url.searchParams.get("q") || "")],
   ["GET", "/api/git/status", (res) => handleGitStatus(res)],

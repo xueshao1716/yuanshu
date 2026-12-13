@@ -54,6 +54,30 @@ function walk(schema, value, path, errors) {
   }
 }
 
+/**
+ * 把 schema 压成一句人话：必填字段 + 类型、可选字段。
+ * 2026-12-13：模型改参数时最需要知道的是"这个工具到底要什么"，
+ * 只告诉它"参数 path 为必填"不够——它不知道还有哪些字段、各是什么类型。
+ */
+export function summarizeSchema(schema) {
+  if (!schema || typeof schema !== "object") return "";
+  const props = schema.properties && typeof schema.properties === "object" ? schema.properties : {};
+  const required = Array.isArray(schema.required) ? schema.required : [];
+  const typeOf = (s) => {
+    const t = s?.type;
+    if (Array.isArray(t)) return t.join("|");
+    if (t) return String(t);
+    if (s?.enum) return "enum";
+    return "any";
+  };
+  const req = required.map((k) => `${k}(${typeOf(props[k])})`);
+  const opt = Object.keys(props).filter((k) => !required.includes(k)).map((k) => `${k}(${typeOf(props[k])})`);
+  const parts = [];
+  if (req.length) parts.push(`必填：${req.join("、")}`);
+  if (opt.length) parts.push(`可选：${opt.join("、")}`);
+  return parts.join("；");
+}
+
 export function validateToolArgs(schema, args) {
   if (!schema || typeof schema !== "object") return { ok: true, errors: [] };
   const errors = [];
@@ -71,6 +95,25 @@ export function toolSchemaIndex(toolDefs) {
   return index;
 }
 
-export function argsErrorText(name, errors) {
-  return `[参数校验] 工具 ${name} 的参数不合法：${errors.join("；")}。请严格按工具定义补全或修正后重试，不要编造参数。`;
+/** 全部工具名（含没有 parameters 的），用于"未知工具"时给出可用清单。 */
+export function toolNameList(toolDefs) {
+  const names = [];
+  for (const def of Array.isArray(toolDefs) ? toolDefs : []) {
+    const fn = def?.function || def;
+    if (fn?.name) names.push(String(fn.name));
+  }
+  return names;
+}
+
+export function argsErrorText(name, errors, schema = null) {
+  const shape = summarizeSchema(schema);
+  const hint = shape ? `该工具的参数形状：${shape}。` : "";
+  return `[参数校验] 工具 ${name} 的参数不合法：${errors.join("；")}。${hint}请只重发这一个调用并按定义修正参数；不要编造参数，也不要改调别的工具。`;
+}
+
+/** 未知工具名的回灌文案：告诉它"可用的工具是这些"，不算失败。 */
+export function unknownToolText(name, names = []) {
+  const shown = names.slice(0, 20).join("、");
+  const more = names.length > 20 ? ` 等共 ${names.length} 个` : "";
+  return `[未知工具] 没有名为 ${name} 的工具。当前可用的是：${shown}${more}。请从这些名字里选一个重发调用，不要自造工具名。`;
 }

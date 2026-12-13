@@ -9,7 +9,8 @@ import { recordStuckEvent, detectStuck } from "./yuanshu-stuck.mjs";
 import { coachSearchRound } from "./yuanshu-session.mjs";
 import { gateSandboxCall } from "./yuanshu-sandbox.mjs";
 import { hashArgs } from "./run-effects.mjs";
-import { validateToolArgs, toolSchemaIndex, argsErrorText } from "./tool-schema.mjs";
+import { validateToolArgs, toolSchemaIndex, argsErrorText, toolNameList, unknownToolText } from "./tool-schema.mjs";
+import { readTodos } from "./yuanshu-todo.mjs";
 
 const handlers = Object.create(null);
 
@@ -115,12 +116,68 @@ export function noteToolRoundProgress(state, onNote, results) {
   return payload;
 }
 
+// ── 待办陈旧提醒（2026-12-13）────────────────────────────────────────────────
+// 借鉴 DSH 0.3.0 的"待办提醒"：清单仍有未完成项、却连续多条消息没更新过它，
+// 说明她可能把清单落下了（方向早变了、或做事没回写状态）。这时插一条**只给模型看**的
+// 内部 system 自查，让她自己核对：还没做完就更新状态；已经不适用就勾掉/删掉。
+// 与自查/进度提示同一口径：只插提示，不中止、不追问用户、不改变任何 stop 语义。
+// 默认开；YUANSHU_TODO_STALE_REMIND=0 关闭；时钟阈值 YUANSHU_TODO_STALE_ROUNDS（默认 6 轮）。
+const TODO_STALE_ROUNDS = 6;       // 连续这么多轮没 todo_write 才提醒
+const TODO_STALE_SUBJECTS = 3;     // 文案里最多点名前 3 条
+const TODO_STALE_SUBJECT_MAX = 40; // 单条 subject 截断，提示别写小作文
+
+/** 读开关与阈值（每轮现读，测试可注入 env）。 */
+export function todoStaleConfig(env = process.env) {
+  const raw = Number.parseInt(String(env?.YUANSHU_TODO_STALE_ROUNDS ?? ""), 10);
+  return {
+    enabled: String(env?.YUANSHU_TODO_STALE_REMIND ?? "").trim() !== "0",
+    rounds: Number.isFinite(raw) && raw > 0 ? raw : TODO_STALE_ROUNDS,
+  };
+}
+
+/** 陈旧提醒文案：列出未完成项条数与前 3 条 subject，并给出两条处理路径。 */
+export function todoStaleReminder(pending, rounds) {
+  const items = (Array.isArray(pending) ? pending : []).filter((t) => t && t.status !== "completed");
+  if (!items.length) return "";
+  const named = items
+    .slice(0, TODO_STALE_SUBJECTS)
+    .map((t) => clipText(t.content, TODO_STALE_SUBJECT_MAX))
+    .filter(Boolean);
+  return [
+    `〔进度自查〕你的任务清单还有 ${items.length} 项未完成（${named.join("；")}），已经 ${rounds} 轮没有更新它。`,
+    "如果这些确实还没做完：先更新清单状态再继续。",
+    "如果已经不适用（方向变了/任务取消）：把过期的项标记完成或删掉，不要让清单和实际脱节。",
+  ].join("\n");
+}
+
+/**
+ * 每轮工具执行后的陈旧判定：该提醒就返回文案，并记下"这段陈旧已经提醒过"。
+ * 同一段陈旧状态最多提醒 1 次；只有再次 todo_write（lastTodoWriteRound 变化）才重新计。
+ * 只读清单、只返回字符串——不中止、不追问、不碰 stop。
+ */
+export function checkTodoStale(state, { env = process.env, read = readTodos } = {}) {
+  const cfg = todoStaleConfig(env);
+  if (!cfg.enabled) return "";
+  let list = [];
+  try { list = read() || []; } catch { return ""; }
+  const pending = list.filter((t) => t && t.status !== "completed");
+  if (!pending.length) return "";
+  const rounds = Number(state?.rounds) || 0;
+  const lastWrite = Number(state?.lastTodoWriteRound) || 0;
+  if (rounds - lastWrite < cfg.rounds) return "";
+  if (state.todoRemindedAtWriteRound === lastWrite) return "";
+  state.todoRemindedAtWriteRound = lastWrite;
+  try { console.log(`[todo] stale reminder round=${rounds} pending=${pending.length}`); } catch {}
+  return todoStaleReminder(pending, cfg.rounds);
+}
+
 function selfCheckState(history) {
   let state = loopStates.get(history);
   if (!state) {
     state = {
       sig: null, same: 0, blank: 0, lastText: "",
       rounds: 0, progressNotes: 0, recentTools: [],
+      lastTodoWriteRound: 0, todoRemindedAtWriteRound: null,
     };
     loopStates.set(history, state);
   }
@@ -250,11 +307,30 @@ export async function runYuanshuToolRound({
   toolDefs = null,
 } = {}) {
   const schemas = toolSchemaIndex(toolDefs);
+  const knownNames = toolNameList(toolDefs);
+  // 2026-12-13：参数非法不是"整轮失败"，而是"带着具体原因让它重发这一个调用"。
+  // 每个工具一轮最多重试 1 次；第二次仍非法就明确告诉它"别再重发同一调用"，
+  // 避免把整轮预算耗在一个改不对的参数上（也顺带防死循环）。
+  const argRetries = new Map();
   const tools = {
     getDef: exclusiveDef,
     execute: async (name, args) => {
-      const checked = validateToolArgs(schemas.get(name), args);
-      if (!checked.ok) return { text: argsErrorText(name, checked.errors), isError: true };
+      // 未知工具名：给出可用清单，不算失败（历史里必须以 tool 结果回应，否则协议不合法）
+      if (knownNames.length && !knownNames.includes(name) && !schemas.has(name)) {
+        return { text: unknownToolText(name, knownNames), isError: true };
+      }
+      const schema = schemas.get(name);
+      const checked = validateToolArgs(schema, args);
+      if (!checked.ok) {
+        const tried = (argRetries.get(name) || 0) + 1;
+        argRetries.set(name, tried);
+        try { console.log(`[tool-retry] tool=${name} reason=invalid_args attempt=${tried}`); } catch {}
+        const base = argsErrorText(name, checked.errors, schema);
+        return {
+          text: tried <= 1 ? base : `${base}\n（该工具本轮已重试过 1 次仍不合法：不要再重发同一调用，改用合法参数或换工具继续。）`,
+          isError: true,
+        };
+      }
       const pd = policyDecide(name, args);
       if (pd?.decision === "deny") return { text: `[系统拦截] ${pd.note}`, isError: true, denied: true };
       const sb = await gateSandboxCall({ mode: sandboxMode, name, args, wsRoot: sandboxWsRoot, ask: sandboxAsk });
@@ -311,7 +387,9 @@ export async function runYuanshuToolRound({
 
   const loopState = selfCheckState(history);
   // 长跑进度：每 10 轮给用户报一次"还在干什么"。只发提示，不改 stop。
+  const roundsBefore = Number(loopState.rounds) || 0;
   noteToolRoundProgress(loopState, onNote, results);
+  const roundAdvanced = (Number(loopState.rounds) || 0) > roundsBefore;
   for (const item of results) {
     const { id, name, args, out } = item;
     const text = String(out?.text || "");
@@ -352,6 +430,15 @@ export async function runYuanshuToolRound({
     history.push({ role: "tool", tool_call_id: id, content: wrapUntrusted(name, spill(name, out?.text)) });
     // 内部自查放在 tool 结果之后：tool_calls 与 tool 结果必须相邻，中间不能插 system。
     for (const hint of hints) history.push({ role: "system", content: hint });
+  }
+  // 待办陈旧提醒：清单还有未完成项、又连着多轮没更新它，就补一条内部 system 自查。
+  // 放在整轮工具结果之后（tool_calls 与 tool 结果必须相邻），只插提示、不改 stop。
+  if (roundAdvanced) {
+    const wroteTodo = results.some((item) => item?.name === "todo_write"
+      && item.out?.text !== ABORTED_MARKER && item.out?.isError !== true);
+    if (wroteTodo) loopState.lastTodoWriteRound = loopState.rounds;
+    const staleReminder = checkTodoStale(loopState);
+    if (staleReminder) history.push({ role: "system", content: staleReminder });
   }
   return { history, toolPlan };
 }
