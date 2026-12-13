@@ -77,7 +77,7 @@ export default function Assets({ initialView = 'library' }: { initialView?: 'lib
   return (
     <div className="assets-page flex-1 overflow-y-auto relative z-10">
       <div className="assets-page__inner max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-6">
-        <PageHeader title="资产库" description="生成物与交付物集中浏览，按项目、类型和时间快速定位" meta={<span>{allAssets.length} 项资产{selectedAsset ? ` · 已选 ${selectedAsset.name}` : ''}</span>} />
+        <PageHeader title="资产库" meta={<span>{allAssets.length} 项资产{selectedAsset ? ` · 已选 ${selectedAsset.name}` : ''}</span>} />
 
         <nav aria-label="资产视图" className="flex items-center gap-1 mb-4">
           {([['library', '资产库', Images], ['downloads', '下载记录', Download]] as const).map(([key, label, Icon]) => (

@@ -40,10 +40,9 @@ export function buildLiquidFilter(id, width, height, radius = 16, strength = 1) 
 }
 
 // 「液态玻璃」主题下自动挂折射的浮层控件（2026-11-17）。
-// 只挑浮在内容上的小块：输入框、命令卡、晨报、导航项、主按钮、顶栏小按钮。大栏不挂（边缘折射在大面积上看不出，还费 GPU）。
+// 只挑浮在内容上的小块，快捷列表保持平面，避免逐行折射。
 export const THEME_GLASS_SELECTORS = [
   '.sendbox-shell',
-  '.workstart-command',
   'section.morning',
   '.desktop-rail-item[aria-current="page"]', // 只挂选中项：未选中的是纯文字，挂了反而糊成灰块
   '.btn-primary',

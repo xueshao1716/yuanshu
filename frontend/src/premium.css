@@ -48,64 +48,6 @@
 }
 .session-row[data-active="true"] .session-select { font-weight: 600; letter-spacing: -0.005em; }
 
-/* ── 3. 欢迎区：让最大的空白承担「第一印象」 ── */
-.chat-workstart {
-  background:
-    radial-gradient(72% 46% at 50% 34%, color-mix(in srgb, var(--pi-accent) 9%, transparent), transparent 70%);
-}
-.workstart-identity { gap: 16px; margin-bottom: 26px; }
-.workstart-identity img {
-  width: 56px; height: 56px;
-  border-radius: 16px;
-  box-shadow: 0 8px 24px -8px color-mix(in srgb, var(--pi-accent) 55%, transparent);
-}
-.workstart-identity h1 {
-  font-family: var(--pi-font-display);
-  font-size: 30px;
-  line-height: 1.1;
-  font-weight: 650;
-  letter-spacing: -0.035em;
-  color: var(--pi-text);
-}
-.workstart-identity p {
-  margin-top: 6px;
-  font-size: 13px;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--pi-dim) 92%, var(--pi-text));
-}
-
-/* 命令网格：卡片化 + 悬停微抬（原样式有 border-bottom，这里一并清掉） */
-.workstart-command-grid {
-  border: 0 !important;
-  gap: 10px;
-  background: transparent;
-}
-.workstart-command {
-  border: 0 !important;
-  border-bottom: 0 !important;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--pi-text) 3.6%, transparent);
-  min-height: 56px;
-  transition: background-color .16s ease, transform .16s ease, box-shadow .16s ease;
-}
-.workstart-command:hover {
-  background: color-mix(in srgb, var(--pi-accent) 11%, transparent);
-  transform: translateY(-1px);
-  box-shadow: 0 10px 24px -16px rgba(0,0,0,.75);
-}
-.workstart-command > span { font-size: 13px; letter-spacing: 0.005em; }
-.workstart-command > svg:first-child { color: color-mix(in srgb, var(--pi-text) 76%, var(--pi-accent)); }
-.workstart-chevron { opacity: .38; transition: opacity .16s ease, transform .16s ease; }
-.workstart-command:hover .workstart-chevron { opacity: .9; transform: translateX(2px); }
-
-.workstart-head h2 {
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: color-mix(in srgb, var(--pi-dim) 88%, var(--pi-text));
-}
-
 /* ── 4. 输入区：抬起来，和内容分开 ── */
 .composer-surface,
 .send-box,
@@ -120,87 +62,6 @@ input:focus-visible,
   outline: none;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--pi-accent) 42%, transparent);
   border-radius: 8px;
-}
-
-/* ── 6. v2 升级（2026-10-19）：宽屏两栏欢迎页 + 字号分层 ──────────────
-   v1 的问题：1440 宽下身份块挤在左，右边一大片死空；命令卡横向拉到 400px+。
-   v2：宽屏分成「身份 / 能力清单」两栏，能力改成单列行式；窄屏回落单列。
-   对话正文仍保持 860px 阅读宽，只有欢迎页放到 1000px。 */
-/* 2026-11-22：按欢迎区自身宽度切两栏（容器查询），不按窗口宽——侧栏展开、界面缩放时窗口宽≠可用宽，
-   两栏最小要 260+420+gap ≈ 740px，正文区不够时右栏被裁掉。 */
-.chat-workstart { container-type: inline-size; }
-@container (min-width: 740px) {
-  .chat-workstart > .chat-reading-column {
-    display: grid;
-    grid-template-columns: minmax(260px, 0.85fr) minmax(420px, 1.15fr);
-    column-gap: clamp(40px, 5vw, 72px);
-    align-items: start;
-    width: min(100%, 1000px);
-  }
-  .chat-workstart .workstart-identity { margin-bottom: 0; }
-  .chat-workstart .workstart-actions { min-width: 0; }
-  /* 宽屏下能力清单用单列行式：一列 6 行，扫读比 2×3 快 */
-  .chat-workstart .workstart-command-grid { grid-template-columns: 1fr; gap: 8px; }
-  .chat-workstart .workstart-command { min-height: 52px; }
-}
-
-/* 字号分层：标题给体量，副标题回到正文级，分组标签用小号字 + 大写 */
-.workstart-identity h1 {
-  font-size: clamp(28px, 2.6vw, 36px);
-  font-weight: 600;
-  letter-spacing: -0.038em;
-}
-.workstart-identity p {
-  font-size: 14px;
-  line-height: 1.5;
-  color: color-mix(in srgb, var(--pi-dim) 96%, var(--pi-text));
-}
-.workstart-head h2 {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: color-mix(in srgb, var(--pi-dim) 82%, var(--pi-text));
-}
-.workstart-command > span { font-size: 13.5px; }
-
-/* ── 6b. v2.1 左栏：状态摘要 + 主行动（2026-10-19） ── */
-.workstart-hero { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
-.workstart-status {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 9px;
-  font-size: 12px; letter-spacing: .02em;
-  color: color-mix(in srgb, var(--pi-dim) 92%, transparent);
-  font-variant-numeric: tabular-nums;
-}
-.workstart-status i { width: 3px; height: 3px; border-radius: 999px; background: currentColor; opacity: .45; }
-.workstart-cta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.workstart-cta .btn-primary {
-  border-radius: 10px;
-  padding: 9px 16px;
-  font-size: 13px;
-  letter-spacing: .01em;
-  box-shadow: 0 10px 26px -14px color-mix(in srgb, var(--pi-accent) 80%, transparent);
-}
-.workstart-cta .btn-tool { border-radius: 10px; padding: 8px 12px; font-size: 12px; gap: 7px; }
-.workstart-kbd {
-  font: 500 10px/1 var(--pi-font-mono);
-  padding: 3px 6px;
-  border-radius: 6px;
-  border: 1px solid color-mix(in srgb, var(--pi-border) 85%, transparent);
-  color: color-mix(in srgb, var(--pi-dim) 90%, transparent);
-  margin-left: 2px;
-}
-/* 命令行的图标做成"色块瓦片"：比裸图标有设计感，也更易扫读 */
-.workstart-command > svg:first-child {
-  flex: 0 0 34px;
-  width: 34px; height: 34px;
-  padding: 8px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--pi-accent) 11%, transparent);
-  color: color-mix(in srgb, var(--pi-accent) 70%, var(--pi-text));
-}
-.workstart-command:hover > svg:first-child {
-  background: color-mix(in srgb, var(--pi-accent) 18%, transparent);
 }
 
 /* ── 7. 对话正文排版（2026-10-19 v2.3）──────────────────────────────
@@ -283,115 +144,6 @@ input:focus-visible,
 /* ── 7b. 对话滚动区底部留白（2026-10-19）─────────────────────────
    "回到最新"浮在右下角时会压住最后 1–2 行正文；给滚动区留出安全边。 */
 .chat-scroll-region { padding-bottom: 84px; scroll-padding-bottom: 84px; }
-
-/* ── 8. 工作台（board）接回全局主题（2026-10-19 v2.5）───────────────
-   board-home.css 自带一套 midnight blue + 薄荷绿（--board-*），与全局 --pi-* 脱节，
-   所以它在应用里像"另一个产品"。这里把 --board-* 映射到主题 token，保留原布局。 */
-.board-home {
-  --board-bg: color-mix(in srgb, var(--pi-bg2) 94%, transparent);
-  --board-panel: color-mix(in srgb, var(--pi-text) 3.2%, transparent);
-  --board-line: color-mix(in srgb, var(--pi-border) 64%, transparent);
-  --board-text: var(--pi-text);
-  --board-muted: color-mix(in srgb, var(--pi-dim) 94%, var(--pi-text));
-  --board-mint: var(--pi-accent);
-  background:
-    radial-gradient(120% 70% at 8% -10%, color-mix(in srgb, var(--pi-accent) 9%, transparent), transparent 58%),
-    var(--board-bg);
-  border-color: color-mix(in srgb, var(--pi-border) 62%, transparent);
-  box-shadow: 0 24px 60px -40px rgba(0,0,0,.55);
-}
-
-.board-welcome h2 { letter-spacing: -0.038em; font-weight: 600; }
-.board-intro { font-size: 14px; line-height: 1.7; }
-.board-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.13em; }
-.board-resume h3 { font-size: 19px; letter-spacing: -0.02em; font-weight: 600; }
-
-/* 主行动：用全局强调色实底，白字保证对比 */
-.board-primary {
-  background: var(--pi-accent);
-  border-color: color-mix(in srgb, var(--pi-accent) 80%, transparent);
-  color: #fff;
-  border-radius: 10px;
-  box-shadow: 0 12px 28px -18px color-mix(in srgb, var(--pi-accent) 90%, transparent);
-}
-.board-primary:hover { background: color-mix(in srgb, var(--pi-accent) 88%, white); }
-.board-secondary { border-radius: 10px; }
-
-/* 右侧快捷入口：图标瓦片 + 去分隔线，与对话页统一 */
-.board-shortcuts { border-left: 0; padding-left: 0; }
-.board-shortcuts h3 { font-size: 11px; letter-spacing: 0.13em; text-transform: uppercase; margin-bottom: 10px; }
-.board-shortcuts a, .board-shortcuts button {
-  border-bottom: 0;
-  border-radius: 12px;
-  padding: 10px 12px;
-  margin-bottom: 4px;
-  min-height: 56px;
-  transition: background-color .16s ease, transform .16s ease;
-}
-.board-shortcuts a:hover, .board-shortcuts button:hover { background: color-mix(in srgb, var(--pi-text) 5%, transparent); transform: translateX(1px); }
-.board-shortcuts svg:first-child {
-  width: 34px; height: 34px; padding: 8px; border-radius: 10px;
-  background: color-mix(in srgb, var(--pi-accent) 12%, transparent);
-  color: color-mix(in srgb, var(--pi-accent) 72%, var(--pi-text));
-}
-.board-shortcuts > a > span, .board-shortcuts > button > span { font-size: 13.5px; }
-.board-shortcuts small { font-size: 11.5px; margin-top: 2px; opacity: .86; }
-
-/* 下方两块面板：统一发丝边 + 略深底 */
-.board-focus {
-  border-radius: 14px;
-  border-color: color-mix(in srgb, var(--pi-border) 58%, transparent);
-  padding: 8px 16px 12px;
-}
-.board-focus header { border-bottom-color: color-mix(in srgb, var(--pi-border) 55%, transparent); }
-.board-focus h2 { font-size: 13px; letter-spacing: 0.01em; }
-.board-row { border-bottom-color: color-mix(in srgb, var(--pi-border) 42%, transparent); }
-.board-row strong { font-size: 13.5px; }
-.board-row small { font-size: 11.5px; }
-
-/* ── 8b. board 覆盖的优先级兜底（2026-10-19）─────────────────────
-   board-home.css 由组件 import，编译后可能排在 premium.css 之后，
-   同权重选择器会被它反超。这里用 :root 前缀（0,2,0 > 0,1,0）确保生效。 */
-:root .board-home {
-  --board-bg: color-mix(in srgb, var(--pi-bg2) 94%, transparent);
-  --board-panel: color-mix(in srgb, var(--pi-text) 3.2%, transparent);
-  --board-line: color-mix(in srgb, var(--pi-border) 64%, transparent);
-  --board-text: var(--pi-text);
-  --board-muted: color-mix(in srgb, var(--pi-dim) 94%, var(--pi-text));
-  --board-mint: var(--pi-accent);
-  background:
-    radial-gradient(120% 70% at 8% -10%, color-mix(in srgb, var(--pi-accent) 9%, transparent), transparent 58%),
-    var(--board-bg);
-  border-color: color-mix(in srgb, var(--pi-border) 62%, transparent);
-}
-:root .board-home .board-primary {
-  background: var(--pi-accent);
-  border-color: color-mix(in srgb, var(--pi-accent) 82%, transparent);
-  color: #fff;
-  border-radius: 10px;
-}
-:root .board-home .board-primary:hover { background: color-mix(in srgb, var(--pi-accent) 86%, white); }
-:root .board-home .board-secondary { border-radius: 10px; }
-:root .board-home .board-shortcuts { border-left: 0; padding-left: 0; }
-:root .board-home .board-shortcuts a,
-:root .board-home .board-shortcuts button {
-  border-bottom: 0;
-  border-radius: 12px;
-  padding: 10px 12px;
-  margin-bottom: 4px;
-}
-:root .board-home .board-shortcuts a:hover,
-:root .board-home .board-shortcuts button:hover { background: color-mix(in srgb, var(--pi-text) 5%, transparent); }
-:root .board-home .board-shortcuts svg:first-child {
-  width: 34px; height: 34px; padding: 8px; border-radius: 10px;
-  background: color-mix(in srgb, var(--pi-accent) 12%, transparent);
-  color: color-mix(in srgb, var(--pi-accent) 72%, var(--pi-text));
-}
-:root .board-home .board-focus {
-  border-radius: 14px;
-  border-color: color-mix(in srgb, var(--pi-border) 58%, transparent);
-}
-:root .board-home .board-row { border-bottom-color: color-mix(in srgb, var(--pi-border) 42%, transparent); }
 
 /* ── 9. 表单密度健壮性（2026-10-19 v2.6）──────────────────────────
    创作页实测：「生成」被挤成两行、选模型标签「填充模型」折行。
@@ -525,8 +277,7 @@ html[data-theme="obsidian"] { --brand-mark: #8b9cff; --brand-mark-2: #c3b8ff; }
 /* 晨报卡在双栏欢迎区里必须占整行，否则会被网格塞进右栏压住标题 */
 .chat-workstart > .chat-reading-column > .brief-card {
   grid-column: 1 / -1;
-  grid-row: 2;
-  margin-bottom: 0;
+  margin: 0;
 }
 
 /* ── 后台任务（2026-10-23）── */
@@ -665,7 +416,7 @@ html[data-theme="dark"] .markdown-body-wrapper .markdown-body pre code .hljs-com
   border-radius: 14px;
   background: color-mix(in srgb, var(--pi-bg2) 55%, var(--pi-bg));
 }
-.morning-head { display: flex; align-items: center; gap: 10px; }
+.morning-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .morning-kicker { font-size: 11px; letter-spacing: .18em; text-transform: uppercase; color: var(--pi-dim2); }
 .morning-date { font-size: 12.5px; color: var(--pi-dim); font-variant-numeric: tabular-nums; }
 .morning-flag { font-size: 11px; padding: 2px 8px; border-radius: 999px; }
@@ -676,6 +427,7 @@ html[data-theme="dark"] .markdown-body-wrapper .markdown-body pre code .hljs-com
 .morning-actions button:hover { background: color-mix(in srgb, var(--pi-text) 6%, transparent); color: var(--pi-text); }
 
 .morning-grid { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 22px; margin-top: 14px; align-items: start; }
+.morning-body:only-child { grid-column: 1 / -1; }
 @media (max-width: 720px) { .morning-grid { grid-template-columns: 1fr; gap: 14px; } }
 
 .morning-weather { padding-right: 20px; border-right: 1px solid color-mix(in srgb, var(--pi-border) 45%, transparent); }
@@ -713,7 +465,6 @@ html[data-theme="dark"] .markdown-body-wrapper .markdown-body pre code .hljs-com
 /* 今晨面板在工作台欢迎区的双栏网格里必须占整行（同 .brief-card 的教训） */
 .chat-workstart > .chat-reading-column > .morning {
   grid-column: 1 / -1;
-  grid-row: 2;
   margin-bottom: 0;
 }
 
@@ -724,8 +475,9 @@ html[data-theme="dark"] .markdown-body-wrapper .markdown-body pre code .hljs-com
   border-radius: 14px;
   background: color-mix(in srgb, var(--pi-bg2) 55%, var(--pi-bg));
 }
-.chat-workstart > .chat-reading-column > .goal-loop { grid-column: 1 / -1; grid-row: 3; margin: 14px 0 0; }
-.gl-empty { display: grid; gap: 10px; margin-top: 10px; }
+.chat-workstart > .chat-reading-column > .goal-loop { grid-column: 1 / -1; margin: 0; }
+.chat-workstart > .chat-reading-column > :is(.goal-loop, .morning) { min-width: 0; overflow-wrap: anywhere; }
+.gl-empty { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 10px; }
 .gl-empty p { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 12.8px; line-height: 1.6; color: var(--pi-dim); }
 .gl-empty p svg { flex: none; color: var(--pi-accent); }
 .gl-form { display: flex; align-items: center; gap: 8px; }

@@ -77,13 +77,15 @@ test('通知与命令面板接上液态玻璃；减少透明度时退回实底',
   assert.ok(!toast.includes('items.map'), '不再多条堆叠')
   assert.ok(read('components', 'shell', 'CommandPalette.tsx').includes('liquid-glass'), '命令面板用液态玻璃')
   const css = read('styles.css')
+  assert.ok(!css.includes('var(--pi-ease-bounce)') && !css.includes('var(--pi-ease-pop)'), '通知尺寸和计数变化保持平稳')
   assert.match(css, /prefers-reduced-transparency:\s*reduce\)[\s\S]{0,200}\.liquid-glass/, '减少透明度要退回实底')
   assert.match(css, /prefers-reduced-motion:\s*reduce\)[\s\S]{0,200}\.pi-island/, '减弱动画时胶囊不弹')
 })
 
 test('液态玻璃主题：浮层控件自动挂折射，背景有可透的彩光，玻璃有亮边', async () => {
   const { THEME_GLASS_SELECTORS } = await import('../../frontend/src/lib/liquid-glass.mjs')
-  for (const s of ['.sendbox-shell', '.workstart-command', '.btn-primary', '.desktop-rail-item[aria-current="page"]']) {
+  assert.ok(!THEME_GLASS_SELECTORS.includes('.workstart-command'), '快捷列表无需逐行折射')
+  for (const s of ['.sendbox-shell', '.btn-primary', '.desktop-rail-item[aria-current="page"]']) {
     assert.ok(THEME_GLASS_SELECTORS.includes(s), `主题里 ${s} 要挂折射`)
   }
   assert.ok(read('AppLayout.tsx').includes('useThemeLiquidGlass('), '公共布局挂主题折射')

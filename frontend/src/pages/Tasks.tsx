@@ -229,7 +229,6 @@ export default function Tasks() {
       <div className="max-w-3xl mx-auto px-4 sm:px-6 py-5 sm:py-6">
         <PageHeader
           title="任务中心"
-          description="把想法安排为可调度任务，并在同一处追踪执行状态与运行历史。"
           meta={(activeCount > 0 || runningCount > 0) ? (
             <div className="flex items-center gap-3 text-[11px]">
               {activeCount > 0 && <span className="text-pi-accent">{activeCount} 个调度中</span>}

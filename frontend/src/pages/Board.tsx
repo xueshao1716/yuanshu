@@ -181,7 +181,7 @@ export default function Board({ initialView = 'overview' }: { initialView?: Boar
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="max-w-[1080px] mx-auto px-4 sm:px-6 py-5 flex flex-col gap-4">
-        <PageHeader title="工作台" description="会话、进展与交付，都在这里。" meta={runError || sectionError('overview', !!runData) ? <span role="status" className="text-xs text-pi-dim">运行状态暂不可用</span> : runData?.health?.status ? <HealthBadge status={runData.health.status} label={activeRuns.length ? `${activeRuns.length} 个运行中` : undefined} /> : <span role="status" className="text-xs text-pi-dim">正在读取状态…</span>} />
+        <PageHeader title="工作台" meta={runError || sectionError('overview', !!runData) ? <span role="status" className="text-xs text-pi-dim">运行状态暂不可用</span> : runData?.health?.status ? <HealthBadge status={runData.health.status} label={activeRuns.length ? `${activeRuns.length} 个运行中` : undefined} /> : <span role="status" className="text-xs text-pi-dim">正在读取状态…</span>} />
         {(bootError || bootIncomplete) && <div role="alert" className="panel p-3 text-[12px] text-pi-text">概览部分数据未能加载，正在分项重试；当前数字可能不完整。</div>}
 
         {/* 视图切换：概览 / 改动验收（移动端 select，桌面分段按钮；沿用 Apps.tsx 的页内多视图模式） */}

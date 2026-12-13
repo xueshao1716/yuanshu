@@ -1,43 +1,37 @@
-/* Approved reference: midnight blue, pale mint, quiet working surfaces.
-   Scoped to the overview; chat and the user's global theme remain independent. */
+/* Keep the overview on the active theme. Midnight and mint are standalone fallbacks. */
 .board-home {
-  --board-bg: #0b1625;
-  --board-panel: #122234;
-  --board-line: #344c5e;
-  --board-text: #edf5f7;
-  --board-muted: #b1c3ce;
-  --board-mint: #b0e7df;
+  --board-bg: var(--pi-bg2, #0b1625);
+  --board-line: var(--pi-border, #344c5e);
+  --board-text: var(--pi-text, #edf5f7);
+  --board-muted: var(--pi-dim, #b1c3ce);
+  --board-mint: var(--pi-accent, #b0e7df);
   color: var(--board-text);
   background: var(--board-bg);
-  border: 1px solid var(--board-line);
-  border-radius: 18px;
+  border-radius: var(--pi-r-lg);
   padding: clamp(18px, 3vw, 32px);
   display: grid;
   grid-template-columns: minmax(0, 1.7fr) minmax(220px, 1fr);
   grid-template-areas: "welcome shortcuts" "focus focus";
-  gap: 30px 32px;
+  gap: 22px 32px;
 }
-.board-welcome { grid-area: welcome; min-width: 0; }
-.board-welcome h2 { font-size: clamp(25px, 3vw, 36px); line-height: 1.4; font-weight: 600; letter-spacing: -.025em; margin: 0 0 8px; }
-.board-intro { font-size: 14px; color: var(--board-muted); line-height: 1.8; }
-.board-resume { margin: 26px 0 20px; min-width: 0; }
+.board-home > .night-strip { grid-column: 1 / -1; }
+.board-welcome { grid-area: welcome; min-width: 0; align-self: center; }
+.board-welcome h2 { font-size: clamp(22px, 2.2vw, 30px); line-height: 1.4; font-weight: 600; letter-spacing: -.02em; margin: 6px 0; overflow-wrap: anywhere; }
 .board-label { color: var(--board-muted); font-size: 12px; }
-.board-resume h3 { font-size: 17px; margin: 7px 0; font-weight: 550; overflow-wrap: anywhere; }
-.board-resume p { font-size: 13px; color: var(--board-muted); line-height: 1.7; }
-.board-preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.board-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.board-preview { font-size: 14px; line-height: 1.6; color: var(--board-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.board-actions { margin-top: 18px; display: flex; flex-wrap: wrap; gap: 10px; }
 .board-primary, .board-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 12px; min-height: 46px; padding: 10px 18px; border-radius: 8px; font-size: 14px; font-weight: 550; cursor: pointer; }
-.board-primary { background: var(--board-mint); color: #09201f; border: 1px solid var(--board-mint); }
+.board-primary { background: var(--board-mint); color: var(--pi-on-accent, #09201f); border: 1px solid var(--board-mint); }
 .board-secondary { background: transparent; color: var(--board-text); border: 1px solid var(--board-line); }
 .board-shortcuts { grid-area: shortcuts; border-left: 1px solid var(--board-line); padding-left: 24px; align-self: center; }
-.board-shortcuts h3 { font-size: 12px; color: var(--board-muted); margin-bottom: 12px; }
-.board-shortcuts a, .board-shortcuts button { width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; padding: 12px 4px; min-height: 54px; border-bottom: 1px solid var(--board-line); font-size: 14px; cursor: pointer; }
+.board-shortcuts h3 { font-size: 12px; color: var(--board-muted); margin-bottom: 4px; }
+.board-shortcuts a, .board-shortcuts button { width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; padding: 8px 4px; min-height: 44px; font-size: 14px; cursor: pointer; }
 .board-shortcuts svg { width: 18px; height: 18px; color: var(--board-mint); flex-shrink: 0; }
 .board-shortcuts svg:last-child { margin-left: auto; width: 15px; }
-.board-shortcuts small { display: block; font-size: 12px; color: var(--board-muted); margin-top: 3px; }
-.board-focus-grid { grid-area: focus; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; min-width: 0; }
-.board-focus { background: var(--board-panel); border: 1px solid var(--board-line); border-radius: 10px; padding: 6px 16px 12px; min-width: 0; }
-.board-focus header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 52px; border-bottom: 1px solid var(--board-line); }
+
+.board-focus-grid { grid-area: focus; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; min-width: 0; border-top: 1px solid var(--board-line); padding-top: 8px; }
+.board-focus { min-width: 0; }
+.board-focus header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 48px; flex-wrap: wrap; }
 .board-focus h2 { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 550; }
 .board-focus header a, .board-empty a { display: inline-flex; align-items: center; gap: 4px; color: var(--board-mint); font-size: 12px; min-height: 44px; }
 .board-row { display: flex; align-items: center; width: 100%; gap: 12px; min-height: 66px; padding: 12px 2px; border-bottom: 1px solid var(--board-line); text-align: left; font-size: 13px; }
@@ -46,29 +40,28 @@
 .board-row strong { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .board-row small { display: block; font-size: 12px; color: var(--board-muted); margin-top: 5px; }
 .board-row svg { flex-shrink: 0; color: var(--board-mint); }
-.board-running-dot, .board-idle-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--board-mint); flex-shrink: 0; }
-.board-idle-dot { margin-right: 8px; background: var(--board-muted); }
-.board-empty { padding: 23px 0 14px; font-size: 14px; }
-.board-empty p, .board-notice { font-size: 13px; line-height: 1.8; color: var(--board-muted); margin-top: 8px; }
-.board-notice { padding: 12px 0; }
+.board-running-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--board-mint); flex-shrink: 0; }
+.board-empty { display: flex; align-items: center; flex-wrap: wrap; column-gap: 12px; min-height: 44px; font-size: 13px; color: var(--board-muted); }
+.board-notice { font-size: 13px; line-height: 1.7; color: var(--board-muted); padding: 8px 0; }
+.board-notice[role="alert"] { color: var(--pi-danger); }
 .board-home :is(a, button):focus-visible { outline: 2px solid var(--board-mint); outline-offset: 4px; }
 .board-home button:disabled { cursor: default; opacity: .65; }
 @media (hover: hover) {
-  .board-home :is(a, button):not(:disabled):hover { background-color: #213c4c; }
-  .board-home .board-primary:hover { background: #c7f0ea; }
+  .board-home :is(a, button):where(:not(:disabled, .board-primary)):hover { background-color: var(--pi-bg-hover, #213c4c); }
+  .board-home .board-primary:hover { background: color-mix(in srgb, var(--board-mint) 92%, var(--board-text)); }
 }
 @media (max-width: 640px) {
   .board-home { grid-template-columns: minmax(0, 1fr); grid-template-areas: "welcome" "focus" "shortcuts"; gap: 24px; }
-  .board-focus-grid { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .board-focus-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .board-shortcuts { padding: 0; border-left: 0; }
   .board-shortcuts a, .board-shortcuts button { padding: 10px 0; }
-  .board-shortcuts small { display: none; }
-  .board-focus { padding-inline: 12px; }
+  .board-focus + .board-focus, .board-shortcuts { padding-top: 8px; border-top: 1px solid var(--board-line); }
+  .board-actions button { padding-inline: 10px; gap: 6px; }
   .board-focus header { flex-wrap: wrap; gap: 2px 8px; }
 }
 
 /* 2026-11-16：工作台里的 <a> 没重置，显示成浏览器默认的紫色下划线链接；跟同排的 <button> 对齐 */
 :root .board-shortcuts a,
-:root .board-focus a,
-:root .board-empty a,
+:root .board-focus a.board-row,
 :root a.board-row { color: inherit; text-decoration: none; }
+:root .board-focus header a, :root .board-empty a { color: var(--board-mint); text-decoration: none; }

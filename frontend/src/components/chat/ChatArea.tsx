@@ -1281,17 +1281,12 @@ export default function ChatArea({ compactHeader, rightPanel, onRightPanel, onVo
     location.hash = '#/workshop'
   }
   const welcomeActions = [
-    { Icon: Plus, label: '新建对话', act: newSession },
     { Icon: ImagePlus, label: 'AI 绘画', act: () => openWorkshop('image') },
     { Icon: Presentation, label: '生成 PPT', act: () => openWorkshop('ppt') },
     { Icon: Clock4, label: '定时任务', act: () => { location.hash = '#/tasks' } },
     { Icon: Database, label: '会话管理', act: () => { location.hash = '#/sessiondb' } },
     { Icon: SquareTerminal, label: '终端', act: () => openPanel('terminal') },
   ]
-  // 欢迎页左栏的状态摘要（2026-10-19 v2.1）：把"空"换成一眼能读的现状
-  const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0)
-  const todayCount = (Array.isArray(sessions) ? sessions : [])
-    .filter((s) => { const t = Date.parse(String(s.createdAt || '')); return Number.isFinite(t) && t >= todayStart.getTime() }).length
   const openPalette = () => window.dispatchEvent(new Event('pi-open-palette'))
   const welcome = (
     <div className="chat-welcome chat-workstart">
@@ -1299,12 +1294,7 @@ export default function ChatArea({ compactHeader, rightPanel, onRightPanel, onVo
         <div className="workstart-hero">
           <div className="workstart-identity">
             <span className="workstart-mark"><BrandMark size={48} /></span>
-            <div><h1>元枢</h1><p>小语的工作空间</p></div>
-          </div>
-          <div className="workstart-status">
-            <span>{sessions.length} 段对话</span><i aria-hidden="true" />
-            <span>今天 {todayCount} 段</span><i aria-hidden="true" />
-            <span>{sessions.filter((s) => s.pinned).length} 段置顶</span>
+            <h1>元枢</h1>
           </div>
           <div className="workstart-cta">
             <button type="button" className="btn-primary" onClick={newSession}>
@@ -1312,17 +1302,11 @@ export default function ChatArea({ compactHeader, rightPanel, onRightPanel, onVo
             </button>
             <button type="button" className="btn-tool" onClick={openPalette} title="搜索命令">
               <Command className="w-4 h-4" strokeWidth={1.8} />搜索命令
-              <kbd className="workstart-kbd">⌘K</kbd>
             </button>
           </div>
         </div>
-        <MorningPanel />
-        <GoalLoopPanel />
         <section className="workstart-actions" aria-labelledby="quick-actions-title">
-          <div className="chat-section-head workstart-head">
-            <h2 id="quick-actions-title">开始工作</h2>
-            <button type="button" className="workstart-search" onClick={openPalette} title="搜索命令"><Command className="w-4 h-4" />搜索</button>
-          </div>
+          <h2 id="quick-actions-title">快捷入口</h2>
           <div className="workstart-command-grid">
             {welcomeActions.map(({ Icon, label, act }) => (
               <button type="button" key={label} onClick={act} className="workstart-command">
@@ -1333,6 +1317,8 @@ export default function ChatArea({ compactHeader, rightPanel, onRightPanel, onVo
             ))}
           </div>
         </section>
+        <MorningPanel />
+        <GoalLoopPanel />
       </div>
     </div>
   )

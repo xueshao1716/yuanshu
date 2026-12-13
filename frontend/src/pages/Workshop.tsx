@@ -25,16 +25,6 @@ const TABS: [Tab, typeof ImagePlus | typeof Film, string][] = [
   ['canvas', Workflow, '对比台'],
   ['scene3d', Box, '3D 空间'],
 ]
-const TAB_DESC: Record<Tab, string> = {
-  image: '万像写提示词，选模型出图，成品自动归档到资产库',
-  video: '技能写镜头提示词，选模型出片，成品自动归档到生成物/视频',
-  ppt: '走 ppt-generator 技能全流程，通常需要几分钟',
-  novel: '项目管理：产品化 → 五层 → 真相 → 写章 → 修订 → 导出',
-  story: '先完成一段好故事，再让人物和情节接着走；分镜、设定与成品都在同一处',
-  ui: '直接编辑真实网页，AI 辅助局部修改；预览、版本与分享在同一处',
-  canvas: '自由排布节点、拖拽连线，把想法和信息组织成可视化的思维图谱',
-  scene3d: '画户型、摆家具，实时 3D 漫游；导出单文件 HTML 直接发给别人',
-}
 
 export default function Workshop({ initialTab }: { initialTab?: Tab } = {}) {
   const [imagePrompt, setImagePrompt] = useState('')
@@ -61,7 +51,7 @@ export default function Workshop({ initialTab }: { initialTab?: Tab } = {}) {
     return (
       <div className="flex-1 min-h-0 overflow-y-auto page-enter">
         <div className="max-w-[1600px] mx-auto px-3 sm:px-6 py-4 sm:py-6">
-          <PageHeader title="创作" description={TAB_DESC['canvas']} />
+          <PageHeader title="创作" />
           <div data-slot="workshop-tabs" className="grid grid-cols-2 w-full sm:inline-flex sm:w-auto gap-1 mt-4 mb-5 p-1 rounded-pi-lg bg-pi-bg2/60 border border-pi-border-soft">
             {TABS.map(([k, Icon, label]) => (
               <button key={k} data-active={tab === k} onClick={() => chooseTab(k)}
@@ -84,7 +74,7 @@ export default function Workshop({ initialTab }: { initialTab?: Tab } = {}) {
     return (
       <div className="flex-1 min-h-0 overflow-y-auto page-enter">
         <div className="max-w-[1600px] mx-auto px-3 sm:px-6 py-4 sm:py-6">
-          <PageHeader title="创作" description={TAB_DESC['scene3d']} />
+          <PageHeader title="创作" />
           <div data-slot="workshop-tabs" className="grid grid-cols-2 w-full sm:inline-flex sm:w-auto gap-1 mt-4 mb-5 p-1 rounded-pi-lg bg-pi-bg2/60 border border-pi-border-soft">
             {TABS.map(([k, Icon, label]) => (
               <button key={k} data-active={tab === k} onClick={() => chooseTab(k)}
@@ -103,7 +93,7 @@ export default function Workshop({ initialTab }: { initialTab?: Tab } = {}) {
   return (
     <div className="flex-1 min-h-0 overflow-y-auto page-enter">
       <div className="max-w-[1600px] mx-auto px-3 sm:px-6 py-4 sm:py-6">
-        <PageHeader title="创作" description={TAB_DESC[tab]} />
+        <PageHeader title="创作" description={tab === 'ppt' ? '生成 PPT 通常需要几分钟。' : undefined} />
 
         <div data-slot="workshop-tabs" className="grid grid-cols-2 w-full sm:inline-flex sm:w-auto gap-1 mb-5 p-1 rounded-pi-lg bg-pi-bg2/60 border border-pi-border-soft">
           {TABS.map(([k, Icon, label]) => (

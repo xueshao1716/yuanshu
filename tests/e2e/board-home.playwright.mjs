@@ -68,6 +68,8 @@ try {
     await page.goto(base + '/#/board', { waitUntil: 'domcontentloaded' });
     await page.locator('.board-home').waitFor();
     const focus = page.locator('.board-focus-grid');
+    assert.equal(await page.locator('.board-shortcuts a, .board-shortcuts button').count(), 4);
+    assert.equal(await focus.locator('.board-focus').evaluateAll(items => items.every(el => getComputedStyle(el).boxShadow === 'none' && getComputedStyle(el).borderLeftWidth === '0px')), true, 'flat status sections');
     if (mode === 'error') {
       await focus.getByText('部分运行状态无法更新', { exact: false }).waitFor();
       assert.ok(!(await focus.innerText()).includes('当前没有正在执行'));
@@ -82,7 +84,7 @@ try {
     } else {
       await focus.getByText('整理拍摄计划与交付清单', { exact: true }).waitFor();
       assert.ok(!(await focus.innerText()).includes('历史飞天舞'));
-      await page.getByRole('heading', { name: '城市影像 · 秋日拍摄计划', exact: true }).waitFor();
+      await page.getByRole('heading', { name: '城市影像 · 秋日拍摄计划', exact: true, level: 2 }).waitFor();
       const file = focus.getByRole('link', { name: /秋日拍摄计划.md/ });
       assert.equal(new URL(await file.getAttribute('href'), base).searchParams.get('path'), '交付/秋日拍摄计划.md');
       assert.equal(await focus.getByRole('link', { name: /分镜参考/ }).getAttribute('href'), '#/assets');
@@ -106,6 +108,13 @@ try {
       await page.getByRole('button', { name: '新建对话', exact: true }).click();
       await page.waitForURL('**/#/chat');
       await page.locator('button[title="请先选择会话"]').waitFor();
+      await page.locator('.workstart-command').first().waitFor();
+      const actions = page.locator('.chat-workstart .workstart-cta button, .chat-workstart .workstart-command');
+      assert.equal(await actions.count(), 7, `${mode}: welcome actions`);
+      assert.ok(await actions.evaluateAll(nodes => nodes.every(node => {
+        const { left, right, height } = node.getBoundingClientRect();
+        return left >= 0 && right <= innerWidth && height >= 44 && node.scrollWidth <= node.clientWidth + 1;
+      })), `${mode}: welcome actions fit the screen and are easy to tap`);
       assert.equal(await page.locator('button[title="请先选择会话"]').isEnabled(), false, 'new conversation clears current selection');
     }
     assert.deepEqual(errors, [], `${mode}: no runtime exceptions`);

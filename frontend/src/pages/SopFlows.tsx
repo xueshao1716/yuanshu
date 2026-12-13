@@ -114,7 +114,7 @@ export default function SopFlows() {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
         <PageHeader
           title="流程与时间线"
-          description="流程是数据，可以改、可以校验、可以先看默认路径；时间线只回答一个问题——现在卡在哪。本页不会自动执行任何流程。"
+          description="本页不会自动执行流程。"
           actions={<>
             <button className={`btn-ghost min-h-11 px-3 ${tab === 'flows' ? '!text-pi-accent' : ''}`} onClick={() => setTab('flows')}>流程</button>
             <button className={`btn-ghost min-h-11 px-3 ${tab === 'timeline' ? '!text-pi-accent' : ''}`} onClick={() => setTab('timeline')}>时间线</button>

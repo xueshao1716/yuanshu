@@ -76,7 +76,8 @@ test('区块说明默认收起，用可访问的「？」按钮展开', () => {
   assert.match(section, /aria-expanded=\{open\}/, '说明按钮要报告展开状态')
   assert.match(section, /description && open &&/, '说明默认不渲染，展开后才出现')
   const css = read('styles.css')
-  assert.match(css, /\.page-header__description\s*\{[^}]*-webkit-line-clamp:\s*1/s, '页头说明只占一行')
+  const description = css.split('.page-header__description {')[1]?.split('}')[0]
+  assert.ok(description?.includes('overflow-wrap: anywhere') && !description.includes('line-clamp'), '必要的页头说明必须完整可读')
 })
 
 test('页面不再引用未定义的 --pi-panel（会退成白底，深色主题下字看不见）', () => {

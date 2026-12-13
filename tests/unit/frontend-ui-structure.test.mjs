@@ -43,7 +43,13 @@ test('会话 SSE 解析命名 session_updated 事件，确保跨端记录及时�
 test('对话欢迎页提供高频工作入口，长会话阅读区有稳定的阅读列', () => {
   const chat = read('components', 'chat', 'ChatArea.tsx')
   const turns = read('components', 'chat', 'TurnList.tsx')
-  for (const label of ['新建对话', 'AI 绘画', '生成 PPT', '定时任务', '会话管理']) {
+  const welcome = chat.slice(chat.indexOf('const welcomeActions'), chat.indexOf('const idleWarned'))
+  assert.ok(welcome.includes('开始新对话') && !welcome.includes("label: '新建对话'"))
+  assert.equal(welcome.split('onClick={openPalette}').length - 1, 1)
+  assert.ok(!welcome.includes('workstart-status'))
+  const column = read('styles.css').match(/\.chat-workstart > \.chat-reading-column\s*\{([^}]+)\}/)?.[1]
+  assert.match(column, /grid-template-columns:\s*minmax\(0, 1fr\)/, '窄屏欢迎页不能被晨报或目标内容撑宽')
+  for (const label of ['AI 绘画', '生成 PPT', '定时任务', '会话管理', '终端']) {
     assert.ok(chat.includes(`label: '${label}'`), `欢迎页缺少高频入口：${label}`)
   }
   assert.ok(chat.includes('chat-reading-column'), '长会话消息区必须有语义阅读列')

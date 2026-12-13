@@ -125,7 +125,6 @@ export default function ModelHub() {
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-6">
         <PageHeader
           title="模型中心"
-          description="查看当前选择，筛选合适模型，并在需要时切换。"
           meta={`${models.length} 个模型 · ${freeCount} 免费 · 工作空间 ${cwd ? cwd.split(/[\\/]/).pop() : '—'}`}
         />
 

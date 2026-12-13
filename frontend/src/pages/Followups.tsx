@@ -68,7 +68,7 @@ export default function Followups() {
   const open = data?.open || []
   return (
     <div className="page-shell space-y-6">
-      <PageHeader title="跟进" description="你在对话里说过要办的事（「明天要交房租」「提醒我周五体检」）和开封过的东西（「开了一袋猫粮」），小语到点问你一句。同一件事最多问两次。" />
+      <PageHeader title="跟进" description="小语会跟进对话里的待办和已开封的消耗品。每件事最多提醒两次。" />
       {error && <p role="alert" className="text-sm text-pi-danger">读取失败，请刷新重试</p>}
 
       <section className="space-y-3">

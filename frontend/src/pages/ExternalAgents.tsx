@@ -8,7 +8,7 @@ export default function ExternalAgents() {
       <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 space-y-6">
         <PageHeader
           title="协作 agent"
-          description="允许元枢把编码活派给本机的 Claude Code 或 Codex（只在工作区里改，定时任务不能用）。会消耗它们各自的额度。"
+          description="本机 Claude Code 和 Codex 只能修改工作区文件，各自消耗额度。定时任务不能调用。"
         />
         <div className="panel !p-4">
           <ExternalAgentsPanel />
