@@ -18,9 +18,6 @@ export function recordStuckEvent(name, args = {}, out = {}) {
 
 export function detectStuck(events) {
   const list = Array.isArray(events) ? events : [];
-  if (isSameFour(list)) {
-    return { hint: "检测到同一工具调用和结果重复 4 次，已卡住。换做法或直接交付，不要再重复。" };
-  }
   if (isAbAb(list)) {
     return { hint: "检测到 A/B 交替循环。换做法或直接交付，不要再在这两步之间空转。" };
   }
@@ -35,6 +32,10 @@ export function detectStuck(events) {
     // 前 4~5 次只提醒（提示会拼进工具结果让模型自纠），连错 6 次才真正中断，避免一次校验误差就把整轮任务杀掉。
     const hard = isSameToolErrors(list, 6);
     return { hint: `同一工具连续失败 ${hard ? 6 : 4} 次。换工具或改参数，不要继续重试相同失败。`, soft: !hard };
+  }
+  // 失败有单独的中断阈值；成功但结果重复时只给换路提示。
+  if (isSameFour(list)) {
+    return { hint: "检测到同一工具调用和结果重复 4 次。换做法或直接交付，不要再重复。", soft: true };
   }
   return null;
 }

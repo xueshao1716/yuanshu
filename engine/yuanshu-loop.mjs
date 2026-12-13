@@ -397,6 +397,8 @@ export async function runYuanshuToolRound({
     const aborted = text === ABORTED_MARKER;
     const hints = [];
     if (!denied && !aborted) {
+      // 只比较工具的原始结果，宿主追加的自查提示不算进展。
+      const event = recordStuckEvent(name, args, out);
       // 空输出先补一句人话：留白会让模型以为"没拿到结果"，于是原样再调一次（真机事故）。
       const prevText = loopState.lastText;
       const blank = isEmptyToolText(out?.text);
@@ -417,7 +419,7 @@ export async function runYuanshuToolRound({
         hints.push(check.message);
       }
       loopState.lastText = String(out?.text || "");
-      stuckEvents.push(recordStuckEvent(name, args, out));
+      stuckEvents.push(event);
       const stuck = detectStuck(stuckEvents);
       if (stuck) {
         out.text = `${out?.text || text}\n[宿主纠偏] ${stuck.hint}`;

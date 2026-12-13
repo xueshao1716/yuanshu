@@ -37,6 +37,10 @@ test("detectStuck：同一动作观察重复 4 次，或 ABAB，或同工具连�
   const same = [];
   for (let i = 0; i < 4; i++) same.push(recordStuckEvent("read", { path: "a.md" }, { text: "hello", isError: false }));
   assert.match(detectStuck(same).hint, /循环|重复/);
+  assert.equal(detectStuck(same).soft, true, "成功结果重复只纠偏，不中断");
+  const failed = Array.from({ length: 6 }, () => recordStuckEvent("read", {}, { text: "failed", isError: true }));
+  assert.equal(detectStuck(failed.slice(0, 4)).soft, true);
+  assert.equal(detectStuck(failed).soft, false, "同样的错误也要在第六次中止");
   const ab = [];
   for (let i = 0; i < 3; i++) {
     ab.push(recordStuckEvent("read", { path: "a" }, { text: "A" }));

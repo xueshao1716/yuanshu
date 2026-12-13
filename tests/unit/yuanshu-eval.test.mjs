@@ -8,6 +8,18 @@ import { runYuanshuEval, formatYuanshuEval } from "../../engine/yuanshu-eval.mjs
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
+test("评测不能把业务会话工作记忆切到临时目录", async t => {
+  const fs = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { initYuanshuWorkmem, writePlanFile, readPlanPack } = await import("../../engine/yuanshu-workmem.mjs");
+  const dir = fs.mkdtempSync(join(tmpdir(), "ys-memory-eval-"));
+  t.after(() => { initYuanshuWorkmem(""); fs.rmSync(dir, { recursive: true, force: true }); });
+  initYuanshuWorkmem(dir);
+  const before = writePlanFile("active", "task_plan", "保留业务计划");
+  await runYuanshuEval();
+  assert.deepEqual(readPlanPack("active"), before);
+});
+
 test("元枢评测绳必须出分数，不能再靠感觉说稳了", async () => {
   const r = await runYuanshuEval();
   assert.ok(r.total >= 12, `评测集太瘦：${r.total}`);

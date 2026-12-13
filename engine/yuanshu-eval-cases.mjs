@@ -42,7 +42,7 @@ export const YUANSHU_EVAL_CASES = [
   { id: "stuck-single-ok", tag: "tools", run: async () => {
     ok(detectStuck([recordStuckEvent("read", { path: "x" }, { text: "ok" })]) === null, "一次 read 不该误杀");
   } },
-  { id: "tool-round-loop-stop", tag: "tools", run: async () => {
+  { id: "tool-round-loop-coach", tag: "tools", run: async () => {
     const history = [];
     const stuckEvents = [];
     let stop = null;
@@ -56,7 +56,9 @@ export const YUANSHU_EVAL_CASES = [
       });
       if (r.stop) { stop = r.stop; break; }
     }
-    ok(stop && /循环|重复|卡住/.test(String(stop.error || "")), "工具轮重复必须停");
+    ok(!stop && stuckEvents.length === 4, "成功结果重复不能中断任务");
+    ok(history.some(m => m.role === "system" && m.content.includes("内部自查")), "第三次重复需要内部自查");
+    ok(history.some(m => m.role === "tool" && m.content.includes("宿主纠偏")), "第四次相同结果需要换路提示");
   } },
   { id: "search-coach", tag: "tools", run: async () => {
     const one = coachSearchRound("web_search", 1, { text: "a" });
@@ -112,14 +114,18 @@ export const YUANSHU_EVAL_CASES = [
     const { mkdtempSync, rmSync } = await import("node:fs");
     const { join } = await import("node:path");
     const { tmpdir } = await import("node:os");
-    const { initYuanshuWorkmem, writePlanFile, formatPlanPrompt } = await import("./yuanshu-workmem.mjs");
+    const { initYuanshuWorkmem, writePlanFile, formatPlanPrompt } = await import("./yuanshu-workmem.mjs?eval");
     const root = mkdtempSync(join(tmpdir(), "ys-eval-wm-"));
-    initYuanshuWorkmem(root);
-    writePlanFile("e1", "task_plan", "- [ ] 阶段一");
-    const blob = formatPlanPrompt("e1", { message: "嗯" });
-    ok(/task_plan/.test(blob) && /阶段一/.test(blob), "有磁盘计划必须开轮注入");
-    ok(formatPlanPrompt("none", { message: "嗯" }) === "", "闲聊无文件不灌");
-    rmSync(root, { recursive: true, force: true });
+    // 使用独立的模块实例，不改变业务会话的工作记忆目录。
+    try {
+      initYuanshuWorkmem(root);
+      writePlanFile("e1", "task_plan", "- [ ] 阶段一");
+      const blob = formatPlanPrompt("e1", { message: "嗯" });
+      ok(/task_plan/.test(blob) && /阶段一/.test(blob), "有磁盘计划必须开轮注入");
+      ok(formatPlanPrompt("none", { message: "嗯" }) === "", "闲聊无文件不灌");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   } },
   { id: "prompt-sections", tag: "protocol", run: async () => {
     const { assemblePrompt, buildYuanshuSections } = await import("./yuanshu-prompt.mjs");
