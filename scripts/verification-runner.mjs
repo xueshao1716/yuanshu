@@ -62,11 +62,15 @@ export function runVerificationChecks({ steps, env, store, digest, logDir, spawn
         const repoRoot = steps[0]?.cwd || process.cwd();
         const text = fs.readFileSync(log, 'utf8');
         const sum = summaryOf(text, loadBaseline(repoRoot));
-        if (sum.fresh.length === 0) {
+        // A crashed/timed-out test runner can exit before emitting any test cases.
+        // An empty failure list is not evidence that all failures are baseline-known.
+        const failures = text.match(/^(?:ℹ|#) fail (\d+)\s*$/m);
+        if (result.status === 1 && !result.error && !result.signal && sum.known > 0 &&
+            Number(failures?.[1]) === sum.known && !/^(?:ℹ|#) cancelled [1-9]/m.test(text) && sum.fresh.length === 0) {
           state = 'passed';
           note = `已知红灯 ${sum.known} 条（基线内）`;
           fs.appendFileSync(log, `\n[verify] ${note}\n`);
-        } else {
+        } else if (sum.fresh.length) {
           note = `新增红灯 ${sum.fresh.length} 条：${sum.fresh.slice(0, 3).join('; ')}`;
         }
       } catch { /* 读不到日志就按原判定 */ }

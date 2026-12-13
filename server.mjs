@@ -8926,7 +8926,7 @@ function startServer() {
             { role: "system", content: "你是元枢的搭档小语。用一两句话向对方汇报后台作业结果：先说结论，需要的话给你的判断或下一步建议。不要客套，不要列举工具名，不要道歉。" },
             { role: "user", content: `后台作业情况：\n${lines}\n\n请用一两句话汇报。` },
           ], { maxTokens: 220 });
-          const text = String(out?.text || out?.content || (typeof out === "string" ? out : "")).trim();
+          const text = String(completedTaskText(out)).trim();
           if (!text) return;
           lastAutoReportAt = Date.now();
           await notifier.notify({ kind: "task", title: "元枢 · 后台作业有结果了", body: text, key: `auto-report:${urgent[0].id}` });
@@ -9372,15 +9372,17 @@ ${rows.map((r) => `- [${r.status}${r.closed ? "/已结清" : ""}] ${r.text}\n  �
       if (rb.restored) console.log("[autopatch] 启动对账：还原了", rb.restored, "个未收尾的补丁会话");
     } catch (e) { console.log("[autopatch] 启动对账失败:", String(e?.message || e).slice(0, 100)); }
     // 作业目录是运行期草稿：启动时清掉 7 天前的残留，避免无限堆积
-    try {
-      const pruned = pruneOldJobs({ wsRoot: WS_ROOT });
-      if (pruned.removed) console.log("[jobs] 清理旧作业文件", pruned.removed, "个");
-      // 旧版本把作业草稿写到 C:\ProgramData\Yuanshu（SYSTEM 属主，用户删不掉）；
-      // 服务本身是 SYSTEM，启动时顺手清掉。
-      const legacy = cleanupLegacyJobDir({});
-      if (legacy.removed) console.log("[jobs] 已清理旧的系统级作业目录 C:\\ProgramData\\Yuanshu");
-      else if (legacy.reason && legacy.reason !== "not_exists") console.log("[jobs] 清理旧目录未完成:", legacy.reason);
-    } catch {}
+    if (!process.env.YUANSHU_VERIFICATION_ROOT) {
+      try {
+        const pruned = pruneOldJobs({ wsRoot: WS_ROOT });
+        if (pruned.removed) console.log("[jobs] 清理旧作业文件", pruned.removed, "个");
+        // 旧版本把作业草稿写到 C:\ProgramData\Yuanshu（SYSTEM 属主，用户删不掉）；
+        // 服务本身是 SYSTEM，启动时顺手清掉。
+        const legacy = cleanupLegacyJobDir({});
+        if (legacy.removed) console.log("[jobs] 已清理旧的系统级作业目录 C:\\ProgramData\\Yuanshu");
+        else if (legacy.reason && legacy.reason !== "not_exists") console.log("[jobs] 清理旧目录未完成:", legacy.reason);
+      } catch {}
+    }
     // 2026-10-27：记忆版本化——启动后与每 30 分钟，若有变化就提交一次（fail-open）
     const memoryVersionSweep = () => {
       try {

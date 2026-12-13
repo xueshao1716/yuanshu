@@ -25,6 +25,13 @@ test('verification environment redirects workspace and agent state without inher
   for (const key of ['OPENAI_API_KEY', 'SOME_PROVIDER_TOKEN', 'NODE_OPTIONS']) assert.equal(env[key], undefined);
 });
 
+test('验证服务启动不得清理用户和系统的后台作业目录', () => {
+  const source = fs.readFileSync(new URL('../../server.mjs', import.meta.url), 'utf8');
+  const cleanup = source.slice(source.indexOf('// 作业目录是运行期草稿'), source.indexOf('// 2026-10-27：记忆版本化'));
+  assert.match(cleanup, /if \(!process\.env\.YUANSHU_VERIFICATION_ROOT\) \{\s*try \{/);
+  assert.ok(cleanup.includes('pruneOldJobs(') && cleanup.includes('cleanupLegacyJobDir('));
+});
+
 test('verification steps include preload and build only to verification output', t => {
   const root = temp(t);
   fs.mkdirSync(path.join(root, 'tests/unit'), { recursive: true });
@@ -67,4 +74,18 @@ test('spawn failures are recorded instead of leaving verification running', t =>
   assert.equal(runner.runVerificationChecks({ steps: [{ name: 'unit', cwd: root, args: [] }], env: {}, store, digest: store.fingerprint(), logDir, spawn }), 1);
   assert.equal(store.read().state, 'failed');
   assert.match(fs.readFileSync(path.join(logDir, 'verification-unit.log'), 'utf8'), /ENOENT/);
+});
+
+test('a failed unit runner with no test output is not waived as a clean baseline', t => {
+  const root = temp(t);
+  const logDir = path.join(root, 'tmp'); fs.mkdirSync(logDir);
+  const store = createReviewVerification({ root });
+  const spawn = (_exe, _args, { stdio }) => { fs.writeSync(stdio[1], ''); return { status: 7 }; };
+  assert.equal(runner.runVerificationChecks({
+    steps: [{ name: 'unit', cwd: root, args: ['--test', 'fixture.test.mjs'] }],
+    env: process.env, store, digest: store.fingerprint(), logDir, spawn,
+  }), 1);
+  assert.equal(store.read().state, 'failed');
+  assert.equal(store.read().checks[0].state, 'failed');
+  assert.equal(store.read().checks[0].note, '');
 });

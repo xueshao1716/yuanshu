@@ -36,11 +36,14 @@ test('noninteractive callers reject paused partial work instead of parsing it as
   assert.throws(() => continuation.completedTaskText({ aborted: true, text: 'partial' }), /停止/);
   assert.equal(continuation.completedTaskText({ text: 'verified' }), 'verified');
   const source = fs.readFileSync(new URL('../../server.mjs', import.meta.url), 'utf8').split('\n');
-  for (const [index, line] of source.entries()) {
-    if (line.includes('= await unifiedChat(')) {
-      assert.ok(source[index + 1].includes('completedTaskText('), `background caller at ${index + 1} must reject incomplete results`);
-    }
+  const callers = source.flatMap((line, i) => line.includes('= await chatWithFailover(') ? [i] : []);
+  assert.ok(callers.length >= 4);
+  for (const index of callers) {
+    const name = source[index].trim().split(' ')[1];
+    const end = source.findIndex((line, i) => i >= index && line.trimEnd().endsWith(');'));
+    assert.ok(end >= index && source[end + 1].includes(`completedTaskText(${name})`), `background caller at ${index + 1} must reject incomplete results`);
   }
+  assert.ok(source.some(line => line.includes('return wrapped?.result;')));
 });
 
 test('resume does not append the original user or already persisted tools again', () => {
