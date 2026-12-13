@@ -54,6 +54,18 @@ test("runBench：汇总通过率，单条异常不影响其它", async () => {
   assert.equal(out.score, 50);
 });
 
+test("行为评测：成功和异常返回后都释放超时计时器", async () => {
+  const timers = () => process.getActiveResourcesInfo().filter(type => type === "Timeout").length;
+  const before = timers();
+  const out = await runBench({
+    cases: [{ id: "yes", checks: [] }, { id: "no", checks: [] }],
+    executor: async ({ id }) => { if (id === "no") throw new Error("失败"); return {}; },
+    timeoutMs: 1000,
+  });
+  assert.equal(out.passed, 1);
+  assert.equal(timers(), before);
+});
+
 test("runBench：超时的用例算失败而不是卡死", async () => {
   const out = await runBench({
     cases: [{ id: "slow", title: "慢", input: "x", checks: [] }],

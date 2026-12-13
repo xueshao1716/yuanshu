@@ -136,14 +136,19 @@ export async function runBench({ cases = [], executor, onCase = null, timeoutMs 
   for (const c of cases) {
     const started = Date.now();
     let result = {};
+    let timer;
     try {
       const raw = await Promise.race([
         executor({ input: c.input, id: c.id }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error(`超时 ${Math.round(timeoutMs / 1000)}s`)), timeoutMs)),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`超时 ${Math.round(timeoutMs / 1000)}s`)), timeoutMs);
+        }),
       ]);
       result = raw || {};
     } catch (e) {
       result = { error: String(e?.message || e) };
+    } finally {
+      clearTimeout(timer);
     }
     const scored = scoreCase(c, result, { wsRoot });
     scored.durationMs = Date.now() - started;

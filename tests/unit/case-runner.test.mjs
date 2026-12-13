@@ -25,6 +25,18 @@ test("执行器抛错 → 该条记失败，不影响其他", async () => {
   assert.match(out.results.find((r) => r.id === "c1").error, /boom/);
 });
 
+test("并发用例：成功和异常返回后都释放超时计时器", async () => {
+  const timers = () => process.getActiveResourcesInfo().filter(type => type === "Timeout").length;
+  const before = timers();
+  const out = await runCases({
+    cases: cases(2),
+    runCase: async ({ id }) => { if (id === "c1") throw new Error("失败"); return { ok: true }; },
+    timeoutMs: 1000,
+  });
+  assert.equal(out.passed, 1);
+  assert.equal(timers(), before);
+});
+
 test("单例超时 → 记失败", async () => {
   const out = await runCases({ cases: [{ id: "slow" }], runCase: () => new Promise((r) => setTimeout(() => r({ ok: true }), 200)), timeoutMs: 30 });
   assert.equal(out.results[0].ok, false);

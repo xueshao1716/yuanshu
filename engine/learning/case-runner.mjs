@@ -28,14 +28,19 @@ export async function runCases({ cases = [], runCase, concurrency = 2, timeoutMs
     while (cursor < list.length) {
       const c = list[cursor++];
       const started = Date.now();
+      let timer;
       try {
         const r = await Promise.race([
           runCase(c),
-          new Promise((_, rej) => setTimeout(() => rej(new Error("单例超时")), timeoutMs)),
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error("单例超时")), timeoutMs);
+          }),
         ]);
         results.push({ id: String(c.id), ok: !!r?.ok, ms: Date.now() - started, detail: r?.detail ?? null });
       } catch (e) {
         results.push({ id: String(c.id), ok: false, ms: Date.now() - started, error: String(e?.message || e).slice(0, 120) });
+      } finally {
+        clearTimeout(timer);
       }
     }
   };
