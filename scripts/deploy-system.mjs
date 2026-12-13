@@ -20,6 +20,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
+import http from "node:http";
 
 const args = process.argv.slice(2);
 const argOf = (name, dflt = "") => {
@@ -113,6 +114,22 @@ function deploy() {
     return 2;
   }
 
+  // 2026-12-13：现在元枢直接从仓库目录（D:\pi-web）跑，不再有"仓库 → 装机副本"这一步。
+  // 此时"版本/盖章漂移"是正常的（仓库有未部署提交），不该报错，只需重启加载新代码。
+  const sameAsRepo = (() => {
+    try { return fs.realpathSync(INSTALL).toLowerCase() === fs.realpathSync(REPO).toLowerCase(); }
+    catch { return false; }
+  })();
+  if (sameAsRepo) {
+    say("运行目录 = 仓库目录：无需镜像/盖章，代码以仓库为准");
+    if (!APPLY) { say("要重启加载新代码：加 --apply"); return 0; }
+    if (NO_RESTART) { say("--no-restart：什么都没做"); return 0; }
+    say("重启服务…");
+    const rr = spawnSync("node", ["scripts/release-restart.mjs", "--dir", INSTALL, "--repo", REPO], { cwd: REPO, stdio: "inherit", windowsHide: true });
+    if ((rr.status ?? 1) !== 0) { say(`⛔ 重启失败（exit ${rr.status}）`); return 3; }
+    return verify(repoVersion);
+  }
+
   if (!APPLY) {
     if (verdict.ok) { say("✓ 一致，无需部署"); return 0; }
     say("体检发现漂移；要真部署加 --apply");
@@ -184,15 +201,34 @@ function postCheck() {
   return compareBuild({ repoVersion, repoCommit: headCommit(), installVersion, stamp });
 }
 
+function httpGetJson(url, timeoutMs = 3000) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(url, { timeout: timeoutMs }, (res) => {
+      let raw = "";
+      res.setEncoding("utf8");
+      res.on("data", (c) => { raw += c; });
+      res.on("end", () => {
+        let body = null;
+        try { body = JSON.parse(raw); } catch {}
+        resolve({ status: res.statusCode || 0, body, raw });
+      });
+    });
+    req.on("timeout", () => { req.destroy(new Error("timeout")); });
+    req.on("error", reject);
+  });
+}
+
 async function verify(expectedVersion) {
   const started = Date.now();
   let last = "";
   while (Date.now() - started < 60_000) {
     try {
-      const res = await fetch(`http://127.0.0.1:${PORT}/api/health`, { signal: AbortSignal.timeout(3000) });
-      const body = await res.json().catch(() => ({}));
+      // 2026-12-13：不用 fetch——Node 25 下 undici 的连接池在进程退出时会触发
+      // `Assertion failed: !(handle->flags & UV_HANDLE_CLOSING)`，让"部署成功"变成 exit 1。
+      const res = await httpGetJson(`http://127.0.0.1:${PORT}/api/health`, 3000);
+      const body = res.body || {};
       last = `HTTP ${res.status} · version=${body.version || "?"}`;
-      if (res.ok && (!expectedVersion || body.version === expectedVersion)) {
+      if (res.status === 200 && (!expectedVersion || body.version === expectedVersion)) {
         say(`✓ 运行版本已对齐：${body.version}（仓库 ${expectedVersion}）`);
         // 2026-12-10：跑起来不算完，再独立复验一次"文件层面是否真的一致"（等同 deploy:check）
         const post = postCheck();

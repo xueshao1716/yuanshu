@@ -133,7 +133,7 @@ test("有向量走混合分：语义相近压过纯关键词命中，且 query �
   db.setMemoryVector(b.memory_id, { model: TEST_MODEL, vec: [1, 0] });
 
   const embed = fakeEmbed([1, 0]);
-  const out = await recall.recallMemories({ query: "暗色主题", limit: 5, touch: false, debug: true, embed, model: TEST_MODEL, now });
+  const out = await recall.recallMemories({ query: "暗色主题", limit: 5, touch: false, debug: true, embed, model: TEST_MODEL, now, cache: false });
   assert.equal(embed.calls.length, 1, "query 只能调用一次 embedding（绝不逐行调）");
   assert.equal(out.mode, "hybrid");
   assert.equal(out.items.length, 2);
@@ -154,7 +154,7 @@ test("无向量行完全退回旧公式（同输入同输出），debug 默认�
   const rows = db.listAllMemoryRows({ status: "" });
   const embed = fakeEmbed([1, 0]);
 
-  const out = await recall.recallMemories({ query: "暗色主题", limit: 5, touch: false, embed, model: TEST_MODEL, now });
+  const out = await recall.recallMemories({ query: "暗色主题", limit: 5, touch: false, embed, model: TEST_MODEL, now, cache: false });
   assert.equal(out.mode, "keyword", "库里没有同模型向量 → 整体关键字模式");
   assert.equal(embed.calls.length, 1, "降级时也只调一次 query embedding");
   for (const it of out.items) {
@@ -174,7 +174,7 @@ test("embedding 抛错 → 整体降级不报错，结果与旧公式一致", as
   const rows = db.listAllMemoryRows({ status: "" });
   const embed = fakeEmbed([1, 0], { throwOn: () => true });
 
-  const out = await recall.recallMemories({ query: "暗色主题", limit: 5, touch: false, debug: true, embed, model: TEST_MODEL, now });
+  const out = await recall.recallMemories({ query: "暗色主题", limit: 5, touch: false, debug: true, embed, model: TEST_MODEL, now, cache: false });
   assert.equal(out.mode, "keyword");
   assert.equal(out.embed.ok, false);
   assert.match(out.embed.error, /fake embedding 不可用/);
@@ -219,7 +219,7 @@ test("配置：enabled:false 一键回旧行为（一次 embedding 都不调）"
   const rows = db.listAllMemoryRows({ status: "" });
   const embed = fakeEmbed([1, 0]);
   const now = Date.now();
-  const out = await recall.recallMemories({ query: "暗色主题", touch: false, embed, model: TEST_MODEL, now });
+  const out = await recall.recallMemories({ query: "暗色主题", touch: false, embed, model: TEST_MODEL, now, cache: false });
   assert.equal(embed.calls.length, 0, "enabled:false 不能发 embedding 请求");
   assert.equal(out.mode, "keyword");
   assert.equal(out.config.enabled, false);

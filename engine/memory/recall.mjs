@@ -20,6 +20,7 @@ import {
   listMemoryVectors, memoryVectorStats, VECTOR_STAGING_SUFFIX,
 } from "./db.mjs";
 import { embed as defaultEmbed, configInfo as embeddingConfigInfo } from "../embedding.mjs";
+import { defaultEmbedCache } from "./embed-cache.mjs";
 
 const DAY = 86400000;
 
@@ -248,20 +249,28 @@ function itemOf(entry, debug) {
 export async function recallMemories({
   query = "", limit = 8, maxChars = 600, touch = true, includeArchived = false,
   debug = false, embed = null, model = "", config = null, now = Date.now(),
-  embedTimeoutMs = null,
+  embedTimeoutMs = null, cache = null,
 } = {}) {
   const rows = (listMemories({ status: includeArchived ? "" : "active", limit: 1000 })?.items) || [];
   const cfg = config || loadRecallConfig();
   const timeoutMs = Number(embedTimeoutMs) > 0 ? Number(embedTimeoutMs) : cfg.embedTimeoutMs;
 
   // 每次召回**只对 query 调一次** embedding；失败/未注入就整体降级（不是逐行调用）
-  let queryVec = null, embedError = null, embedMs = 0;
+  // 2026-12-13：先查短时缓存——embedding 单次 0.6~5 秒抖动，重复查询（追问/面板/调试对照）不必再付一次。
+  let queryVec = null, embedError = null, embedMs = 0, embedCached = false;
   const embedFn = embed || _embed;
   const useVec = cfg.enabled && String(query).trim() && rows.length && typeof embedFn === "function";
   if (useVec) {
-    const t0 = Date.now();
-    try { queryVec = await embedFn(String(query), { timeoutMs }); } catch (e) { embedError = String(e?.message || e).slice(0, 200); }
-    embedMs = Date.now() - t0;
+    const cacheModel = resolveEmbedModel(model);
+    const store = cache === false ? null : (cache || defaultEmbedCache());
+    const hit = store && cacheModel ? store.get(cacheModel, query) : null;
+    if (hit) { queryVec = hit; embedCached = true; }
+    else {
+      const t0 = Date.now();
+      try { queryVec = await embedFn(String(query), { timeoutMs }); } catch (e) { embedError = String(e?.message || e).slice(0, 200); }
+      embedMs = Date.now() - t0;
+      if (queryVec && cacheModel && store) store.set(cacheModel, query, queryVec);
+    }
   }
   const usedModel = queryVec ? resolveEmbedModel(model) : "";
   let vecMap = new Map();
@@ -289,7 +298,7 @@ export async function recallMemories({
     chars,
     scores: items.map(p => p.score),
     mode: queryVec ? "hybrid" : "keyword",
-    embed: { ok: !!queryVec, model: usedModel, ms: embedMs, error: embedError, configured: cfg.enabled },
+    embed: { ok: !!queryVec, model: usedModel, ms: embedMs, error: embedError, configured: cfg.enabled, cached: embedCached },
     vectors: { coverage: vecMap.size, rows: rows.length },
     config: { enabled: cfg.enabled, weights: cfg.weights, vecThreshold: cfg.vecThreshold, source: cfg.source },
   };
