@@ -494,6 +494,15 @@ test('移动更多菜单当前项在主题底色上使用主文字色，避免�
   assert.match(moreMenu, /railOwner\(route\) === item\.route \? 'bg-pi-accent\/10 text-pi-text'/, '当前菜单项必须使用中性高对比文字色')
 })
 
+test('对话用量跟随正文排版，工具执行行不再嵌套卡片，右栏有可见标签', () => {
+  const box = read('components', 'chat', 'SendBox.tsx')
+  const message = read('components', 'chat', 'Message.tsx')
+  const panel = read('components', 'panels', 'UtilityPanel.tsx')
+  assert.ok(box.indexOf('<UsageChip ') > box.indexOf('<textarea ') && !box.includes('bottom-[52px]'))
+  assert.ok(message.includes('tool-row') && !message.includes('工具详情已隐藏'))
+  assert.ok(panel.includes('>{tab.label}</span>'))
+})
+
 test('助手消息装饰层保持低存在感半透明，不能压过长正文', () => {
   const styles = read('styles.css')
   const assistantDecoration = styles.match(/\.msg-assistant::before\s*\{([\s\S]*?)\n\}/)?.[1] ?? ''

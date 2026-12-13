@@ -1581,17 +1581,6 @@ body.has-wallpaper .mobile-composer {
   .message-action-button { min-height: 36px; padding-inline: 8px; }
 }
 
-/* ── 用户气泡升级 ── */
-.msg-bubble-user {
-  transition: box-shadow var(--pi-motion-base), transform var(--pi-motion-fast);
-}
-.msg-bubble-user:hover {
-  box-shadow:
-    inset 0 1px 0 rgba(255,255,255,0.12),
-    0 6px 24px rgba(84,104,255,0.22),
-    0 0 0 0.5px rgba(84,104,255,0.12);
-  transform: translateY(-1px);
-}
 
 /* ── 轮次折叠行升级 ── */
 .turn-row {
@@ -1743,14 +1732,9 @@ body.has-wallpaper .mobile-composer {
 .btn-tool-sm:hover:not(:disabled) { background: var(--pi-bg3); color: var(--pi-text); }
 .btn-tool-sm:disabled { opacity: .5; cursor: default; }
 
-/* ── SendBox 聚焦：广域光晕环（对标 ChatGPT 浮动输入框）── */
-.sendbox-shell {
-  box-shadow: 0 2px 8px rgba(0,0,0,.05);
-  transition: box-shadow .2s var(--pi-ease), border-color .2s var(--pi-ease);
-}
 .sendbox-shell:focus-within {
-  border-color: color-mix(in oklab, var(--pi-accent) 50%, var(--pi-field-border)) !important;
-  box-shadow: 0 2px 10px rgba(0,0,0,.08);
+  border-color: var(--pi-accent) !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--pi-accent) 12%, transparent);
 }
 
 /* ── 录音波形条 ── */
@@ -1870,7 +1854,7 @@ button:focus:not(:focus-visible) { outline: none; }
 .utility-panel-header {
   background: var(--pi-bg);
 }
-.utility-panel-heading { min-height: 56px; }
+.utility-panel-heading { min-height: 44px; }
 .utility-panel-title {
   color: var(--pi-text);
   font-size: 13px;
@@ -1884,18 +1868,15 @@ button:focus:not(:focus-visible) { outline: none; }
   z-index: var(--pi-z-rightpanel);
   border-left: 0;
 }
-.utility-panel-tabs {
-  min-height: 44px;
-  border-top: 1px solid var(--pi-border-soft);
-}
 .utility-panel-tab {
-  display: grid; place-items: center; flex: 1 1 0; min-width: 0; height: 36px;
-  border-radius: var(--pi-r-sm); color: var(--pi-dim2);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  flex: 1 1 0; gap: 3px; min-width: 0; min-height: 48px;
+  color: var(--pi-dim);
   transition: background-color var(--pi-motion-fast), color var(--pi-motion-fast);
 }
 .utility-panel-tab:hover { background: var(--pi-bg-hover); color: var(--pi-text); }
 .utility-panel-tab[aria-selected="true"] {
-  background: var(--pi-accent-soft);
+  box-shadow: inset 0 -2px var(--pi-accent);
   color: var(--pi-text);
 }
 .workspace-toolbar { display: flex; flex-shrink: 0; align-items: center; gap: 8px; min-height: 48px; padding: 6px 12px; border-bottom: 1px solid var(--pi-border-soft); }

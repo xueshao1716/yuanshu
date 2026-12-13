@@ -8,6 +8,14 @@ import { fileURLToPath } from 'node:url'
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'frontend', 'src')
 const read = (...parts) => readFileSync(join(SRC, ...parts), 'utf8')
 
+test('两端更多菜单使用相同分组，别名高亮归属页，账号只留一个入口', () => {
+  const desktop = read('components', 'shell', 'DesktopMoreMenu.tsx')
+  const mobile = read('components', 'shell', 'MobileMoreMenu.tsx')
+  for (const menu of [desktop, mobile]) assert.ok(menu.includes('groupRoutes('))
+  assert.ok(desktop.includes('railOwner(route)') && !desktop.includes('item.route === route'))
+  assert.equal(mobile.split('setAccountsOpen(true)').length, 2)
+})
+
 test('路由中文名只有一份词表，知识/创作不再三套叫法', () => {
   const nav = read('nav.ts')
   assert.ok(nav.includes("apps: '知识'"), '知识必须写在 nav.ts')

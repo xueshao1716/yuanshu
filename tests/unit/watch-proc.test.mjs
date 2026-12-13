@@ -109,7 +109,8 @@ test("probeCmd 取消（AbortSignal）：与超时同一条清理；非 Windows 
 
 test("Windows 真机：超时 taskkill /T 连同孙进程一起清理", { skip: process.platform !== "win32" }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "watch-tree-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // Windows 进程退出后可能短暂占用工作目录。仅重试清理，保留进程退出断言。
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const script = path.join(dir, "tree.cjs");
   // 先落 pid 文件再打印：即使 stdout 没赶上超时，也能拿到父子 pid 断言
   fs.writeFileSync(script, [

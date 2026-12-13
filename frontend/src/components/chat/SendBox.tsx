@@ -320,14 +320,9 @@ export default function SendBox({ streaming, onStop, onSend, onSteer, onCommand,
         </div>
       )}
 
-      <div className="sendbox-shell relative field-container rounded-2xl transition-[background-color,border-color,box-shadow] duration-300 shadow-lg">
-        {/* 用量计数：贴在工具栏上方的右侧空隙里。
-           2026-11-06：之前放在 top-2，会压在 placeholder（固定提示词）上；挪到下面这条缝隙。 */}
-        <div className="pointer-events-none absolute right-3 bottom-[52px] z-0">
-          <UsageChip sessionId={sessionId || ''} busy={streaming} />
-        </div>
+      <div className="sendbox-shell relative field-container rounded-2xl transition-[background-color,border-color,box-shadow] duration-300">
         <textarea ref={taRef} rows={2} value={value} disabled={streaming && !canSteer}
-          placeholder={canSteer ? '插一句话，下一步就按它调整（Enter 发送）' : '给小语发消息…　"/" 命令 · "@ 引用文件'}
+          placeholder={canSteer ? '补充要求，按 Enter 发送' : '发消息，/ 命令，@ 引用文件'}
           role="combobox"
           aria-expanded={showSlash || showAt}
           aria-label="消息输入框"
@@ -356,6 +351,7 @@ export default function SendBox({ streaming, onStop, onSend, onSteer, onCommand,
             }
           }} />
 
+        <UsageChip sessionId={sessionId || ''} busy={streaming} />
         {/* 底部操作栏：模型选择 + 工具按钮 */}
         <div className="composer-toolbar">
           {/* 模型选择器（嵌入输入框） */}
@@ -462,7 +458,7 @@ function UsageChip({ sessionId, busy }: { sessionId: string; busy?: boolean }) {
   if (typeof data.contextPct === 'number') parts.push(`上下文 ${data.contextPct}%`)
   if (!parts.length) return null
   return (
-    <span className="usage-chip whitespace-nowrap" title="本会话真实用量：tok/s = 输出 token ÷（总耗时 − 首字），多轮取中位、单轮标注；生成窗口不足 0.5s 时不报 tok/s 改报首字延迟；缓存命中率 = 缓存读 / 输入侧；上下文 = 最近一轮总 token / 模型窗口">
+    <span className="usage-chip" title="本会话真实用量：tok/s = 输出 token ÷（总耗时 − 首字），多轮取中位、单轮标注；生成窗口不足 0.5s 时不报 tok/s 改报首字延迟；缓存命中率 = 缓存读 / 输入侧；上下文 = 最近一轮总 token / 模型窗口">
       {parts.join(' · ')}
     </span>
   )

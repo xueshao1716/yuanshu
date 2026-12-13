@@ -35,6 +35,7 @@ const TARGETS = [
   { file: "app/src-tauri/tauri.conf.json", re: /("version"\s*:\s*")([^"]+)(")/ },
   { file: "app/src-tauri/Cargo.toml", re: /(^version\s*=\s*")([^"]+)(")/m },
   { file: "mcp-server/index.mjs", re: /(\bversion:\s*")([^"]+)(")/ },
+  { file: "engine/mcp-protocol.mjs", re: /(CLIENT_INFO\s*=\s*Object\.freeze\(\{\s*name:\s*"yuanshu",\s*version:\s*")([^"]+)(")/ },
   { file: "engine/mcp-server.mjs", re: /(serverInfo:\s*\{\s*name:\s*"yuanshu \(元枢\)",\s*version:\s*")([^"]+)(")/ },
 ];
 

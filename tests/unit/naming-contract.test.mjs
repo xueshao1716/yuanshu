@@ -43,6 +43,8 @@ test("版本号唯一来源：所有声明都必须等于 version.json", () => {
     "app/src-tauri/Cargo.toml 的 version 与 version.json 不一致");
   // 代码里的 serverInfo
   assert.ok(read("engine", "mcp-server.mjs").includes(`version: "${META.version}"`), "engine/mcp-server.mjs 的 serverInfo.version 不一致");
+  assert.ok(read("engine", "mcp-protocol.mjs").includes(`version: "${META.version}"`), "MCP 客户端版本不一致");
+  assert.ok(read("scripts", "bump-version.mjs").includes('"engine/mcp-protocol.mjs"'), "升版时必须同步 MCP 客户端");
   assert.ok(read("mcp-server", "index.mjs").includes(`version: "${META.version}"`), "mcp-server/index.mjs 的 version 不一致");
 });
 

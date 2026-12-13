@@ -52,10 +52,10 @@ export default function GeneratePanel({ onClose, onGenerated, prompt: promptProp
       </div>
       <MediaHistory kind="image" onPick={a => { if (a.prompt) setPrompt(a.prompt); setResult(a.url); setErr('') }} />
       {imageModels.length === 0 ? (
-        <div className="text-xs text-pi-dim2 py-2">没有可用的图像模型——先到模型管理里添加（如 Agnes / 云flare Flux / 豆包 Seedream）</div>
+        <div className="text-sm text-pi-dim py-2">尚未配置图像模型。<a href="#/models" className="text-pi-text underline underline-offset-4">去配置</a></div>
       ) : (
         <>
-          <div className="flex flex-col sm:flex-row gap-2">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2">
             <ThemedSelect aria-label="绘图模型" disabled={busy} className="input-pi min-h-11 !py-2 text-xs w-full sm:max-w-[260px]" value={selectedModel ? selection : ''}
               onChange={e => setSelection(e.target.value)}>
               {!selectedModel && <option value="" disabled>所选模型已不可用，请重新选择</option>}
@@ -70,18 +70,18 @@ export default function GeneratePanel({ onClose, onGenerated, prompt: promptProp
             </ThemedSelect>
           </div>
           <textarea className="input-pi text-[13px] resize-none min-h-[88px]" rows={3}
-            placeholder="描述想要的画面… 写一句也可以，点智能填充再出图"
+            placeholder="描述画面、光线和风格"
             value={prompt} onChange={e => setPrompt(e.target.value)} />
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
             <button className="btn-primary text-xs px-4 min-h-11 w-full sm:w-auto shrink-0 whitespace-nowrap min-w-[76px] disabled:opacity-60" onClick={gen} disabled={busy || !prompt.trim() || !selectedModel}>
-              {busy ? '生成中…（图像模型较慢，可能 30-120s）' : '生成'}
+              {busy ? '生成中…' : '生成'}
             </button>
             <PromptSmartFill kind="image" idea={prompt} onFilled={({ prompt: next }) => setPrompt(next)} />
             {err && <span role="alert" className="text-xs text-pi-red break-words">{err}</span>}
           </div>
           {result && (
-            <div className="flex items-start gap-3 pt-1">
-              <img src={withFileToken(result)} alt="生成结果" className="max-w-[240px] max-h-[240px] rounded-pi-lg border border-pi-border object-cover cursor-zoom-in"
+            <div className="flex flex-col items-start gap-2 pt-1">
+              <img src={withFileToken(result)} alt="生成结果" className="max-w-full max-h-[60dvh] rounded-pi-md object-contain cursor-zoom-in"
                 onClick={() => window.open(withFileToken(result), '_blank')} />
               <a className="text-xs text-pi-accent hover:underline mt-1" href={withFileToken(result)} target="_blank" rel="noreferrer">新窗口查看 ↗</a>
             </div>

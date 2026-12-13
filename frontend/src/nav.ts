@@ -56,3 +56,24 @@ export const RAIL_OWNER: Record<string, string> = {
   mcp: 'engine', plugins: 'engine',
 }
 export const railOwner = (route: string): string => RAIL_OWNER[route] ?? route
+
+const MORE_GROUPS = [
+  { label: '工作与创作', routes: ['board', 'workshop', 'canvas', 'apps', 'tv'] },
+  { label: '计划与协作', routes: ['goals', 'followups', 'sop', 'agents', 'gateway'] },
+  { label: '个人与偏好', routes: ['soul', 'aboutme', 'themes'] },
+  { label: '能力与系统', routes: ['models', 'engine', 'grants', 'health', 'autopatch', 'system'] },
+]
+
+export function groupRoutes<T extends { route: string }>(items: readonly T[]) {
+  const remaining = new Map(items.map(item => [item.route, item]))
+  const groups = MORE_GROUPS.map(({ label, routes }) => ({
+    label,
+    items: routes.flatMap(route => {
+      const item = remaining.get(route)
+      remaining.delete(route)
+      return item ? [item] : []
+    }),
+  }))
+  if (remaining.size) groups.push({ label: '其他', items: [...remaining.values()] })
+  return groups.filter(group => group.items.length)
+}

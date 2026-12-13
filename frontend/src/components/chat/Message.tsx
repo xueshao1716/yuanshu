@@ -1,5 +1,4 @@
 import { lazy, Suspense, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
-import { TOOL_COLORS, COLOR_ERROR, COLOR_TOOL_FALLBACK } from '../../theme/palettes'
 import { Brain, FileText, Check, X, Pencil, ChevronRight, Square, Info, Download, RefreshCw, Scissors, Copy, RotateCcw, Save, ChevronDown, ChevronUp, Users } from 'lucide-react'
 import ImageViewer from '../ImageViewer'
 import AvatarPortrait from '../AvatarPortrait'
@@ -78,8 +77,6 @@ function ToolCard({ tool }: { tool: Partial<RunningTool> & { name: string } }) {
   const status: ToolStatus = (tool as any).status || (tool.running ? 'running' : tool.isError ? 'error' : 'completed')
   const running = status === 'running'
   const isError = status === 'error'
-  const icon = tool.name === 'bash' ? '$' : tool.name === 'read' ? 'R' : tool.name === 'write' ? 'W' : tool.name === 'edit' ? 'E' : '⚙'
-  const tc = isError ? COLOR_ERROR : (TOOL_COLORS[tool.name] || COLOR_TOOL_FALLBACK)
   let argsText = tool.argsText || ''
   try {
     const a = typeof tool.argsText === 'string' ? JSON.parse(tool.argsText) : tool.argsText
@@ -90,14 +87,12 @@ function ToolCard({ tool }: { tool: Partial<RunningTool> & { name: string } }) {
   const runningSummary = running ? toolRunningSummary(tool.name, tool.argsText || '', { cwd: app?.cwd || '' }) : ''
 
   return (
-    <div className={`my-2 rounded-xl border overflow-hidden text-[13px] bg-pi-bg1/60 transition-[background-color,border-color,box-shadow] duration-200 ${isError ? 'border-pi-danger/40' : 'border-pi-border-soft/60 hover:border-pi-border hover:shadow-md hover:shadow-black/10'}`}>
+    <div className={`tool-row min-w-0 border-b text-[13px] ${isError ? 'border-pi-danger/40' : 'border-pi-border-soft'}`}>
       <button type="button" aria-expanded={open} aria-label={`${tool.name} 执行详情`}
         className="press min-h-11 w-full flex items-center gap-2 px-2.5 py-1.5 cursor-pointer hover:bg-pi-bg-hover/60 active:bg-pi-bg-active/50 transition-colors text-left"
-        style={{ boxShadow: `inset 3px 0 0 ${tc}` }}
         onClick={() => setOpen(!open)}
       >
-        <span className="w-5 h-5 rounded-pi-sm flex items-center justify-center text-white text-[12px] font-bold flex-shrink-0 font-mono" style={{ backgroundColor: tc, boxShadow: 'var(--pi-shadow-sm)' }}>{icon}</span>
-        <span className="font-mono font-semibold text-[11px] px-1.5 py-0.5 rounded-pi-sm flex-shrink-0" style={{ color: tc, background: `${tc}14` }}>{tool.name}</span>
+        <span className="font-mono font-medium text-xs truncate max-w-[40%] text-pi-text" title={tool.name}>{tool.name}</span>
         {running && runningSummary ? (
           <span className="text-pi-dim truncate flex-1 font-mono text-[12px]" title={runningSummary}>· {runningSummary}</span>
         ) : (
@@ -119,9 +114,8 @@ function ToolCard({ tool }: { tool: Partial<RunningTool> & { name: string } }) {
         )}
         <ChevronRight className={`w-3 h-3 text-pi-dim2 flex-shrink-0 transition-transform duration-200 ${open ? 'rotate-90' : ''}`} />
       </button>
-      {running && <div className="h-[2px] w-full overflow-hidden"><div className="tool-progress" /></div>}
       {open && (
-        <div className="border-t border-pi-border-soft bg-black/20">
+        <div className="bg-pi-bg2">
           <div className="font-mono text-[12px] text-pi-dim whitespace-pre-wrap max-h-56 overflow-auto px-3 py-2 leading-relaxed">
             {tool.output || (status === 'running' ? '(运行中…)' : status === 'canceled' ? '(已停止)' : '(无输出)')}
           </div>
@@ -447,7 +441,11 @@ export default function Message({ msg, onEdit, onRetry, onBranch, onNotice }: { 
         {msg.tools?.length ? (
           <>
             <ProcessVisibilityToggle visible={showTools} onToggle={toggleTools} count={msg.tools.length} />
-            {!showTools && <p className="mb-2 text-xs text-pi-dim">工具详情已隐藏{runningTools ? ` · ${runningTools} 项运行中` : ''}{failedTools ? ` · ${failedTools} 项失败，展开查看原因` : ''}</p>}
+            {!showTools && (runningTools > 0 || failedTools > 0) && (
+              <p className="mb-2 text-xs text-pi-dim">
+                {[runningTools ? `${runningTools} 项运行中` : '', failedTools ? `${failedTools} 项失败，展开查看原因` : ''].filter(Boolean).join(' · ')}
+              </p>
+            )}
             <div data-tool-details hidden={!showTools} className="mb-2">{showTools && msg.tools.map((t, i) => <ToolCard key={t.id || i} tool={t} />)}</div>
           </>
         ) : null}

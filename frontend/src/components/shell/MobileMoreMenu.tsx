@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   Activity, Bot, Film, BrainCircuit, ClipboardCheck, Cpu, Factory, FolderKanban, GitCompare,
-  Globe2, LayoutDashboard, LayoutGrid, UserRound, MonitorCog, PackageCheck, Layers, Palette, PanelRight, ShieldCheck, Sparkles, Workflow,
+  LayoutDashboard, LayoutGrid, UserRound, MonitorCog, PackageCheck, Layers, Palette, PanelRight, ShieldCheck, Sparkles, Workflow,
   TerminalSquare, X, Download, Target, ListTodo,
 } from 'lucide-react'
 import ProfileManager from '../onboarding/ProfileManager'
 import { APK_AVAILABLE_EVENT, APK_SHOW_EVENT, availableApk } from './AppUpdateNotice'
 import type { Route } from '../../hooks/useHashRoute'
-import { ROUTE_LABELS, railOwner } from '../../nav'
+import { ROUTE_LABELS, groupRoutes, railOwner } from '../../nav'
 
 export type UtilityPanelKey = 'workspace' | 'deliveries' | 'terminal' | 'activity' | 'tui' | 'inspect'
 
@@ -121,13 +121,10 @@ export default function MobileMoreMenu({ open, onClose, route, nav, onOpenPanel,
         aria-labelledby="mobile-more-title"
       >
         <header className="flex min-h-12 items-center gap-3 border-b border-pi-border-soft px-4">
-          <div>
-            <h2 id="mobile-more-title" className="text-[15px] font-semibold text-pi-text">更多功能</h2>
-            <p className="text-xs text-pi-dim">功能页面与辅助工具</p>
-          </div>
-          {/* 账号管理挪到标题栏（2026-11-19），功能格让给外部智能体，仍保持 4×4 */}
-          <button className="mobile-more-action ml-auto !min-w-11 rounded-pi-md text-pi-dim hover:bg-pi-bg3 hover:text-pi-text" aria-label="账号管理" title="账号管理" onClick={() => setAccountsOpen(true)}>
+          <h2 id="mobile-more-title" className="text-[15px] font-semibold text-pi-text">更多功能</h2>
+          <button className="mobile-more-action ml-auto !min-w-11 gap-1.5 px-2 text-sm rounded-pi-md text-pi-dim hover:bg-pi-bg3 hover:text-pi-text" aria-label="账号管理" title="账号管理" onClick={() => setAccountsOpen(true)}>
             <UserRound className="h-[18px] w-[18px]" />
+            <span>账号管理</span>
           </button>
           <button ref={closeButtonRef} className="mobile-more-action !min-w-11 rounded-pi-md text-pi-dim hover:bg-pi-bg3 hover:text-pi-text" aria-label="关闭更多菜单" onClick={onClose}>
             <X className="h-[18px] w-[18px]" />
@@ -135,46 +132,40 @@ export default function MobileMoreMenu({ open, onClose, route, nav, onOpenPanel,
         </header>
 
         <div className="max-h-[min(68vh,560px)] overflow-y-auto px-4 py-3">
-          <p className="mb-2 text-[11px] font-medium text-pi-dim">功能页面</p>
-          <div className="grid grid-cols-4 gap-2">
-            {MORE_ROUTES.map(item => (
-              <button
-                key={item.route}
-                className={`mobile-more-action flex-col gap-1 rounded-pi-md px-1 text-xs ${railOwner(route) === item.route ? 'bg-pi-accent/10 text-pi-text' : 'text-pi-dim hover:bg-pi-bg3 hover:text-pi-text'}`}
-                aria-current={railOwner(route) === item.route ? 'page' : undefined}
-                onClick={() => openRoute(item.route)}
-              >
-                <item.icon className="h-5 w-5" strokeWidth={1.8} />
-                <span>{item.label}</span>
-              </button>
-            ))}
-          </div>
+          {groupRoutes(MORE_ROUTES).map(group => (
+            <section key={group.label} className="mb-3">
+              <h3 className="px-2 pb-1 text-xs font-medium text-pi-dim">{group.label}</h3>
+              <div className="grid grid-cols-2 gap-x-2">
+                {group.items.map(item => (
+                  <button
+                    key={item.route}
+                    className={`mobile-more-action !justify-start gap-2 rounded-pi-md px-2 text-sm ${railOwner(route) === item.route ? 'bg-pi-accent/10 text-pi-text' : 'text-pi-text hover:bg-pi-bg3'}`}
+                    aria-current={railOwner(route) === item.route ? 'page' : undefined}
+                    onClick={() => openRoute(item.route)}
+                  >
+                    <item.icon className="h-4 w-4 shrink-0 text-pi-dim" strokeWidth={1.8} />
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          ))}
 
           <div className="my-3 border-t border-pi-border-soft" />
-          <p className="mb-2 text-[11px] font-medium text-pi-dim">辅助面板</p>
-          <div className="grid grid-cols-2 gap-2">
+          <p className="px-2 pb-1 text-xs font-medium text-pi-dim">辅助面板</p>
+          <div className="grid grid-cols-2 gap-x-2">
             {PANEL_ACTIONS.map(item => (
               <button
                 key={item.panel}
-                className="mobile-more-action justify-start gap-2 rounded-pi-md bg-pi-bg2 px-3 text-xs text-pi-text hover:bg-pi-bg3"
+                className="mobile-more-action !justify-start gap-2 rounded-pi-md px-2 text-sm text-pi-text hover:bg-pi-bg3"
                 onClick={() => { onClose(); onOpenPanel(item.panel) }}
               >
-                <item.icon className="h-[18px] w-[18px] text-pi-accent" strokeWidth={1.8} />
+                <item.icon className="h-4 w-4 shrink-0 text-pi-dim" strokeWidth={1.8} />
                 <span>{item.label}</span>
               </button>
             ))}
           </div>
 
-          <div className="my-3 border-t border-pi-border-soft" />
-          <p className="mb-2 text-[11px] font-medium text-pi-dim">账号</p>
-          <button
-            className="mobile-more-action w-full justify-start gap-2 rounded-pi-md bg-pi-bg2 px-3 text-xs text-pi-text hover:bg-pi-bg3"
-            onClick={() => setAccountsOpen(true)}
-          >
-            <UserRound className="h-[18px] w-[18px] text-pi-accent" strokeWidth={1.8} />
-            <span>账号管理</span>
-            <span className="ml-auto text-pi-dim">切换 / 添加登录账号</span>
-          </button>
           {/* 小版本不弹窗（2026-11-23），新版入口放这里 */}
           {apk && (
             <button

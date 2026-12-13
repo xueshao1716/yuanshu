@@ -45,79 +45,43 @@ export default function Workshop({ initialTab }: { initialTab?: Tab } = {}) {
     try { localStorage.setItem('pi_workshop_tab', next) } catch {}
   }
 
+  const tabsRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    tabsRef.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [tab])
 
-  // canvas tab：顶栏与其他 Tab 保持一致，画布撑满剩余空间
-  if (tab === 'canvas') {
-    return (
-      <div className="flex-1 min-h-0 overflow-y-auto page-enter">
-        <div className="max-w-[1600px] mx-auto px-3 sm:px-6 py-4 sm:py-6">
-          <PageHeader title="创作" />
-          <div data-slot="workshop-tabs" className="grid grid-cols-2 w-full sm:inline-flex sm:w-auto gap-1 mt-4 mb-5 p-1 rounded-pi-lg bg-pi-bg2/60 border border-pi-border-soft">
-            {TABS.map(([k, Icon, label]) => (
-              <button key={k} data-active={tab === k} onClick={() => chooseTab(k)}
-                className={`flex items-center justify-center gap-1.5 min-h-11 px-2 sm:px-3.5 text-xs rounded-pi-md transition-colors duration-fast ${
-                  tab === k ? 'bg-pi-accent text-pi-on-accent font-medium' : 'text-pi-dim hover:text-pi-text'}`}>
-                <Icon className="w-3.5 h-3.5" strokeWidth={1.8} />
-                <span className="truncate">{label}</span>
-              </button>
-            ))}
-          </div>
-          <div className="flex flex-col" style={{ height: '864px' }}>
-            <Canvas bare />
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  if (tab === 'scene3d') {
-    return (
-      <div className="flex-1 min-h-0 overflow-y-auto page-enter">
-        <div className="max-w-[1600px] mx-auto px-3 sm:px-6 py-4 sm:py-6">
-          <PageHeader title="创作" />
-          <div data-slot="workshop-tabs" className="grid grid-cols-2 w-full sm:inline-flex sm:w-auto gap-1 mt-4 mb-5 p-1 rounded-pi-lg bg-pi-bg2/60 border border-pi-border-soft">
-            {TABS.map(([k, Icon, label]) => (
-              <button key={k} data-active={tab === k} onClick={() => chooseTab(k)}
-                className={`flex items-center justify-center gap-1.5 min-h-11 px-2 sm:px-3.5 text-xs rounded-pi-md transition-colors duration-fast ${
-                  tab === k ? 'bg-pi-accent text-pi-on-accent font-medium' : 'text-pi-dim hover:text-pi-text'}`}>
-                <Icon className="w-3.5 h-3.5" strokeWidth={1.8} />
-                <span className="truncate">{label}</span>
-              </button>
-            ))}
-          </div>
-          <Scene3DTab />
-        </div>
-      </div>
-    )
-  }
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto page-enter">
+    <div className="flex-1 min-w-0 min-h-0 overflow-y-auto page-enter">
       <div className="max-w-[1600px] mx-auto px-3 sm:px-6 py-4 sm:py-6">
         <PageHeader title="创作" description={tab === 'ppt' ? '生成 PPT 通常需要几分钟。' : undefined} />
-
-        <div data-slot="workshop-tabs" className="grid grid-cols-2 w-full sm:inline-flex sm:w-auto gap-1 mb-5 p-1 rounded-pi-lg bg-pi-bg2/60 border border-pi-border-soft">
+        <div ref={tabsRef} data-slot="workshop-tabs" role="group" aria-label="创作类型"
+          className="flex overflow-x-auto gap-4 sm:gap-6 mb-5 border-b border-pi-border-soft">
           {TABS.map(([k, Icon, label]) => (
-            <button key={k} data-active={tab === k} onClick={() => chooseTab(k)}
-              className={`flex items-center justify-center gap-1.5 min-h-11 px-2 sm:px-3.5 text-xs rounded-pi-md transition-colors duration-fast ${
-                tab === k ? 'bg-pi-accent text-pi-on-accent font-medium' : 'text-pi-dim hover:text-pi-text'}`}>
-              <Icon className="w-3.5 h-3.5" strokeWidth={1.8} />
-              <span className="truncate">{label}</span>
+            <button key={k} data-active={tab === k} aria-pressed={tab === k} onClick={() => chooseTab(k)}
+              className="flex shrink-0 items-center gap-1.5 min-h-11 px-1 text-sm text-pi-dim hover:text-pi-text focus-visible:-outline-offset-2">
+              <Icon className="w-4 h-4" strokeWidth={1.8} />
+              {label}
             </button>
           ))}
         </div>
 
+        {tab === 'canvas' && (
+          <div className="flex flex-col h-[max(480px,calc(100dvh-200px))]">
+            <Canvas bare />
+          </div>
+        )}
+        {tab === 'scene3d' && <Scene3DTab />}
         {tab === 'image' && (
-          <div className="space-y-4">
+          <div className="workshop-media">
             <GeneratePanel onGenerated={() => {}} prompt={imagePrompt} onPromptChange={setImagePrompt} />
-            <div className="panel !p-3">
-              <div className="text-sm font-semibold text-pi-text">万像人物 · 构图骨架写提示词</div>
-              <p className="text-[11px] text-pi-dim2 mt-1.5 mb-3">生成后会填入上方出图框，也可手动点「填入出图框」。</p>
+            <details className="border-t border-pi-border-soft">
+              <summary className="py-3 text-sm text-pi-text cursor-pointer">万像人物与构图</summary>
               <WanXiang onUsePrompt={setImagePrompt} />
-            </div>
+            </details>
           </div>
         )}
         {tab === 'video' && (
-          <div className="space-y-4">
+          <div className="workshop-media">
             <VideoGeneratePanel
               onGenerated={() => {}}
               prompt={videoPrompt}
@@ -127,14 +91,13 @@ export default function Workshop({ initialTab }: { initialTab?: Tab } = {}) {
               frame={videoFrame}
               onFrameChange={setVideoFrame}
             />
-            <div className="panel !p-3">
-              <div className="text-sm font-semibold text-pi-text">镜头提示词 · shortform / Seedance</div>
-              <p className="text-[11px] text-pi-dim2 mt-1.5 mb-3">生成后会填入上方出片框，也可手动点「填入出片框」。</p>
+            <details className="border-t border-pi-border-soft">
+              <summary className="py-3 text-sm text-pi-text cursor-pointer">镜头提示词</summary>
               <VideoPrompt
                 onUsePrompt={setVideoPrompt}
                 onSpecChange={({ seconds, frame }) => { setVideoSeconds(seconds); setVideoFrame(frame) }}
               />
-            </div>
+            </details>
           </div>
         )}
         {tab === 'ppt' && <WorkshopView key="ppt" kind="ppt" />}

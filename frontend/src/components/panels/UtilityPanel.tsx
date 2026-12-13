@@ -86,6 +86,7 @@ export default function UtilityPanel({ active, onChange, onClose, expanded, onTo
               }}
             >
               <tab.icon className="h-4 w-4" strokeWidth={1.8} />
+              <span className="text-xs">{tab.label}</span>
             </button>
           ))}
         </nav>
