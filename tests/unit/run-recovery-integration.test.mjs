@@ -53,7 +53,13 @@ test('both locked and normal engine paths inherit the execution deadline', () =>
 })
 
 test('pro upgrade inherits deadline and completed history rather than replaying the task', () => {
-  const line = source('engine/unified-chat.mjs').split('\n').find(line => line.includes('const proResult = await unifiedChat('))
-  assert.ok(line.includes('executionDeadlineAt: runContext?.executionDeadlineAt'))
-  assert.ok(line.includes('proModel, result.history || history'))
+  const lines = source('engine/unified-chat.mjs').split('\n')
+  const optionsAt = lines.findIndex(line => line.includes('const chatOpts = {'))
+  const proAt = lines.findIndex(line => line.includes('const proResult = await unifiedChat('))
+  assert.ok(optionsAt >= 0 && proAt > optionsAt)
+  assert.ok(lines[optionsAt + 2].includes('executionDeadlineAt: runContext?.executionDeadlineAt'))
+  assert.ok(lines[proAt].includes('proModel, result.history || history'))
+  assert.ok(lines[proAt + 1].includes('...chatOpts'))
+  assert.ok(lines[proAt + 2].includes('resumeSnapshot: null'))
+  assert.ok(lines[proAt + 2].includes('resumeToolPlan: null'))
 })

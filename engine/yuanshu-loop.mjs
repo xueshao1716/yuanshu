@@ -305,6 +305,7 @@ export async function runYuanshuToolRound({
   effects = null,
   executionContext = null,
   toolDefs = null,
+  taskStage = null,
 } = {}) {
   const schemas = toolSchemaIndex(toolDefs);
   const knownNames = toolNameList(toolDefs);
@@ -314,7 +315,7 @@ export async function runYuanshuToolRound({
   const argRetries = new Map();
   const tools = {
     getDef: exclusiveDef,
-    execute: async (name, args) => {
+    execute: async (name, args, toolContext) => {
       // 未知工具名：给出可用清单，不算失败（历史里必须以 tool 结果回应，否则协议不合法）
       if (knownNames.length && !knownNames.includes(name) && !schemas.has(name)) {
         return { text: unknownToolText(name, knownNames), isError: true };
@@ -337,7 +338,12 @@ export async function runYuanshuToolRound({
       if (!sb.ok) {
         return { text: `${sb.tag}\n${sb.note}`, isError: true, denied: true };
       }
-      const raw = await execute(name, args, { signal, ...(executionContext || {}) });
+      const dispatch = (toolName, params, context) => execute(toolName, params, { ...executionContext, ...context, signal });
+      const raw = taskStage
+        ? taskStage.isControl(name)
+          ? taskStage.control(name, args, toolContext.effectKey)
+          : await taskStage.execute(name, args, dispatch, toolContext)
+        : await execute(name, args, { signal, ...(executionContext || {}) });
       const out = raw && typeof raw === "object" ? raw : { text: String(raw || ""), isError: true };
       if ((name === "read" || name === "write" || name === "edit") && args?.path) {
         try {
@@ -366,6 +372,7 @@ export async function runYuanshuToolRound({
     effects,
     executionContext,
     replayPolicy: toolReplayPolicy,
+    taskStage,
   });
 
   const toolPlan = results.map(({ id, name, args, out, effectKey, ordinal: resultOrdinal }, ordinal) => ({
@@ -425,7 +432,7 @@ export async function runYuanshuToolRound({
         out.text = `${out?.text || text}\n[宿主纠偏] ${stuck.hint}`;
         history.push({ role: "tool", tool_call_id: id, content: wrapUntrusted(name, spill(name, out.text)) });
         for (const hint of hints) history.push({ role: "system", content: hint });
-        if (stuck.soft) continue;
+        if (stuck.soft || taskStage) continue;
         return { history, toolPlan, stop: { error: stuck.hint } };
       }
     }

@@ -1,5 +1,6 @@
 import path from 'node:path'
-import { hashArgs } from './run-effects.mjs'
+import { canonicalStepKey, hashArgs } from './run-effects.mjs'
+import { STAGE_ACCEPT, STAGE_PLAN } from './task-stage-plan.mjs'
 
 const MAX_RESUMES = 3
 const WINDOW_MS = 2 * 60 * 60_000
@@ -17,17 +18,50 @@ export function publicRecovery(policy) {
   return visible
 }
 
-function safeSnapshot(checkpoint) {
+function safeSnapshot(checkpoint, stagedPlan) {
   const snapshot = checkpoint?.historySnapshot
   // model_request = 模型生成中被打断：快照与 tool_results 同样是已配对的历史，模型调用本身无外部副作用（2026-11-17）
-  if (!['tool_results', 'model_request'].includes(checkpoint?.checkpointKind) || snapshot?.v !== 1 || !Array.isArray(snapshot.messages) || !snapshot.messages.length) return false
+  if ((!stagedPlan && !['tool_results', 'model_request'].includes(checkpoint?.checkpointKind)) || snapshot?.v !== 1 || !Array.isArray(snapshot.messages) || !snapshot.messages.length) return false
   if (!snapshot.digest || snapshot.digest !== hashArgs(snapshot.messages)) return false
   if (checkpoint.historyDigest && checkpoint.historyDigest !== snapshot.digest) return false
-  if (checkpoint.pendingSteps?.length || checkpoint.uncertainSteps?.length) return false
+  if (checkpoint.uncertainSteps?.length || !snapshot.messages.some(m => m?.role === 'user')) return false
+  if (stagedPlan) return true
+  if (checkpoint.pendingSteps?.length) return false
   if (checkpoint.toolPlan?.some(step => step.status !== 'completed')) return false
   const calls = snapshot.messages.flatMap(m => m?.tool_calls || []).map(call => call.id)
   const results = snapshot.messages.filter(m => m?.role === 'tool').map(m => m.tool_call_id)
-  return snapshot.messages.some(m => m?.role === 'user') && calls.every(id => results.includes(id)) && results.every(id => calls.includes(id))
+  return calls.every(id => results.includes(id)) && results.every(id => calls.includes(id))
+}
+
+// A tool_plan is eligible only to reconstruct results that are already
+// durable. An unrecorded or uncertain operation still needs review.
+function recoverablePlanKeys(checkpoint, stage, entries) {
+  const { historySnapshot: { messages, turn }, toolPlan } = checkpoint
+  if (!Number.isInteger(turn) || turn !== checkpoint.turn || !Array.isArray(toolPlan) || !toolPlan.length) return null
+  const last = messages.at(-1)
+  const calls = last?.role === 'assistant' ? last.tool_calls : null
+  if (!Array.isArray(calls) || calls.length !== toolPlan.length) return null
+  const earlier = messages.slice(0, -1)
+  const priorCalls = new Set(earlier.flatMap(m => m?.tool_calls || []).map(call => call.id))
+  const priorResults = new Set(earlier.filter(m => m?.role === 'tool').map(m => m.tool_call_id))
+  if ([...priorCalls].some(id => !priorResults.has(id)) || [...priorResults].some(id => !priorCalls.has(id))) return null
+  const keys = new Set()
+  for (const [index, item] of toolPlan.entries()) {
+    const call = calls[index]
+    if (item?.status !== 'pending' || item.ordinal !== index || !item.args || typeof item.args !== 'object' ||
+        !call?.id || priorCalls.has(call.id) || item.id !== call.id || item.name !== call.function?.name ||
+        item.argsHash !== hashArgs(item.args)) return null
+    try { if (hashArgs(JSON.parse(call.function.arguments)) !== item.argsHash) return null }
+    catch { return null }
+    const key = canonicalStepKey(item.name, item.args, { turn, index })
+    const entry = entries.get(key)
+    if (!entry || entry.toolName !== item.name || entry.argsHash !== item.argsHash || entry.turn !== turn || entry.ordinal !== index) return null
+    const committedControl = entry.state === 'started' && [STAGE_PLAN, STAGE_ACCEPT].includes(item.name)
+      && stage.control?.key === key && typeof stage.control.result?.isError === 'boolean'
+    if (!committedControl && (entry.state !== 'completed' || typeof entry.result?.isError !== 'boolean')) return null
+    keys.add(key)
+  }
+  return keys
 }
 
 export function recoveryBlockReason(run, { effects, scope, reserved = false, now = Date.now() }) {
@@ -39,13 +73,19 @@ export function recoveryBlockReason(run, { effects, scope, reserved = false, now
   if (run.checkpoint?.team || run.request?.workflow) return 'team_requires_review'
   if (!Number.isFinite(Date.parse(policy.deadlineAt)) || Date.parse(policy.deadlineAt) <= now) return 'deadline_reached'
   if (!Number.isInteger(policy.used) || policy.used < 0 || policy.used > MAX_RESUMES || (!reserved && policy.used >= MAX_RESUMES)) return 'limit_reached'
-  if (!safeSnapshot(run.checkpoint) || !run.request?.message) return 'checkpoint_invalid'
+  const checkpoint = run.checkpoint
+  const stage = checkpoint?.taskStages
+  const stagedPlan = checkpoint?.checkpointKind === 'tool_plan' && stage?.v === 1 && stage.runId === run.id
+    && Array.isArray(stage.stages) && !stage.blocked
+  if (!safeSnapshot(checkpoint, stagedPlan) || !run.request?.message) return 'checkpoint_invalid'
   let journal
   try { journal = effects?.inspect?.(run.id) } catch {}
   if (!journal?.ok) return 'effects_unavailable'
-  if (journal.steps.some(step => step?.state !== 'completed')) return 'effects_uncertain'
-  const complete = new Set(journal.steps.map(step => step.key))
-  if (run.checkpoint.completedSteps?.some(key => !complete.has(key))) return 'effects_unavailable'
+  const entries = new Map(journal.steps.map(step => [step.key, step]))
+  const recoverable = stagedPlan ? recoverablePlanKeys(checkpoint, stage, entries) : null
+  if (stagedPlan && !recoverable) return 'effects_uncertain'
+  if (journal.steps.some(step => step.state !== 'completed' && !recoverable?.has(step.key))) return 'effects_uncertain'
+  if (checkpoint.completedSteps?.some(key => entries.get(key)?.state !== 'completed')) return 'effects_unavailable'
   return null
 }
 

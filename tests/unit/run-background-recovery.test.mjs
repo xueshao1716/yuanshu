@@ -5,8 +5,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { createRunStore } from '../../engine/run-store.mjs'
 import { createRunEventLog } from '../../engine/run-event-log.mjs'
-import { createRunEffects, hashArgs } from '../../engine/run-effects.mjs'
+import { canonicalStepKey, createRunEffects, hashArgs } from '../../engine/run-effects.mjs'
 import { createRunManager } from '../../engine/run-manager.mjs'
+import { createRunHistorySnapshot, toolPlanFor } from '../../engine/chat-history.mjs'
 
 const tick = () => new Promise(resolve => setImmediate(resolve))
 const checkpoint = () => {
@@ -32,6 +33,54 @@ function fixture(executeChat) {
     cleanup() { manager.dispose?.(); eventLog.close(); fs.rmSync(rootDir, { recursive: true, force: true }) } }
 }
 function pause(_req, res) { emit(res, 'checkpoint', checkpoint()); emit(res, 'interrupted', { reason: 'execution_budget' }); res.end() }
+
+test('tool_end publishes the preview without replacing the committed stage evidence', async () => {
+  const key = 'write-evidence';
+  const fx = fixture((_req, res, { __runContext: { runId, effects } }) => {
+    effects.complete(runId, key, { text: 'full receipt', isError: false, taskStageEvidence: { runId, stageId: 'first', path: '输出/a.json', digest: 'file-hash' } })
+    emit(res, 'tool_end', { effectKey: key, name: 'write', output: 'short preview' })
+    res.end()
+  })
+  try {
+    const run = fx.create(); await tick()
+    assert.equal(fx.manager.readAfter(run.id, 0).find(event => event.type === 'tool_end').data.output, 'short preview')
+    assert.deepEqual(fx.effects.get(run.id, key).result, { text: 'full receipt', isError: false,
+      taskStageEvidence: { runId: run.id, stageId: 'first', path: '输出/a.json', digest: 'file-hash' } })
+  } finally { fx.cleanup() }
+})
+
+for (const [mode, expected] of [
+  ['completed', 'queued'], ['control_committed', 'queued'], ['control_uncertain', 'interrupted'],
+  ['write_uncertain', 'interrupted'], ['missing', 'interrupted'], ['changed_args', 'interrupted'],
+]) test(`staged tool_plan recovery is evidence-bound: ${mode}`, async () => {
+  const turn = 2
+  const name = mode.startsWith('control') ? 'task_stage_accept' : 'write'
+  const args = name === 'write' ? { path: '输出/a.json', content: '{}' } : { id: 'first' }
+  const key = canonicalStepKey(name, args, { turn, index: 0 })
+  const calls = [{ id: 'c1', function: { name, arguments: JSON.stringify(args) } }]
+  const historySnapshot = createRunHistorySnapshot([{ role: 'user', content: 'finish this task' }, { role: 'assistant', tool_calls: calls }], { turn })
+  const toolPlan = toolPlanFor(calls)
+  if (mode === 'changed_args') toolPlan[0].args.content = '[]'
+  const result = { text: 'stage result', isError: false }
+  let resumes = 0
+  const fx = fixture((_req, res, { __runContext: ctx }) => {
+    if (ctx.resume) { resumes++; res.end(); return }
+    ctx.saveCheckpoint({ taskStages: { v: 1, runId: ctx.runId, stages: [],
+      control: mode.startsWith('control') ? { key, result } : null } })
+    emit(res, 'checkpoint', { turn, checkpointKind: 'tool_plan', toolPlan, historySnapshot })
+    if (mode !== 'missing') ctx.effects.begin(ctx.runId, key, { toolName: name, argsHash: hashArgs(args), turn, ordinal: 0 })
+    if (mode === 'completed' || mode === 'changed_args') ctx.effects.complete(ctx.runId, key, result)
+    if (mode === 'control_uncertain') ctx.effects.markUncertain(ctx.runId, key)
+    emit(res, 'interrupted', { reason: 'execution_budget' })
+    res.end()
+  })
+  try {
+    const run = fx.create(); await tick()
+    assert.equal(fx.store.get(run.id).status, expected)
+    if (expected === 'queued') { await fx.next(); assert.equal(resumes, 1) }
+    else assert.equal(fx.scheduled.length, 0)
+  } finally { fx.cleanup() }
+})
 
 test('budget pause continues from durable checkpoint without an intermediate terminal event', async () => {
   const contexts = []

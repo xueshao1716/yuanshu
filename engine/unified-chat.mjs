@@ -85,6 +85,8 @@ import { goalPrompt } from "./goals.mjs";
 import { effectiveSandboxMode } from "./sandbox-session.mjs";
 import { resolveAuth } from "./dsh-keys.mjs";
 import { runYuanshuToolRound, attachYuanshuCodeTool, toolCallLoopKey } from "./yuanshu-loop.mjs";
+import { createTaskStageExecution } from "./task-stage-execution.mjs";
+import { taskStageToolDefs } from "./task-stage-plan.mjs";
 import { withTeamToolContext } from "./team-tool-context.mjs";
 import { readRegions, maxToolTurns, planBatchFactor, filterToolsByTier, PROTOCOL_KEEP_TOOLS } from "./brain-regions.mjs";
 import { recordUse, applyToolHeat, rankSkills } from "./usage-heat.mjs";
@@ -324,6 +326,11 @@ export async function unifiedChat(model, messages, opts = {}) {
   // 2026-10-31：母体执行身份必须在这整段里都可见——工具可能走 gateway、也可能走 tool round，
   if (process.env.YUANSHU_IDENTITY_DIAG === "1" && !globalThis.__ucDiag) { globalThis.__ucDiag = true; try { console.log(`[identity] unifiedChat 收到 executionIdentity=${opts?.executionContext?.executionIdentity ? "有" : "无"}`) } catch {} }
   // 只在某一条支路上设置会漏（真机就是这样：培养工具永远说"没身份"）。
+  const checkpoint = opts.taskStage && opts.getStageCheckpoint?.();
+  if (checkpoint?.historySnapshot) {
+    opts = { ...opts, resumeSnapshot: checkpoint.historySnapshot, resumeCheckpointKind: checkpoint.checkpointKind,
+      resumeToolPlan: checkpoint.checkpointKind === "tool_plan" ? checkpoint.toolPlan : null };
+  }
   return withToolIdentity(opts?.executionContext, () => _unifiedChatCore(model, messages, opts));
 }
 
@@ -332,6 +339,8 @@ async function _unifiedChatCore(model, messages, opts = {}) {
     throw new TypeError('unifiedChat messages must be an array of role-bearing message objects');
   }
   opts = { ...opts, executionContext: { ...opts.executionContext, model } };
+  const { taskStage } = opts;
+  const roundCallbacks = taskStage ? { onThink: opts.onThink } : opts;
   const auth = _readJsonFile(_authPath);
   const key = auth[model.provider]?.key;
   if (!key) return { error: `无 ${model.provider} 的 key` };
@@ -390,7 +399,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
     const r = composeTools(rawToolDefs, keptToolDefs, unlockKey);
     toolCatalog = r.catalog;
     unlockSig = unlockedFor(unlockKey).join(",");
-    return slimToolDefs(r.tools);
+    return slimToolDefs(taskStage ? [...r.tools, ...taskStageToolDefs] : r.tools);
   };
   let toolDefs = composeToolDefs();
   const pinToolFacts = () => {
@@ -562,6 +571,9 @@ async function _unifiedChatCore(model, messages, opts = {}) {
     turn, textRecovery: recoveryActive ? { text: continuedText } : null,
   });
   let usedModel = null; // provenance：记录实际使用的模型（Auto 路由/降级时前端可见）
+  const stagePause = (message, reason, resumeUnavailable = false) => ({
+    paused: true, pauseReason: reason, message, resumeUnavailable, history, usedModel,
+  });
   const jitInjected = new Set(); // 本会话 JIT 目录规则已注入集合（每目录一次）
   const seenCalls = new Map();
   const stuckEvents = [];
@@ -611,6 +623,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       sandboxAsk: resumeSandboxAsk,
       effects: opts.effects,
       toolDefs,
+      taskStage,
       executionContext: { ...(opts.executionContext || {}), turn: resumeTurn },
     }));
     try { opts.onCheckpoint?.({ phase: "tool_results", turn: resumeTurn, toolPlan: toolPlanFor(resumeCalls, resumed.toolPlan), ...snapshot(resumeTurn) }); } catch {}
@@ -618,9 +631,17 @@ async function _unifiedChatCore(model, messages, opts = {}) {
     turn = resumeTurn;
   }
 
+  let stageTextRetries = 0;
   while (true) {
     // 客户端已断开 → 立即停止（打断场景：前端 abort 后不再继续消耗模型调用）
-    if (opts.signal?.aborted) return { aborted: true, history, text: lastPartialAssistantText(history) };
+    if (opts.signal?.aborted) return { aborted: true, history, text: taskStage ? null : lastPartialAssistantText(history) };
+    if (taskStage?.blocker()) {
+      const reason = taskStage.reason();
+      return stagePause(taskStage.blocker(), reason, reason !== "task_stage_changed");
+    }
+    if (taskStage && !toolDefs) {
+      return stagePause("当前模型无法调用阶段验收工具，任务未完成。请选择支持工具的模型。", "task_stage_model", true);
+    }
     if (Date.now() >= continuation.deadline) { pauseReason = 'execution_budget'; break; }
     // 中途插话：只在工具结果已全部回填、下一次模型调用之前注入，不会切断 tool_call/tool_result 配对。
     // 用 system 而不是 user：快照置顶、工具轨迹落盘、压缩都以「最后一条 user」为当前任务，插话不能顶替它。
@@ -646,9 +667,13 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       pinToolFacts();
     }
     const previous = history.findLast(m => m.role === 'assistant' || m.role === 'user');
-    if (previous?.tool_calls?.some(call => CHANGE_TOOLS.has(call.function?.name))
+    if (!taskStage && previous?.tool_calls?.some(call => CHANGE_TOOLS.has(call.function?.name))
         && !history.some(m => m.role === 'system' && m.content === verificationReminder)) {
       history.push({ role: 'system', content: verificationReminder });
+    }
+    if (taskStage) {
+      history = history.filter(message => !(message.role === "system" && String(message.content).startsWith("【后台任务验收】")));
+      history.push({ role: "system", content: taskStage.prompt() });
     }
     turn++;
     outputBudget = budgetWithinWindow({ declaredMaxTokens: declaredOutputBudget, contextWindow, usedTokens: estimateHistoryTokens(history), fallback: OUTPUT_TOKEN_FALLBACK });
@@ -713,20 +738,20 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       signal: opts.signal,
       // 思考写在正文里的通道（见 openai-stream.mjs）：compat.thoughtsInContent 显式开，gemini-4 系默认开
       thoughtsInContent: compat.thoughtsInContent ?? /^gemini-4/i.test(model.id),
-      onThink: (t) => { roundStreamed = true; streamed = true; opts.onThink?.(t); },
-      onDelta: (t) => { roundStreamed = true; streamed = true; opts.onDelta?.(t); },
+      onThink: (t) => { roundStreamed = true; if (!taskStage) streamed = true; opts.onThink?.(t); },
+      onDelta: taskStage ? undefined : (t) => { roundStreamed = true; streamed = true; opts.onDelta?.(t); },
       onThinkEnd: () => { opts.onThinkEnd?.(); },
     });
     if (parsed.aborted || opts.signal?.aborted) {
       const streamedText = String(parsed.message?.content || "").trim();
-      return { aborted: true, history, text: lastPartialAssistantText(history) || streamedText, streamed };
+      return { aborted: true, history, text: taskStage ? null : lastPartialAssistantText(history) || streamedText, streamed };
     }
     if (parsed.error) {
       // 2026-11-10 P0-3：流到一半上游报错时，正文可能已经推给前端了。
       // 之前这里只返回 error，半截正文被丢掉 → 前端一闪而过、会话里一个字也不落。
       // 把已累积的正文（和 streamed 标记：前端已经收过，别再整段重推）一起交回收轮处。
       const streamedText = String(parsed.message?.content || "").trim();
-      return { error: parsed.error, text: streamedText, streamed };
+      return { error: parsed.error, text: taskStage ? null : streamedText, streamed };
     }
     if (parsed.model) usedModel = { provider: model.provider, id: parsed.model };
     opts.onModel?.(usedModel);
@@ -746,9 +771,9 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       // 没有完整调用时也不要把半截 JSON 写回 history，否则下一轮请求会再次 400。
       if (truncatedToolRetries >= MAX_TRUNCATED_TOOL_RETRIES) {
         const { text: tail } = splitAssistantPayload(msg);
-        if (tail) history.push({ role: 'assistant', content: tail });
+        if (tail && !taskStage) history.push({ role: 'assistant', content: tail });
         return { error: TRUNCATED_TOOL_ERROR, errorCode: 'output_truncated', history, usedModel,
-          text: !msg.tool_calls?.length ? (continuedText + tail) || lastPartialAssistantText(history) : lastPartialAssistantText(history), streamed };
+          text: taskStage ? null : !msg.tool_calls?.length ? (continuedText + tail) || lastPartialAssistantText(history) : lastPartialAssistantText(history), streamed };
       }
       truncatedToolRetries += 1;
       recoveryActive = true;
@@ -762,8 +787,8 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       const validCalls = toolDefs ? inspected.calls || [] : [];
       if (validCalls.length) {
         if (!roundStreamed) {
-          const streamedRound = emitRoundStream(opts, msg);
-          if (streamedRound.think || streamedRound.text) streamed = true;
+          const streamedRound = emitRoundStream(roundCallbacks, msg);
+          if (!taskStage && (streamedRound.think || streamedRound.text)) streamed = true;
         }
         history.push({ role: "assistant", content: msg.content || null, tool_calls: validCalls,
           ...(msg.anthropic_content ? { anthropic_content: msg.anthropic_content, anthropic_model: `${model.provider}/${model.id}` } : {}),
@@ -773,7 +798,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
           toolCalls: validCalls, history, execute: _executeUnifiedTool, signal: opts.signal,
           onTool: opts.onTool, onToolEnd: trackToolEnd, onNote: noteToolProgress, seenCalls, jitInjected, spill: spillIfHuge,
           stuckEvents, sandboxMode: opts.sandboxMode, sandboxWsRoot: opts.sandboxWsRoot || _cwd,
-          sandboxAsk: resumeSandboxAsk, effects: opts.effects, toolDefs,
+          sandboxAsk: resumeSandboxAsk, effects: opts.effects, toolDefs, taskStage,
           executionContext: { ...(opts.executionContext || {}), turn },
         }));
         try { opts.onCheckpoint?.({ phase: "tool_results", turn, toolPlan: toolPlanFor(validCalls, recovered.toolPlan), ...snapshot(turn) }); } catch {}
@@ -781,8 +806,8 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       } else {
         const { think, text } = splitAssistantPayload(msg);
         if (!roundStreamed && (think || text)) {
-          const streamedRound = emitRoundStream(opts, msg);
-          if (streamedRound.think || streamedRound.text) streamed = true;
+          const streamedRound = emitRoundStream(roundCallbacks, msg);
+          if (!taskStage && (streamedRound.think || streamedRound.text)) streamed = true;
         }
         if (text) {
           history.push({ role: "assistant", content: text });
@@ -805,8 +830,8 @@ async function _unifiedChatCore(model, messages, opts = {}) {
     if (tcs && tcs.length && toolDefs) {
       emptyTries = 0;
       if (!roundStreamed) {
-        const streamedRound = emitRoundStream(opts, msg); // 立刻 opts.onThink / opts.onDelta
-        if (streamedRound.think || streamedRound.text) streamed = true;
+        const streamedRound = emitRoundStream(roundCallbacks, msg);
+        if (!taskStage && (streamedRound.think || streamedRound.text)) streamed = true;
       }
       history.push({ role: "assistant", content: msg.content || null, tool_calls: tcs,
         ...(msg.anthropic_content ? { anthropic_content: msg.anthropic_content, anthropic_model: `${model.provider}/${model.id}` } : {}),
@@ -821,6 +846,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
         sandboxAsk: opts.sandboxAsk,
         effects: opts.effects,
         toolDefs,
+        taskStage,
         executionContext: { ...(opts.executionContext || {}), turn },
       }));
       try { opts.onCheckpoint?.({ phase: "tool_results", turn, toolPlan: toolPlanFor(tcs, official.toolPlan), ...snapshot(turn) }); } catch {}
@@ -833,8 +859,8 @@ async function _unifiedChatCore(model, messages, opts = {}) {
     if (scavenged.length) {
       emptyTries = 0;
       if (!roundStreamed) {
-        const streamedRound = emitRoundStream(opts, msg); // 立刻 opts.onThink / opts.onDelta
-        if (streamedRound.think || streamedRound.text) streamed = true;
+        const streamedRound = emitRoundStream(roundCallbacks, msg);
+        if (!taskStage && (streamedRound.think || streamedRound.text)) streamed = true;
       }
       const scavCalls = scavenged.map(s => ({ id: s.id, type: "function", function: { name: s.name, arguments: JSON.stringify(s.args) } }));
       history.push({ role: "assistant", content: msg.content || null, tool_calls: scavCalls,
@@ -849,6 +875,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
         sandboxAsk: opts.sandboxAsk,
         effects: opts.effects,
         toolDefs,
+        taskStage,
         executionContext: { ...(opts.executionContext || {}), turn },
       }));
       try { opts.onCheckpoint?.({ phase: "tool_results", turn, toolPlan: toolPlanFor(scavCalls, scavengedRound.toolPlan), ...snapshot(turn) }); } catch {}
@@ -858,6 +885,13 @@ async function _unifiedChatCore(model, messages, opts = {}) {
     }
     const content = String(msg.content || "").trim();
     const { think, text } = splitAssistantPayload(msg);
+    if (taskStage && !taskStage.ready()) {
+      if (stageTextRetries++ >= 2) {
+        return stagePause("执行器未收到完整阶段验收结果，已保留检查点。", "task_stage_incomplete");
+      }
+      history.push({ role: "system", content: "宿主尚未验收全部阶段。不要发送收尾正文，请按当前阶段要求调用工具。" });
+      continue;
+    }
     if (isEmptyAssistantTurn({ text, hasTools: false })) {
       emptyTries += 1;
       const emptyDiagnostic = {
@@ -874,11 +908,17 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       }
       return { empty: true, think, text: null, history, usedModel, streamed, emptyDiagnostic };
     }
+    if (taskStage) {
+      const verdict = taskStage.check();
+      if (!verdict.complete) return stagePause(verdict.message, verdict.reason);
+      return { text, history, usedModel, streamed: false };
+    }
     return { think, text: (continuedText + text) || null, history, usedModel, streamed,
       restoreStreamText: !!(restoredText && continuedText) };
   }
   // 超过轮数上限：尽量返回中间结果（不直接丢错误）。出图旁路已在跑时不要用 20 轮红字盖住图。
   const partial = lastPartialAssistantText(history);
+  if (taskStage) return toolTurnLimitResult(turn - continuation.startTurn, history, usedModel, false, null, pauseReason);
   if (opts.imageIntent) return { text: partial, partial: true, history, usedModel, streamed, truncated: true };
   return { ...toolTurnLimitResult(turn - continuation.startTurn, history, usedModel, streamed, continuedText || partial, pauseReason),
     checkpointedText: !!continuedText, restoreStreamText: !!(restoredText && continuedText) };
@@ -1730,7 +1770,8 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     clearTask(taskId, 'interrupted');
     settleTurnMemory({ sessionId: sessionId || 'new', user: emotionInput.message, assistant: text, executionIdentity: runContext?.executionIdentity, model: result.usedModel }); // 暂停态也沉淀（内容已完成）
     finishEmotion();
-    writer.push('interrupted', { reason: result.pauseReason, message: result.message, model: result.usedModel, requestedModel });
+    writer.push('interrupted', { reason: result.pauseReason, message: result.message, model: result.usedModel, requestedModel,
+      ...(result.resumeUnavailable ? { resumeUnavailable: true } : {}) });
   }
   // 2026-10-24：本轮真实 usage 累加（tok/s 与成本统计都靠它落盘）
   const turnUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -1743,6 +1784,14 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     turnUsage.total = turnUsage.input + turnUsage.output + turnUsage.cacheRead + turnUsage.cacheWrite;
   };
 
+  const sandboxMode = effectiveSandboxMode(_getAgentDir?.() || "", sessionId, { planLock: isPlanLock });
+  const taskStage = runContext?.checkpoint?.taskStages || (!skipTools && !imageIntent && !videoIntent && sandboxMode !== "read-only")
+    ? createTaskStageExecution({
+      runId: runContext?.runId, wsRoot: _cwd, effects: runContext?.effects, message,
+      restored: runContext?.checkpoint?.taskStages, legacyResume: runContext?.resume === true,
+      save: typeof runContext?.saveCheckpoint === "function" ? taskStages => runContext.saveCheckpoint({ taskStages }) : null,
+      note: text => writer.push("note", { text }),
+    }) : null;
   const chatOpts = {
     executionBudgetMs: runContext?.executionBudgetMs,
     executionDeadlineAt: runContext?.executionDeadlineAt,
@@ -1776,10 +1825,12 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     autoContinueTools: !skipTools && !imageIntent,
     imageIntent,
     videoIntent,
-    sandboxMode: effectiveSandboxMode(_getAgentDir?.() || "", sessionId, { planLock: isPlanLock }),
+    sandboxMode,
     sandboxWsRoot: _cwd,
     sandboxAsk: approvalAsk,
     effects: runContext?.effects,
+    taskStage,
+    getStageCheckpoint: () => runContext?.getCheckpoint?.() || runContext?.checkpoint,
     takeSteering: steeringTake,
     onSteer: steeringNote,
     resumeSnapshot: runContext?.resume ? runContext.checkpoint?.historySnapshot : null,
@@ -1975,7 +2026,10 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     const proModel = routeProCandidate();
     if (proModel && (proModel.provider !== chatModel.provider || proModel.id !== chatModel.id)) {
       writer.push("note", { text: `🚀 模型自报任务超纲，升级 ${proModel.provider}/${proModel.id} 重试${proMatch[1] ? `（原因：${proMatch[1].trim()}）` : ""}…` });
-      const proResult = await unifiedChat(proModel, result.history || history, { executionBudgetMs: runContext?.executionBudgetMs, executionDeadlineAt: runContext?.executionDeadlineAt, onTool: onToolStart, onToolEnd, onCheckpoint, params, signal, tools: toolDefs, sandboxMode: chatOpts.sandboxMode, sandboxWsRoot: _cwd, sandboxAsk: approvalAsk, effects: runContext?.effects, resumeSnapshot: null, resumeCheckpointKind: null, resumeToolPlan: null, executionContext: { runId: runContext?.runId, executionIdentity: runContext?.executionIdentity, sessionId: runContext?.sessionId, attempt: runContext?.attempt, onEvent: runContext?.onEvent, aibodyContext: runContext?.aibodyContext, history } });
+      const proResult = await unifiedChat(proModel, result.history || history, {
+        ...chatOpts, onDelta: undefined, onThink: undefined, onThinkEnd: undefined,
+        resumeSnapshot: null, resumeCheckpointKind: null, resumeToolPlan: null,
+      });
       if (proResult?.paused) { await finishPausedChat(proResult); return; }
       if (proResult?.text && !proResult.error) {
         const proTxt = String(proResult.text).trim();

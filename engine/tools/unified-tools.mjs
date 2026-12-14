@@ -35,9 +35,16 @@ export function protectedHit(cmd) {
  * 写操作进锁；等锁超时（另一进程正持有）如实失败，而不是无锁硬写或抛异常带崩这一轮。
  * 跨进程锁的价值就在于"宁可这次不写，也不能覆盖别人"。
  */
-async function lockedWrite(targetPath, argsPath, run) {
+async function lockedWrite(targetPath, argsPath, run, ctx) {
   try {
-    return await withFileLock(targetPath, run);
+    return await withFileLock(targetPath, async () => {
+      if (ctx?.guardedStageWrite && !ctx.guardedStageWrite(targetPath)) {
+        return { text: '文件在取得写锁前已变化，本次没有写入。', isError: true, stageWriteConflict: true };
+      }
+      const result = await run();
+      return ctx?.stageWriteSnapshot && result?.isError === false
+        ? { ...result, stageWriteSnapshot: ctx.stageWriteSnapshot() } : result;
+    });
   } catch (error) {
     if (error instanceof FileLockTimeoutError) {
       return { text: `⏳ 暂未写入 ${argsPath}：${error.message}。本次没有改动文件，稍后重试即可。`, isError: true };
@@ -852,7 +859,7 @@ export function createUnifiedToolExecutor(deps = {}) {
           }
           fs.writeFileSync(p, content, "utf8");
           return { text: `✅ 已写入 ${args?.path}（${content.length} 字符）`, isError: false };
-        });
+        }, ctx);
       }
       if (name === "edit") {
         // ① 凭据防护 + 双根白名单
@@ -887,12 +894,12 @@ export function createUnifiedToolExecutor(deps = {}) {
           // 内容变了就如实拒绝——覆盖掉别人刚写的东西是静默数据丢失，比失败更糟。
           try {
             if (fs.readFileSync(p, "utf8") !== c) {
-              return { text: `⛔ 拒绝写入：${args?.path} 在本次修改期间被外部改动过，请重新读取后再试（避免覆盖他人改动）`, isError: true };
+              return { text: `⛔ 拒绝写入：${args?.path} 在本次修改期间被外部改动过，请重新读取后再试（避免覆盖他人改动）`, isError: true, stageWriteConflict: !!ctx.guardedStageWrite };
             }
           } catch {}
           fs.writeFileSync(p, next, "utf8");
           return { text: `✅ 已修改 ${args?.path}`, isError: false };
-        });
+        }, ctx);
       }
       if (name === "web_search") {
         const r = await webSearchTool(args?.query, httpFetch);

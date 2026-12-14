@@ -25,8 +25,15 @@ export async function scheduleToolCalls({
   effects = null,
   executionContext = null,
   replayPolicy = null,
+  taskStage = null,
 } = {}) {
   const results = [];
+  if (taskStage) {
+    for (const [ordinal, call] of toolCalls.entries()) {
+      results.push(await runOne(call, { tools, onTool, onToolEnd, signal, effects, executionContext, replayPolicy, ordinal, taskStage }));
+    }
+    return results;
+  }
   let i = 0;
   const n = toolCalls.length;
   while (i < n) {
@@ -69,7 +76,7 @@ async function runParallel(seg, ctx) {
 }
 
 // ── 单个调用 ──
-async function runOne(tc, { tools, onTool, onToolEnd, signal, effects, executionContext, replayPolicy, ordinal = 0 }) {
+async function runOne(tc, { tools, onTool, onToolEnd, signal, effects, executionContext, replayPolicy, ordinal = 0, taskStage }) {
   let args = {};
   try { args = JSON.parse(tc.function?.arguments || "{}"); } catch {}
   const fnName = tc.function?.name || "";
@@ -112,6 +119,14 @@ async function runOne(tc, { tools, onTool, onToolEnd, signal, effects, execution
       return { id: tc.id, name: fnName, args, out, effectKey, ordinal: logicalOrdinal };
     }
     if (reservation.action === "blocked") {
+      const committed = taskStage?.recoverControl(effectKey);
+      if (committed) {
+        effects.complete(runId, effectKey, committed);
+        const out = { ...committed, reused: true };
+        onToolEnd?.(tc.id, fnName, args, out, toolContext);
+        return { id: tc.id, name: fnName, args, out, effectKey, ordinal: logicalOrdinal };
+      }
+      taskStage?.pauseUncertain(fnName);
       const out = {
         text: `[恢复暂停] 工具 ${fnName} 上次执行状态不确定（${reservation.reason}），未自动重试，请先确认外部状态。`,
         isError: true,
@@ -120,6 +135,13 @@ async function runOne(tc, { tools, onTool, onToolEnd, signal, effects, execution
       if (onToolEnd) onToolEnd(tc.id, fnName, args, out, toolContext);
       return { id: tc.id, name: fnName, args, out, effectKey, ordinal: logicalOrdinal };
     }
+  }
+  const blocker = taskStage?.blocker();
+  if (blocker) {
+    const out = { text: blocker, isError: true, denied: true };
+    if (effectKey) effects.complete(runId, effectKey, out);
+    onToolEnd?.(tc.id, fnName, args, out, toolContext);
+    return { id: tc.id, name: fnName, args, out, effectKey, ordinal: logicalOrdinal };
   }
   if (onTool) onTool(tc.id, fnName, args, toolContext);
   let out;
@@ -131,6 +153,8 @@ async function runOne(tc, { tools, onTool, onToolEnd, signal, effects, execution
     out = { text: `工具执行异常: ${String(error?.message || error)}`, isError: true, uncertain: true };
   }
   if (effects && runId && effectKey && !out?.uncertain) effects.complete(runId, effectKey, out);
+  if (out?.uncertain) taskStage?.pauseUncertain(fnName);
+  if (out?.denied && !out?.stageRejected) taskStage?.pauseDenied(fnName);
   if (onToolEnd) onToolEnd(tc.id, fnName, args, out, toolContext);
   return { id: tc.id, name: fnName, args, out, effectKey, ordinal: logicalOrdinal };
 }

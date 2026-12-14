@@ -41,8 +41,14 @@ test('both chat engines preserve opaque cultivation identity without adding it t
   assert.ok(session.includes('customTools.push(cultivationToolFactory('));
   assert.ok(session.split('\n').find(l=>l.includes('const FIRST_TURN_EXTRA')).includes('"cultivation"'));
   const contexts=unified.split('\n').filter(l=>l.includes('executionContext: { runId: runContext?.runId'));
-  assert.equal(contexts.length,3);
+  assert.equal(contexts.length,2);
   assert.ok(contexts.every(l=>l.includes('executionIdentity: runContext?.executionIdentity')));
+  const proStart=unified.indexOf('const proResult = await unifiedChat');
+  assert.ok(proStart>0, 'Pro fallback must invoke the unified engine');
+  const proCall=unified.slice(proStart,unified.indexOf('});',proStart));
+  assert.ok(proCall?.includes('...chatOpts'), 'Pro fallback must reuse the main execution context');
+  assert.ok(!proCall.includes('executionContext:'), 'Pro fallback must not replace the main execution context');
+  assert.ok(proCall.includes('resumeSnapshot: null'), 'Pro fallback must not replay stale history');
   assert.ok(unified.includes("const cultivationSchema = _unifiedTools.find(t => t.function?.name === 'cultivation')"));
 });
 

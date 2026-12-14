@@ -142,6 +142,7 @@ import { pickColdSession, readBudget, spendBudget, isQuietHours, withJitter } fr
 import { savePlan, listPlans, readPlan, exportPlanFile, planStats } from "./engine/scene3d.mjs";
 import { createAsk, listAsks, handleReply, quietHours, pickAsk, resolveAsk } from "./engine/router-pending.mjs";
 import { judgeRun, describeVerdict, checkAuditedRunCompletion } from "./engine/delivery-gate.mjs";
+import { checkTaskStageCompletion } from "./engine/task-stage-execution.mjs";
 import { runWithInitiator, DEFAULT_RULES } from "./engine/tools/initiator.mjs";
 import { getTeamToolContext } from "./engine/team-tool-context.mjs";
 import { createPolicyProvider, readPolicy, writePolicy, rollbackPolicy } from "./engine/tools/policy-store.mjs";
@@ -231,6 +232,8 @@ import { createRunManager } from "./engine/run-manager.mjs";
 import { createRestartGuard, RESTART_BATCH, RESTART_STAGGER_MS } from "./engine/restart-guard.mjs";
 import { isMotherExecutionCandidate } from "./engine/run-execution-identity.mjs";
 import { createRunEffects } from "./engine/run-effects.mjs";
+import { taskStageRequirements } from "./engine/task-stage-plan.mjs";
+import { effectiveSandboxMode } from "./engine/sandbox-session.mjs";
 import { createRunApi } from "./engine/run-api.mjs";
 import { deriveRunTitle } from "./engine/run-title.mjs";
 import { readGeneralTeamDeliveries } from "./engine/team-general-delivery.mjs";
@@ -2618,8 +2621,14 @@ async function handleChat(req, res, body) {
   // 恢复任务必须走带 effects ledger 的统一工具循环；SDK agent 无法在
   // 内置 write/edit/bash 执行前可靠拦截，因此不能让恢复请求盲目重放。
   const forceResumeUnified = body.__runContext?.resume === true;
-  const useAgent = piSdkAvailable && !!defaultModel && engineDecision.lead === "pi" && !forceResumeUnified;
-  const observedEngine = forceResumeUnified ? "yuanshu" : engineDecision.lead === "dsh" ? "dsh" : useAgent ? "pi" : defaultModel ? "yuanshu" : "pi";
+  const useStagedUnified = !forceResumeUnified && !body.workflow && body.__runContext?.effects
+    && typeof body.__runContext.saveCheckpoint === "function"
+    && effectiveSandboxMode(getAgentDir(), sessionId, { planLock: !!entry.planPending }) !== "read-only"
+    && !(directMediaMode(WS_ROOT) && detectMediaIntents(message).some(intent => ["image", "video"].includes(intent.type)))
+    && !!taskStageRequirements(message, CONFIG.cwd);
+  const forceUnified = forceResumeUnified || useStagedUnified;
+  const useAgent = piSdkAvailable && !!defaultModel && engineDecision.lead === "pi" && !forceUnified;
+  const observedEngine = forceUnified ? "yuanshu" : engineDecision.lead === "dsh" ? "dsh" : useAgent ? "pi" : defaultModel ? "yuanshu" : "pi";
   // 在主聊天 SSE 外层接入 AIBody：同一条流观察计划、工具、子任务、记忆与产物，
   // 结束时自动持久化本轮状态；不会改变 SSE 内容或背压行为。
   const aibodyTurn = aibodyHost.attach({
@@ -2889,13 +2898,13 @@ async function handleChat(req, res, body) {
       generateImage, generateVideo, saveArtifact, invalidate: invalidateSessionCache });
     return;
   }
-  try { sseWrite(res, "engine_selected", { engine: observedEngine, reason: forceResumeUnified ? "恢复任务使用元枢循环，承接已保存的步骤。" : ({ primary: "使用系统配置的主引擎。", force: "启动配置指定使用元枢引擎。", "non-native": "当前模型通道由元枢自建循环承接。", "cannot-lead": "配置主引擎无法承担此任务，由可执行的引擎接替。" }[engineDecision.reason] || "使用本轮可用的执行通道。") }); } catch {}
+  try { sseWrite(res, "engine_selected", { engine: observedEngine, reason: forceResumeUnified ? "恢复任务使用元枢循环，承接已保存的步骤。" : useStagedUnified ? "后台任务使用元枢循环记录阶段和验收结果。" : ({ primary: "使用系统配置的主引擎。", force: "启动配置指定使用元枢引擎。", "non-native": "当前模型通道由元枢自建循环承接。", "cannot-lead": "配置主引擎无法承担此任务，由可执行的引擎接替。" }[engineDecision.reason] || "使用本轮可用的执行通道。") }); } catch {}
   // 跨轮目标：本轮推进一轮（闸门在 advanceGoalTurn 里：到顶/重放/revision 不匹配一律不放行）。
   // 必须在分支之前认领，这样 pi 与 yuanshu 两条路径看到的是同一个轮号。
   const goalTurn = advanceGoalTurn(CONFIG.cwd);
   // 本轮开始前的会话文件大小：收尾结算时按这个偏移切片，只认本轮新追加的助手回复
   let sessionBytesBefore = (() => { try { return fs.statSync(entry.sm.sessionFile).size; } catch { return 0; } })();
-  if (forceResumeUnified || engineDecision.lead === "dsh" || (defaultModel && !useAgent)) {
+  if (forceUnified || engineDecision.lead === "dsh" || (defaultModel && !useAgent)) {
     const hb2 = startSseHeartbeat(res);
     // 2026-10-23：聊天执行脱钩（YUANSHU_DETACH_CHAT=0 可回退到"断开即取消"）
     const detachChat = process.env.YUANSHU_DETACH_CHAT !== "0";
@@ -2930,8 +2939,8 @@ async function handleChat(req, res, body) {
     currentTurnProfile = turnProfile;
     currentTurnRes = res;
     try {
-      try { sseWrite(res, "note", { text: leadNote(engineDecision) }); } catch {}
-      if (engineDecision.lead === "dsh" && !forceResumeUnified) {
+      if (!forceUnified) try { sseWrite(res, "note", { text: leadNote(engineDecision) }); } catch {}
+      if (engineDecision.lead === "dsh" && !forceUnified) {
         await handleDshChat(res, entry, message, sessionId || findKeyByEntry(entry), abortCtrl.signal, { cwd: CONFIG.cwd });
       } else {
         await refreshCultivationContext();
@@ -2957,7 +2966,7 @@ async function handleChat(req, res, body) {
       // 记忆结算：放在 res.end() 之后，不拖慢客户端收尾。
       // dsh 按引擎目录声明的边界（「不接记忆 / 出图 / 规划主循环」）跳过；
       // 被新请求顶掉的轮次也跳过——那时按偏移切片会切到新轮次的回复，属于错误归因。
-      const ranUnifiedLoop = !(engineDecision.lead === "dsh" && !forceResumeUnified);
+      const ranUnifiedLoop = !(engineDecision.lead === "dsh" && !forceUnified);
       if (ranUnifiedLoop && entry.gen === thisGen) {
         await settleTurnMemory({ wsRoot: CONFIG.cwd, entry, message, sessionId, bytesBefore: sessionBytesBefore });
       }
@@ -4231,7 +4240,9 @@ const runManager = createRunManager({
   instanceId: RUN_INSTANCE_ID,
   effects: runEffects,
   workspaceScope: () => CONFIG.cwd,
-  checkRunDelivery: run => checkAuditedRunCompletion(auditGate.tail(4000), run.id),
+  checkRunDelivery: run => checkTaskStageCompletion({
+    runId: run.id, wsRoot: CONFIG.cwd, effects: runEffects, state: run.checkpoint?.taskStages,
+  }) ?? checkAuditedRunCompletion(auditGate.tail(4000), run.id),
   onRunFinished: run => {
     try { const d = checkDelivery({ runId: run?.id || "" }); if (d.verdict !== "GREEN") console.log(`[deliver] ${run?.id?.slice(0, 8)} ${d.verdict}：${d.summary}`.slice(0, 220)) } catch {}
     // 2026-10-31：她说要"做完自动推到手机/微信"——之前只发应用内，微信收不到，这次补上。

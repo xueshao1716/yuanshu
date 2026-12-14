@@ -146,7 +146,11 @@ export function createRunManager({ store, eventLog, executeChat, instanceId, onS
           })
         } else if (type === 'tool_end' || type === 'tool_finished') {
           if (data.uncertain) effects.markUncertain(run.id, data.effectKey, 'tool_reported_uncertain')
-          else effects.complete(run.id, data.effectKey, { text: data.output || '', isError: data.isError === true })
+          // The unified scheduler commits full host evidence before it emits
+          // this event. The public output is only a truncated UI preview.
+          else if (effects.get?.(run.id, data.effectKey)?.state !== 'completed') {
+            effects.complete(run.id, data.effectKey, { text: data.output || '', isError: data.isError === true })
+          }
         }
       } catch {}
     }
@@ -184,6 +188,7 @@ export function createRunManager({ store, eventLog, executeChat, instanceId, onS
       effects,
       completedSteps: typeof effects?.list === 'function' ? effects.list(run.id).filter(step => step.state === 'completed').map(step => step.key) : [],
       uncertainSteps: typeof effects?.list === 'function' ? effects.list(run.id).filter(step => step.state === 'uncertain').map(step => step.key) : [],
+      getCheckpoint() { return runContext.checkpoint },
       saveCheckpoint(patch = {}) {
         const updated = store.saveCheckpoint(run.id, patch)
         runContext.checkpoint = updated.checkpoint
@@ -246,7 +251,7 @@ export function createRunManager({ store, eventLog, executeChat, instanceId, onS
       ...(status === 'stopped' ? { stoppedAt: new Date().toISOString() } : {}),
       ...(status === 'interrupted' ? { interruptedAt: new Date().toISOString(), error: null,
         pauseReason: data.reason || 'interrupted', pauseMessage: data.message || null,
-        resumeAvailable: !!current.checkpoint?.historySnapshot } : {}),
+        resumeAvailable: data.resumeUnavailable !== true && !!current.checkpoint?.historySnapshot } : {}),
       ...(status === 'failed' ? { resumeAvailable: current.resumeAvailable === true || resumableFailure } : {}),
       ...(['failed', 'stopped'].includes(status) && !gateBlocked && (current.checkpoint?.team?.launchId || current.checkpoint?.team?.general) ? { resumeAvailable: true } : {}),
       ...(gateBlocked ? { resumeAvailable: false } : {}),
@@ -306,7 +311,10 @@ export function createRunManager({ store, eventLog, executeChat, instanceId, onS
         try { onSessionUpdated?.({ run: committed || running }) } catch {}
         append(committed || running, 'session_updated', { sessionId: running.sessionId })
         const delivery = checkRunDelivery?.(committed || running)
-        if (delivery?.complete === false) {
+        if (delivery?.complete === false && delivery.reason?.startsWith('task_stage_')) {
+          finish(running.id, 'interrupted', { reason: delivery.reason, message: delivery.message,
+            resumeUnavailable: delivery.reason !== 'task_stage_changed' && delivery.reason !== 'task_stage_incomplete' })
+        } else if (delivery?.complete === false) {
           finish(running.id, 'failed', { reason: 'delivery_unverified', message: delivery.message || '文件改动尚未验证，任务未完成。' })
         } else {
           finish(running.id, 'completed', {})

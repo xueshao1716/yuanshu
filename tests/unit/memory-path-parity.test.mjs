@@ -39,7 +39,7 @@ describe("记忆结算只应有一份实现", () => {
 
 describe("两个分支都要结算", () => {
   test("unified/dsh 早返回分支在 finally 里结算", () => {
-    const start = server.indexOf('if (forceResumeUnified || engineDecision.lead === "dsh"');
+    const start = server.indexOf('if (forceUnified || engineDecision.lead === "dsh"');
     assert.ok(start > 0, "找不到早返回分支");
     const end = server.indexOf("\n    return;", start);
     assert.ok(end > start, "找不到早返回分支的 return");
