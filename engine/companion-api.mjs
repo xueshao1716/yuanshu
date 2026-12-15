@@ -1,20 +1,24 @@
 /** Auth is enforced by the server route registry before these handlers run. */
-export function createCompanionRoutes({ exists, facts, store, decisions, json, readBody, nudge = null }) {
+export function createCompanionRoutes({ exists, facts, store, decisions, json, readBody, nudge = null, withCache = null }) {
   const valid = id => typeof id === 'string' && /^[\w-]{1,160}$/.test(id) && exists(id);
   const missing = res => json(res, 404, { error: '会话不存在' });
+  const factsHandler = async (res, _req, url) => {
+    const id = url.searchParams.get('sessionId');
+    if (!valid(id)) return missing(res);
+    // 有人在前台轮询 = 用户在。先记账，再把"这次隔了多久"带回去（只带这一次）
+    let awayMs = 0;
+    try {
+      const seen = store.touchSeen?.();
+      if (seen?.gapMs >= 45 * 60 * 1000) awayMs = seen.gapMs;
+    } catch { /* 记账失败不影响读数 */ }
+    const payload = await facts.read(id);
+    return json(res, 200, awayMs ? { ...payload, awayMs } : payload);
+  };
+  const factsRoute = withCache
+    ? ['GET', '/api/companion/facts', withCache(300000, 'companion-facts', factsHandler, { bypass: (_req, url) => url.searchParams.has('bypass') })]
+    : ['GET', '/api/companion/facts', factsHandler];
   return [
-    ['GET', '/api/companion/facts', async (res, _req, url) => {
-      const id = url.searchParams.get('sessionId');
-      if (!valid(id)) return missing(res);
-      // 有人在前台轮询 = 用户在。先记账，再把"这次隔了多久"带回去（只带这一次）
-      let awayMs = 0;
-      try {
-        const seen = store.touchSeen?.();
-        if (seen?.gapMs >= 45 * 60 * 1000) awayMs = seen.gapMs;
-      } catch { /* 记账失败不影响读数 */ }
-      const payload = await facts.read(id);
-      return json(res, 200, awayMs ? { ...payload, awayMs } : payload);
-    }],
+    factsRoute,
     // 手动触发一次"久不互动"推送（force=1 时无视冷却，便于验证通道）
     ['POST', '/api/companion/nudge', async (res, req) => {
       const body = await readBody(req, 0.016).catch(() => ({}));
