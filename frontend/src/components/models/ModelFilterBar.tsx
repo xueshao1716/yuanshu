@@ -9,10 +9,13 @@ export type ModelFilterBarProps = {
   facets: ModelFacets
   freeFirst: boolean
   switching: boolean
+  providers: { name: string; count: number }[]
+  provider: string
   onTypeChange: (type: ModelTypeFilter) => void
   onQueryChange: (query: string) => void
   onFacetChange: (facet: keyof ModelFacets) => void
   onFreeFirstChange: (enabled: boolean) => void
+  onProviderChange: (provider: string) => void
 }
 
 export default function ModelFilterBar({
@@ -21,10 +24,13 @@ export default function ModelFilterBar({
   facets,
   freeFirst,
   switching,
+  providers,
+  provider,
   onTypeChange,
   onQueryChange,
   onFacetChange,
   onFreeFirstChange,
+  onProviderChange,
 }: ModelFilterBarProps) {
   return (
     <section className="panel !p-3 mb-4" aria-label="筛选模型">
@@ -37,6 +43,20 @@ export default function ModelFilterBar({
             </button>
           ))}
         </div>
+
+        {providers.length > 1 && <div className="flex gap-1.5 flex-wrap items-center" aria-label="服务商筛选">
+          <span className="text-[12px] text-pi-dim2 mr-0.5">服务商</span>
+          <button onClick={() => onProviderChange('all')} aria-pressed={provider === 'all'}
+            className={`min-h-11 text-sm px-2.5 py-1.5 rounded-pi-pill border transition-colors ${provider === 'all' ? 'bg-pi-accent/15 border-pi-accent/40 text-pi-accent font-medium' : 'border-pi-border text-pi-dim hover:text-pi-text hover:border-pi-border-hi'}`}>
+            全部
+          </button>
+          {providers.map(p => (
+            <button key={p.name} onClick={() => onProviderChange(p.name)} aria-pressed={provider === p.name}
+              className={`min-h-11 text-sm px-2.5 py-1.5 rounded-pi-pill border transition-colors ${provider === p.name ? 'bg-pi-accent/15 border-pi-accent/40 text-pi-accent font-medium' : 'border-pi-border text-pi-dim hover:text-pi-text hover:border-pi-border-hi'}`}>
+              {p.name} <span className="opacity-60">{p.count}</span>
+            </button>
+          ))}
+        </div>}
 
         <div className="relative min-w-0">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-pi-dim2 pointer-events-none" />

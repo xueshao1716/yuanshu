@@ -8,6 +8,7 @@ import { KeysApi, type ModelDefaults } from '../../api'
 import type { Model } from '../../types'
 import { effectiveCapabilities } from '../../../../shared/model-capabilities.mjs'
 import { toast } from '../shell/Toast'
+import ModelPicker from './ModelPicker'
 
 const keyOf = (m: Model) => `${m.provider}/${m.id}`
 const fmtTokens = (n: number) => n >= 1e8 ? `${+(n / 1e8).toFixed(2)} 亿` : n >= 1e4 ? `${+(n / 1e4).toFixed(1)} 万` : String(n)
@@ -37,6 +38,11 @@ export default function ModelDefaultsCard({ models }: { models: Model[] }) {
 
   if (!d) return null
   const fb = d.fallbacks
+  const pickerOptions = textModels.map(m => ({ value: keyOf(m), label: `${m.name} · ${m.provider}`, hint: keyOf(m) }))
+  const defaultOptions = pickerOptions.some(o => o.value === d.defaultModel)
+    ? pickerOptions
+    : [{ value: d.defaultModel, label: label(d.defaultModel), hint: '不在当前模型列表' }, ...pickerOptions]
+  const fallbackOptions = textModels.filter(m => !fb.includes(keyOf(m))).map(m => ({ value: keyOf(m), label: `${m.name} · ${m.provider}`, hint: keyOf(m) }))
   const move = (i: number, dir: -1 | 1) => {
     const next = [...fb]; const j = i + dir
     if (j < 0 || j >= next.length) return
@@ -52,16 +58,14 @@ export default function ModelDefaultsCard({ models }: { models: Model[] }) {
       <div className="space-y-1.5">
         <div className="text-[13px] text-pi-text">默认模型</div>
         <p className="text-[12px] text-pi-dim2">新会话和后台任务（定时任务、复盘、子代理）默认用它；会话里手动切过的以会话为准。</p>
-        <select
-          aria-label="默认模型"
+        <ModelPicker
+          ariaLabel="默认模型"
           disabled={busy}
+          options={defaultOptions}
           value={d.defaultModel}
-          onChange={e => void save({ defaultModel: e.target.value }, '默认模型已更换，立即生效')}
-          className="w-full sm:w-96 px-2 py-1.5 rounded bg-pi-bg border border-pi-border text-pi-text text-[13px]"
-        >
-          {!textModels.some(m => keyOf(m) === d.defaultModel) && <option value={d.defaultModel}>{label(d.defaultModel)}</option>}
-          {textModels.map(m => <option key={keyOf(m)} value={keyOf(m)}>{m.name} · {m.provider}</option>)}
-        </select>
+          placeholder="选择默认模型…"
+          onChange={v => { if (v !== d.defaultModel) void save({ defaultModel: v }, '默认模型已更换，立即生效') }}
+        />
       </div>
 
       <div className="space-y-1.5">
@@ -81,11 +85,14 @@ export default function ModelDefaultsCard({ models }: { models: Model[] }) {
         </ol>
         {fb.length < 10 && (
           <div className="flex items-center gap-2">
-            <select aria-label="添加兜底模型" value={adding} onChange={e => setAdding(e.target.value)}
-              className="w-full sm:w-96 px-2 py-1.5 rounded bg-pi-bg border border-pi-border text-pi-text text-[13px]">
-              <option value="">选择要加入的模型…</option>
-              {textModels.filter(m => !fb.includes(keyOf(m))).map(m => <option key={keyOf(m)} value={keyOf(m)}>{m.name} · {m.provider}</option>)}
-            </select>
+            <ModelPicker
+              ariaLabel="添加兜底模型"
+              disabled={busy}
+              options={fallbackOptions}
+              value={adding}
+              placeholder="搜索要加入兜底的模型…"
+              onChange={setAdding}
+            />
             <button className="btn-tool flex items-center gap-1" disabled={busy || !adding}
               onClick={() => { const k = adding; setAdding(''); void save({ fallbacks: [...fb, k] }, '已加入兜底') }}>
               <Plus className="w-3.5 h-3.5" />加入

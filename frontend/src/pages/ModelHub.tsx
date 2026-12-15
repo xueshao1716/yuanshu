@@ -59,6 +59,7 @@ export default function ModelHub() {
   const [filter, setFilter] = useState<ModelTypeFilter>('all')
   const [query, setQuery] = useState('')
   const [facets, setFacets] = useState<ModelFacets>({ free: false, reasoning: false, vision: false })
+  const [provider, setProvider] = useState('all')
   const [freeFirst, setFreeFirst] = useState(true)
   const [switching, setSwitching] = useState('')
   const [verifying, setVerifying] = useState('')
@@ -75,8 +76,13 @@ export default function ModelHub() {
     if (facets.free && !isFree(model)) return false
     if (facets.reasoning && !model.reasoning) return false
     if (facets.vision && !model.vision && model.capabilities?.vision !== true) return false
+    if (provider !== 'all' && model.provider !== provider) return false
     return true
   })
+  const providerCounts = Object.entries(models.reduce<Record<string, number>>((acc, m) => {
+    acc[m.provider] = (acc[m.provider] || 0) + 1
+    return acc
+  }, {})).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
   const visibleModels = freeFirst
     ? [...filteredModels].sort((a, b) => Number(isFree(b)) - Number(isFree(a)))
     : [...filteredModels]
@@ -88,7 +94,7 @@ export default function ModelHub() {
   const providers = stats?.providers || []
   const totalCost = providers.reduce((sum, provider) => sum + (provider.cost || 0), 0)
   const totalMessages = providers.reduce((sum, provider) => sum + (provider.messages || 0), 0)
-  const filtering = Boolean(keyword || facets.free || facets.reasoning || facets.vision || filter !== 'all')
+  const filtering = Boolean(keyword || facets.free || facets.reasoning || facets.vision || filter !== 'all' || provider !== 'all')
 
   const useModel = async (model: Model) => {
     if (operationLock.current) return
@@ -118,6 +124,7 @@ export default function ModelHub() {
     setQuery('')
     setFacets({ free: false, reasoning: false, vision: false })
     setFilter('all')
+    setProvider('all')
   }
 
   return (
@@ -128,9 +135,16 @@ export default function ModelHub() {
           meta={`${models.length} 个模型 · ${freeCount} 免费 · 工作空间 ${cwd ? cwd.split(/[\\/]/).pop() : '—'}`}
         />
 
+        <nav aria-label="页面分区" className="flex flex-wrap items-center gap-1.5 mb-4">
+          <span className="text-[12px] text-pi-dim2 mr-1">跳到</span>
+          {([['models-list', '模型列表'], ['model-defaults', '默认设置'], ['model-channels', '服务商通道'], ['model-usage', '用量统计']] as const).map(([id, label]) => (
+            <button key={id} type="button" className="btn-tool touch-hit text-xs" onClick={() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>{label}</button>
+          ))}
+        </nav>
+
         <ActiveModelHero currentModel={currentModel} model={activeModel} />
-        <ModelDefaultsCard models={models} />
-        <ModelChannels />
+        <div id="model-defaults"><ModelDefaultsCard models={models} /></div>
+        <div id="model-channels"><ModelChannels /></div>
         {error && <p role="alert" className="text-sm text-pi-danger mb-4">{error}</p>}
         <p className="text-sm text-pi-dim mb-4">目录不代表可调用。点击「验证文本」会发起一次真实短文本请求，可能产生少量费用；不会验证工具、视觉或生成媒体。</p>
 
@@ -140,13 +154,16 @@ export default function ModelHub() {
           facets={facets}
           freeFirst={freeFirst}
           switching={Boolean(switching)}
+          providers={providerCounts}
+          provider={provider}
           onTypeChange={setFilter}
           onQueryChange={setQuery}
           onFacetChange={facet => setFacets(current => ({ ...current, [facet]: !current[facet] }))}
           onFreeFirstChange={setFreeFirst}
+          onProviderChange={setProvider}
         />
 
-        <section data-slot="model-results" aria-label="模型结果">
+        <section id="models-list" data-slot="model-results" aria-label="模型结果">
           <div className="flex items-center justify-between gap-3 mb-3 text-[12px] text-pi-dim2">
             <span>{filtering ? `筛出 ${visibleModels.length} / ${models.length} 个模型` : `${models.length} 个已配置模型`}</span>
             <span>点击卡片按钮即可切换</span>
@@ -163,7 +180,7 @@ export default function ModelHub() {
           </div>
         </section>
 
-        <details className="panel !p-0 overflow-hidden mb-6">
+        <details id="model-usage" className="panel !p-0 overflow-hidden mb-6">
           <summary className="px-4 py-3 cursor-pointer select-none flex items-center justify-between gap-3">
             <span className="text-[13px] font-semibold text-pi-text">用量统计</span>
             <span className="text-[11px] text-pi-dim2 font-normal">每 60s 刷新 · 点击展开</span>
