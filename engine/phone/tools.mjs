@@ -57,7 +57,7 @@ export const CAP_LABEL = {
 
 const ACTIONS = ["status", ...Object.keys(ACTION_CAP)];
 
-export const PHONE_DESCRIPTION = "控制用户的安卓手机（需手机上开着元枢 App）。先 status 看在线设备和已开的能力；能力由用户在 App「手机控制」里逐项打开，没开的别硬试，告诉用户去开。"
+export const PHONE_DESCRIPTION = "控制用户的安卓手机（需手机上开着元枢 App）。**只在用户明确要求用手机（「手机上」「用手机」「手机里」「手机 App」）时才用这个工具**；用户只说「打开 XX」「看看这个页面」「搜一下」且没提手机时，默认指这台电脑，不要在手机上操作（用 read_url 或电脑浏览器/桌面）。先 status 看在线设备和已开的能力；能力由用户在 App「手机控制」里逐项打开，没开的别硬试，告诉用户去开。"
   + "直接读数据（快，不碰屏幕，优先用）：battery（电量/充电，不需要开关）、device_info（网络/存储/前台应用，不需要开关）、sms_list{limit?,query?,number?}（最近短信，需「读短信」）。读短信、查电量别去开应用读屏。"
   + `系统能力：open_url{url，也支持 intent: 链接}、open_settings{page:${Object.keys(SETTINGS_PAGES).join("|")}}`
   + "（直接打开系统设置的某一页）、navigate{destination,mode?:drive|transit|walk|ride}（高德/百度/系统地图导航）、open_app{app 名称或包名}、list_apps、clipboard_get/clipboard_set{text}、notifications（最近通知，带 key 和 canReply）、notif_reply{key,text}（用通知自带的「回复」直接回消息：微信、短信、QQ 等有未读通知时最快，不用开应用、不碰屏幕；手机上会弹确认）、location、calendar_list{days}、calendar_add{title,start,end?,location?,notes?}（时间用 ISO 8601）、alarm_set{time:'HH:MM',label?}、timer_set{seconds,label?}、contacts_search{query}、call{number}、sms{number,text}（打电话/发短信会在手机上弹确认，用户点了才执行）、sms_draft{number?,text}（打开短信应用把内容填好，用户自己点发送；只是想帮用户起草、或没开「发短信」时用它）。"
