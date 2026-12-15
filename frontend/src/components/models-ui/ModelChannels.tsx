@@ -4,6 +4,7 @@ import { Plus, KeyRound } from 'lucide-react'
 import { KeysApi } from '../../api'
 import { useApp } from '../../store'
 import ModelConnectionForm from '../models/ModelConnectionForm'
+import ProviderModelsPanel from '../models/ProviderModelsPanel'
 import MediaObservations from '../models/MediaObservations'
 import type { ConnectionProvider } from '../models/ModelConnectionForm'
 
@@ -12,6 +13,7 @@ export default function ModelChannels() {
   const [providers, setProviders] = useState<ConnectionProvider[]>([])
   const [loading, setLoading] = useState(true)
   const [editing, setEditing] = useState<ConnectionProvider | 'new' | null>(null)
+  const [managing, setManaging] = useState('')
   const [confirming, setConfirming] = useState<string | null>(null)
   const [busy, setBusy] = useState('')
   const lock = useRef(false)
@@ -28,6 +30,10 @@ export default function ModelChannels() {
     setEditing(null); setMessage(text); setError('')
     await load()
     try { await refreshModels() } catch { setError('配置已保存，但模型列表刷新失败，请刷新页面') }
+  }
+  const refreshAfterVerify = async () => {
+    try { await load() } catch {}
+    try { await refreshModels() } catch {}
   }
   const operate = async (provider: string, remove = false) => {
     if (lock.current) return
@@ -55,17 +61,24 @@ export default function ModelChannels() {
       {loading ? <p role="status" className="py-4 text-sm text-pi-dim">正在读取服务商…</p> : !providers.length ?
         <p className="py-4 text-sm text-pi-dim">尚未配置服务商，点击「添加 API」开始。</p> :
         <ul className="divide-y divide-pi-border-soft">
-          {providers.map(p => <li key={p.provider} className="py-3 flex flex-col sm:flex-row sm:items-center gap-2">
+          {providers.map(p => <li key={p.provider} className="py-3">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
             <div className="min-w-0 flex-1">
               <h3 className="font-medium text-sm text-pi-text break-all">{p.provider}</h3>
               <p className="text-sm text-pi-dim break-all">{p.modelCount} 个已配置 · {p.hasKey ? '密钥已保存' : '缺少密钥'} · {p.api === 'anthropic-messages' ? 'Messages' : 'OpenAI Chat'}</p>
               <p className="text-sm text-pi-dim truncate" title={p.baseUrl}>{p.baseUrl || '专用服务商接口'}</p>
             </div>
             <div className="flex gap-1 flex-wrap">
+              <button className="btn-tool touch-hit text-sm" aria-expanded={managing === p.provider}
+                disabled={Boolean(busy || editing)} onClick={() => { setManaging(m => m === p.provider ? '' : p.provider); setError(''); setMessage('') }}>
+                {managing === p.provider ? '收起模型' : '管理模型'}
+              </button>
               <button className="btn-tool touch-hit text-sm" disabled={Boolean(busy || editing)} onClick={() => void operate(p.provider)}>{busy === p.provider ? '处理中…' : '重新发现'}</button>
               <button className="btn-tool touch-hit text-sm" disabled={Boolean(busy || editing)} onClick={() => { setEditing(p); setError(''); setMessage('') }}>编辑</button>
               <button className="btn-tool touch-hit text-sm hover:!text-pi-danger" aria-label={`移除 ${p.provider}`} disabled={Boolean(busy || editing)} onClick={() => setConfirming(p.provider)}>移除</button>
             </div>
+            </div>
+            {managing === p.provider && <ProviderModelsPanel provider={p} onSaved={saved} onRefresh={refreshAfterVerify} onClose={() => setManaging('')} />}
           </li>)}
         </ul>}
       <MediaObservations />

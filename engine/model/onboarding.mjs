@@ -126,5 +126,61 @@ export function createModelOnboarding({ read, write, authPath, modelsPath, refre
       return json(res, 200, result);
     } catch (e) { return failure(res, e); }
   }
-  return { add, preview, verify };
+
+  // 2026-12-15：服务商模型管理——读取该服务商当前目录（不保存），供 UI 勾选。
+  async function catalog(res, body) {
+    try {
+      const s = settings({ provider: body?.provider });
+      const models = await discover(s);
+      const configured = (read(modelsPath)[s.provider]?.models || []).map(m => m.id);
+      const LIMIT = 500;
+      return json(res, 200, {
+        ok: true, provider: s.provider, api: s.api,
+        baseUrl: models[0]?.baseUrl || s.baseUrl,
+        configured,
+        models: models.slice(0, LIMIT).map(m => ({ id: m.id, name: m.name || m.id })),
+        modelCount: models.length,
+        ...(models.length > LIMIT ? { truncated: models.length - LIMIT } : {}),
+      });
+    } catch (e) { return failure(res, e); }
+  }
+
+  // 2026-12-15：保存选择——保留 modelIds，移除其余；新勾选的从服务商目录补回。
+  async function select(res, body) {
+    let saved = false;
+    try {
+      const provider = typeof body?.provider === 'string' ? body.provider.trim() : '';
+      if (!/^[a-zA-Z0-9_-]{1,100}$/.test(provider)) throw invalid('服务商名称不合法');
+      const rawIds = body?.modelIds;
+      if (!Array.isArray(rawIds) || rawIds.length > 500 || rawIds.some(id => typeof id !== 'string' || !id.trim() || id.length > 512)) throw invalid('模型 ID 必须是非空文本列表，最多 500 项');
+      const ids = [...new Set(rawIds.map(id => id.trim()))];
+      if (!ids.length) throw invalid('至少保留一个模型；想整家移除请用「移除」');
+      const auth = read(authPath)[provider], store = read(modelsPath), cfg = store[provider];
+      if (!auth?.key || !cfg) throw invalid('服务商不存在或缺少密钥，请先保存接入配置');
+      const existing = new Map((cfg.models || []).map(m => [m.id, m]));
+      const missing = ids.filter(id => !existing.has(id));
+      let fromCatalog = new Map();
+      if (missing.length) {
+        const s = settings({ provider });
+        const catalogModels = await discover(s);
+        fromCatalog = new Map(catalogModels.map(m => [m.id, m]));
+        const unknown = missing.filter(id => !fromCatalog.has(id));
+        if (unknown.length) throw invalid(`服务商目录里没有这些模型：${unknown.slice(0, 5).join('、')}${unknown.length > 5 ? ' 等' : ''}`);
+      }
+      // CAS：探测可能耗时，期间配置被改过就不覆盖
+      const currentAuth = read(authPath)[provider], currentCfg = read(modelsPath)[provider];
+      if (!same(currentAuth, auth) || !same(currentCfg, cfg)) throw invalid('配置在选择期间已变更，请刷新后重试');
+      const models = ids.map(id => existing.get(id) || fromCatalog.get(id));
+      store[provider] = { ...cfg, models, managedCatalog: true, checkedAt: new Date().toISOString() };
+      persist(modelsPath, store);
+      saved = true;
+      await refresh();
+      return json(res, 200, { ok: true, saved: true, provider, modelCount: models.length, models: models.map(m => m.id) });
+    } catch (e) {
+      if (saved) return json(res, 200, { ok: true, saved: true, warning: '配置已保存，但运行列表刷新失败，请刷新页面或重启服务后重试' });
+      return failure(res, e);
+    }
+  }
+
+  return { add, preview, verify, catalog, select };
 }

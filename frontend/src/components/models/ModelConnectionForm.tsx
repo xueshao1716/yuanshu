@@ -2,7 +2,14 @@ import ThemedSelect from '../../components/ThemedSelect'
 import { useEffect, useRef, useState } from 'react'
 import { KeysApi } from '../../api'
 
-export interface ConnectionProvider { provider: string; baseUrl: string; api?: string; hasKey: boolean; modelCount: number }
+export type ProviderModelItem = {
+  id: string
+  name?: string
+  verification?: { ok?: boolean; status?: string; message?: string; checkedAt?: string; reportedModel?: string } | null
+  canVerify?: boolean
+  enabled?: boolean
+}
+export interface ConnectionProvider { provider: string; baseUrl: string; api?: string; hasKey: boolean; modelCount: number; modelItems?: ProviderModelItem[] }
 type Preset = { name: string; baseUrl: string; api?: string }
 
 export default function ModelConnectionForm({ existing, onSaved, onCancel }: {

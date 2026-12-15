@@ -6,6 +6,7 @@ import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { json, readBody } from "./http-utils.mjs";
 import { modelCapabilities, effectiveCapabilities } from "./model/probe.mjs";
+import { isTextModel } from "../shared/model-capabilities.mjs";
 import { createModelOnboarding } from './model/onboarding.mjs';
 import { buildModelCatalog } from './model/catalog.mjs';
 import { denyCheckSegments } from './tools/security.mjs';
@@ -87,6 +88,14 @@ export async function handleModelsManage(res) {
       modelCount: (store[p]?.models || []).length,
       capabilities: (store[p]?.models || []).filter(m => m.enabled !== false).reduce((acc, m) => { const c = effectiveCapabilities(m); for (const k of Object.keys(acc)) if (c[k]) acc[k] = true; return acc; }, { chat: false, image: false, video: false, tts: false, asr: false, realtime: false }),
       models: (store[p]?.models || []).map(m => m.id).slice(0, 30),
+      // 2026-12-15：服务商模型管理面板用——全部模型 + 验证状态 + 是否可做文本验证
+      modelItems: (store[p]?.models || []).map(m => ({
+        id: m.id,
+        name: m.name || m.id,
+        verification: m.verification || null,
+        canVerify: isTextModel(m),
+        enabled: m.enabled !== false,
+      })),
     }));
   json(res, 200, { providers, supported: SUPPORTED_PROVIDERS });
 }
@@ -103,6 +112,8 @@ function onboarding() {
 export async function handleModelsAdd(res, body) { return onboarding().add(res, body); }
 export async function handleModelsDiscover(res, body) { return onboarding().preview(res, body); }
 export async function handleModelsVerify(res, body) { return onboarding().verify(res, body); }
+export async function handleModelsCatalog(res, body) { return onboarding().catalog(res, body); }
+export async function handleModelsSelect(res, body) { return onboarding().select(res, body); }
 
 // ── dsh 引擎适配层：探测（安装/版本/密钥/web 前台在线）+ 一键拉起 web ──
 // 背景：⇄ dsh 链接是硬编码 3080，dsh web 没起时点过去是死页——前端需要真实状态。

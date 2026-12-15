@@ -315,7 +315,7 @@ import { createVoiceTaskApi } from './engine/media/task-api.mjs';
 import { createVoiceTaskAuthorizer } from './engine/media/task-auth.mjs';
 import { connectVoiceProvider } from './engine/chat-voice-provider.mjs';
 import { listLingXi, addLingXi, setLingXi, removeLingXi } from "./engine/lingxi.mjs";
-import { initDshKeys, dshResolveBin, handleDshStatus, handleDshWebStart, handleKeysStatus, loadPolicies, toolMatch, policyDecide, handleKeysApply, handleKeysPresets, refreshModelList, handleModelsManage, handleModelsAdd, handleModelsDiscover, handleModelsVerify, KNOWN_PROVIDERS, PROVIDER_PRESETS, resolveAuth } from "./engine/dsh-keys.mjs";
+import { initDshKeys, dshResolveBin, handleDshStatus, handleDshWebStart, handleKeysStatus, loadPolicies, toolMatch, policyDecide, handleKeysApply, handleKeysPresets, refreshModelList, handleModelsManage, handleModelsAdd, handleModelsDiscover, handleModelsVerify, handleModelsCatalog, handleModelsSelect, KNOWN_PROVIDERS, PROVIDER_PRESETS, resolveAuth } from "./engine/dsh-keys.mjs";
 import { initStatsApi, handleGlobalStats, handleProviderStats, handleDailyStats, handleSubagentRuns, handleSubagentHistory, safeSessionStats, handleStats, handleCompact, listBuiltinSkills, handleSkills, listSkills, handleSkillRead, handleParseFile, escHtml, handleExport, resolveFsPath, handleFsList, handleFsRead, handleRename } from "./engine/stats-api.mjs";
 import { initModelClient, directChat, handleThink, handleDirectChat, maybeCompactHistory } from "./engine/model/client.mjs";
 import { initSelfHeal, createRepairCheckpoint, handleUpdateCheck, handleUpdateApply, handleRepair, handleDesignerGenerate, handleDesignerSave, handleCompare } from "./engine/self-heal.mjs";
@@ -7615,6 +7615,8 @@ const API_ROUTES = [
   ["POST", "/api/models/add", async (res, req) => handleModelsAdd(res, await readBody(req))],
   ["POST", "/api/models/discover", async (res, req) => handleModelsDiscover(res, await readBody(req))],
   ["POST", "/api/models/verify", async (res, req) => handleModelsVerify(res, await readBody(req))],
+  ["POST", "/api/models/catalog", async (res, req) => handleModelsCatalog(res, await readBody(req))],
+  ["POST", "/api/models/select", async (res, req) => handleModelsSelect(res, await readBody(req))],
   ["GET", "/api/keys/status", (res) => handleKeysStatus(res)],
   ["GET", "/api/dsh/status", (res) => handleDshStatus(res)],
   ["POST", "/api/dsh/web/start", (res) => handleDshWebStart(res)],

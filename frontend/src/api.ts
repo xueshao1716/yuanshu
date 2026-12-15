@@ -1266,6 +1266,8 @@ export const KeysApi = {
   add: (body: any) => api<any>('/api/models/add', { method: 'POST', body }),
   discover: (body: any) => api<any>('/api/models/discover', { method: 'POST', body }),
   verify: (body: { provider: string; modelId: string }) => api<import('./types').Model['verification']>('/api/models/verify', { method: 'POST', body }),
+  catalog: (body: { provider: string }) => api<{ ok: boolean; provider: string; models: { id: string; name: string }[]; configured: string[]; modelCount: number; truncated?: number }>('/api/models/catalog', { method: 'POST', body }),
+  select: (body: { provider: string; modelIds: string[] }) => api<{ ok: boolean; saved?: boolean; provider: string; modelCount: number; models: string[]; warning?: string }>('/api/models/select', { method: 'POST', body }),
   remove: (provider: string) => api<any>('/api/models/remove', { method: 'POST', body: { provider } }),
   switchModel: (body: any) => api<any>('/api/model', { method: 'POST', body }),
 }
