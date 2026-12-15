@@ -102,4 +102,9 @@ test('接线契约：管理接口给 modelItems；路由/前端有 catalog/selec
   assert.ok(channels.includes('ProviderModelsPanel') && channels.includes('管理模型'));
   const panel = fs.readFileSync(new URL('../../frontend/src/components/models/ProviderModelsPanel.tsx', import.meta.url), 'utf8');
   for (const word of ['读取服务商目录', '验证已选', '保存选择', 'KeysApi.verify', 'KeysApi.select', 'KeysApi.catalog']) assert.ok(panel.includes(word), word);
+  // 2026-12-15 追加：顺序调整 + 验证全部文本 + CLI
+  for (const word of ['验证全部文本', 'ArrowUp', 'ArrowDown', 'setOrder']) assert.ok(panel.includes(word), word);
+  assert.ok(fs.existsSync(new URL('../../scripts/verify-models.mjs', import.meta.url)), '缺少 verify-models 脚本');
+  const pkg = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+  assert.ok(pkg.scripts['verify:models'], 'package.json 缺 verify:models 脚本');
 });

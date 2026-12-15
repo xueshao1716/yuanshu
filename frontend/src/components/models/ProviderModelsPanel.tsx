@@ -3,7 +3,7 @@
 // 这里展开一个面板：勾选保留哪些模型（取消勾选 = 移除）；读取服务商目录把未配置的加回来；
 // 验证单个或已选模型（真实短文本请求，逐个顺序执行、可中途停止），结果写回 models-store。
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { CheckCircle2, RefreshCw, Save, Search, X, XCircle } from 'lucide-react'
+import { ArrowDown, ArrowUp, CheckCircle2, RefreshCw, Save, Search, X, XCircle } from 'lucide-react'
 import { KeysApi } from '../../api'
 import type { ConnectionProvider, ProviderModelItem } from './ModelConnectionForm'
 
@@ -27,6 +27,7 @@ export default function ProviderModelsPanel({ provider, onSaved, onRefresh, onCl
   const configured = provider.modelItems || []
   const configuredKey = configured.map(m => m.id).join('\n')
   const [selected, setSelected] = useState<Set<string>>(() => new Set(configured.map(m => m.id)))
+  const [order, setOrder] = useState<string[]>(() => configured.map(m => m.id))
   const [catalog, setCatalog] = useState<CatalogItem[] | null>(null)
   const [catalogLoading, setCatalogLoading] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -42,17 +43,23 @@ export default function ProviderModelsPanel({ provider, onSaved, onRefresh, onCl
   useEffect(() => () => { alive.current = false; stopRef.current = true }, [])
   // 保存/外部刷新后 modelItems 变了：重置勾选为当前已配置的模型
   useEffect(() => { setSelected(new Set(configuredKey.split('\n').filter(Boolean))) }, [configuredKey])
+  // 2026-12-15：模型顺序可调——保存时按这里的顺序写回 models-store（默认模型/兜底列表也按这个顺序展示）
+  useEffect(() => { setOrder(configuredKey.split('\n').filter(Boolean)) }, [configuredKey])
 
   const rows = useMemo<Row[]>(() => {
-    const list: Row[] = configured.map(m => ({ id: m.id, name: m.name || m.id, configured: true, verification: m.verification, canVerify: m.canVerify }))
+    const byId = new Map(configured.map(m => [m.id, m]))
+    const ordered = [...order.map(id => byId.get(id)).filter((m): m is ProviderModelItem => Boolean(m)), ...configured.filter(m => !order.includes(m.id))]
+    const list: Row[] = ordered.map(m => ({ id: m.id, name: m.name || m.id, configured: true, verification: m.verification, canVerify: m.canVerify }))
     for (const c of catalog || []) {
       if (!configured.some(m => m.id === c.id)) list.push({ id: c.id, name: c.name || c.id, configured: false, canVerify: false })
     }
     return list
-  }, [configured, catalog])
+  }, [configured, catalog, order])
 
   const selectedIds = rows.filter(r => selected.has(r.id)).map(r => r.id)
   const verifyIds = selectedIds.filter(id => rows.some(r => r.id === id && r.configured && r.canVerify !== false))
+  const allTextIds = rows.filter(r => r.configured && r.canVerify !== false).map(r => r.id)
+  const configuredRowIds = rows.filter(r => r.configured).map(r => r.id)
   const dirty = selectedIds.length !== configured.length || selectedIds.some((id, i) => id !== configured[i]?.id)
   const filtered = useMemo(() => {
     const k = query.trim().toLowerCase()
@@ -66,6 +73,16 @@ export default function ProviderModelsPanel({ provider, onSaved, onRefresh, onCl
     if (next.has(id)) next.delete(id); else next.add(id)
     return next
   })
+
+  const move = (id: string, dir: -1 | 1) => {
+    setOrder(() => {
+      const list = rows.filter(r => r.configured).map(r => r.id)
+      const i = list.indexOf(id), j = i + dir
+      if (i < 0 || j < 0 || j >= list.length) return list
+      ;[list[i], list[j]] = [list[j], list[i]]
+      return list
+    })
+  }
 
   const loadCatalog = async () => {
     if (busy) return
@@ -129,13 +146,16 @@ export default function ProviderModelsPanel({ provider, onSaved, onRefresh, onCl
         <div className="text-sm font-medium text-pi-text">模型管理 · {provider.provider}</div>
         <button type="button" className="btn-tool touch-hit text-sm inline-flex items-center gap-1" onClick={onClose}><X className="w-3.5 h-3.5" aria-hidden="true" />收起</button>
       </div>
-      <p className="text-xs text-pi-dim2 leading-relaxed">勾选要保留的模型（取消勾选 = 移除）；可随时「验证已选」（真实短文本请求，可能产生少量费用）；「读取服务商目录」可把未配置的模型加回来。保存后立即生效。</p>
+      <p className="text-xs text-pi-dim2 leading-relaxed">勾选要保留的模型（取消勾选 = 移除），已勾选的可用 ↑↓ 调顺序；可随时「验证已选」或「验证全部文本」（真实短文本请求，可能产生少量费用）；「读取服务商目录」可把未配置的模型加回来。保存后立即生效。</p>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className="btn-tool touch-hit text-sm inline-flex items-center gap-1.5" disabled={busy} onClick={() => void loadCatalog()}>
           <RefreshCw className={`w-3.5 h-3.5 ${catalogLoading ? 'animate-spin' : ''}`} aria-hidden="true" />{catalogLoading ? '读取目录…' : '读取服务商目录'}
         </button>
         <button type="button" className="btn-tool touch-hit text-sm inline-flex items-center gap-1.5" disabled={busy || !verifyIds.length} onClick={() => void verify(verifyIds)}>
           {verifying ? `验证中 ${progress.done}/${progress.total}` : `验证已选（${verifyIds.length}）`}
+        </button>
+        <button type="button" className="btn-tool touch-hit text-sm inline-flex items-center gap-1.5" disabled={busy || !allTextIds.length} onClick={() => void verify(allTextIds)}>
+          验证全部文本（{allTextIds.length}）
         </button>
         {verifying && <button type="button" className="btn-tool touch-hit text-sm" onClick={() => { stopRef.current = true }}>停止</button>}
         <button type="button" className="btn-primary touch-hit text-sm inline-flex items-center gap-1.5" disabled={busy || !selectedIds.length || !dirty} onClick={() => void save()}>
@@ -154,6 +174,8 @@ export default function ProviderModelsPanel({ provider, onSaved, onRefresh, onCl
           const v = verifyResults[row.id] ?? row.verification ?? undefined
           const checking = verifying && currentId === row.id
           const b = badge(v, checking)
+          const naturalIndex = configuredRowIds.indexOf(row.id)
+          const reorderable = row.configured && selected.has(row.id)
           return (
             <li key={row.id} className="flex items-start gap-2.5 px-2.5 py-2">
               <input type="checkbox" className="mt-1.5" checked={selected.has(row.id)} onChange={() => toggle(row.id)} aria-label={`保留 ${row.id}`} />
@@ -168,6 +190,10 @@ export default function ProviderModelsPanel({ provider, onSaved, onRefresh, onCl
                   </span>
                 </div>
                 {v && !v.ok && v.message && <p className="text-[11px] text-pi-dim mt-0.5 break-words">{v.message}</p>}
+              </div>
+              <div className="flex items-center gap-0.5 flex-shrink-0">
+                <button type="button" className="btn-tool touch-hit" aria-label={`上移 ${row.id}`} title={reorderable ? '上移' : '勾选后可调顺序'} disabled={busy || !reorderable || naturalIndex <= 0} onClick={() => move(row.id, -1)}><ArrowUp className="w-3.5 h-3.5" aria-hidden="true" /></button>
+                <button type="button" className="btn-tool touch-hit" aria-label={`下移 ${row.id}`} title={reorderable ? '下移' : '勾选后可调顺序'} disabled={busy || !reorderable || naturalIndex < 0 || naturalIndex >= configuredRowIds.length - 1} onClick={() => move(row.id, 1)}><ArrowDown className="w-3.5 h-3.5" aria-hidden="true" /></button>
               </div>
               <button type="button" className="btn-tool touch-hit text-xs flex-shrink-0" disabled={busy || !row.configured || row.canVerify === false}
                 title={!row.configured ? '保存后可验证' : row.canVerify === false ? '媒体模型：请在对应工具里验证' : '发一次真实短文本请求'}
