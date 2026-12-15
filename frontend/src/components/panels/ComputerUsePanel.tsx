@@ -16,7 +16,7 @@ type Status = {
 export default function ComputerUsePanel() {
   // Keep one visible permission concept: a time-limited desktop session.
   // Window selection is an observation target, never a second permission.
-  const { selectSession } = useApp()
+  const { selectSession, currentSessionId } = useApp()
   const { data: status, error: statusError, mutate } = useSWR<Status>('computer-status', () => api('/api/computer/status'), {
     refreshInterval: data => data?.enabled ? 2000 : 0, revalidateOnFocus: true, shouldRetryOnError: false,
   })
@@ -48,8 +48,20 @@ export default function ComputerUsePanel() {
       api<{ windows: DesktopWindow[] }>('/api/computer/windows'), SessionsApi.list(),
     ])
     if (!mounted.current) return
-    setWindows(desktop.windows); setSessions(chats.sessions); setWindowId(''); setLoaded(true)
+    setWindows(desktop.windows); setSessions(chats.sessions)
+    // 2026-12-15：默认就选好——当前会话 + 第一个窗口。以前要用户先点"选择会话与窗口"，
+    // 再从长列表里挑会话/窗口/时长/两个勾，五步才能授权，太费劲。
+    setWindowId(prev => prev || desktop.windows[0]?.id || '')
+    setSessionId(prev => prev || (
+      (currentSessionId && chats.sessions.some(s => s.id === currentSessionId)) ? currentSessionId
+        : (chats.sessions[0]?.id || '')
+    ))
+    setLoaded(true)
   }
+  // 进页面自动读窗口与会话，不用先点按钮
+  useEffect(() => {
+    if (!loaded && status?.supported && !status?.enabled) void perform(loadTargets)
+  }, [status?.supported, status?.enabled, loaded])
   async function grant() {
     await api('/api/computer/grant', { method: 'POST', body: { windowId, sessionId, minutes, trust, coordinates } })
     if (mounted.current) setMessage(
@@ -90,9 +102,15 @@ export default function ComputerUsePanel() {
           </button>
         </div>
         <p className="text-sm leading-relaxed text-pi-dim">
-          这是一个限时的本次桌面授权，不再拆成应用权限或窗口权限。
-          支持桌面上可被 Windows 无障碍接口读取的普通应用；浏览器、终端、密码/认证、安全设置等高风险界面会被拦截。读取到的屏幕文字会进入所选会话，并可能发送给该会话使用的模型，请先关闭敏感内容。
-          默认按控件树元素操作；模型可以用截图观察当前授权窗口。坐标点击/拖动/输入/按键默认关闭，勾选「允许坐标操作」后才可用（每步仍按下面的确认规则执行）。截图模式下无法自动识别密码框，请勿授权密码管理、银行或安全设置类窗口。
+          选好会话与窗口，点一次授权即可。默认按控件树操作，每步都要你确认。
+          <details className="mt-2 text-xs">
+            <summary className="cursor-pointer select-none text-pi-muted hover:text-pi-text">说明与限制</summary>
+            <div className="mt-2 space-y-1 leading-relaxed">
+              <p>这是一个限时的本次桌面授权，不再拆成应用权限或窗口权限。支持桌面上可被 Windows 无障碍接口读取的普通应用；浏览器、终端、密码/认证、安全设置等高风险界面会被拦截。</p>
+              <p>读取到的屏幕文字与截图会进入所选会话，并可能发送给该会话使用的模型，请先关闭敏感内容。</p>
+              <p>默认按控件树元素操作；模型可以用截图观察当前授权窗口。坐标点击/拖动/输入/按键默认关闭，勾选「允许坐标操作」后才可用（每步仍按下面的确认规则执行）。截图模式下无法自动识别密码框，请勿授权密码管理、银行或安全设置类窗口。</p>
+            </div>
+          </details>
         </p>
         {active ? <div className="space-y-2 text-sm text-pi-text">
           <p className="break-words">授权范围：本次受控桌面会话（普通应用）</p>
@@ -110,9 +128,9 @@ export default function ComputerUsePanel() {
           </div>}
           <button type="button" className="btn-ghost min-h-11 px-3 inline-flex items-center" onClick={() => { selectSession(active.sessionId); location.hash = '#/chat' }}>回到操作会话</button>
         </div> : <>
-          <button type="button" className="btn-ghost min-h-11 px-3" disabled={busy || !status?.supported || !!statusError} onClick={() => perform(loadTargets)}>
-            {busy ? '正在处理…' : loaded ? '重新读取可用窗口' : '选择会话与窗口'}
-          </button>
+          {!loaded && <button type="button" className="btn-primary min-h-11 px-4" disabled={busy || !status?.supported || !!statusError} onClick={() => perform(loadTargets)}>
+            {busy ? '正在读取窗口…' : '读取可用窗口'}
+          </button>}
           {status && !status.supported && <p className="text-sm text-pi-dim">需要在 Windows 电脑上运行元枢，并保持桌面已登录。</p>}
           {loaded && <div className="space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -129,16 +147,22 @@ export default function ComputerUsePanel() {
             </div>
             {!windows.length && <p className="text-sm text-pi-dim">没有找到可观察的桌面窗口。请确认桌面已登录，并重新读取；某些应用不提供可操作控件。</p>}
             {!sessions.length && <p className="text-sm text-pi-dim">请先创建一个聊天会话，再回来授权。</p>}
-            <div className="flex flex-wrap items-center gap-4 text-sm text-pi-text">
-              <label className="inline-flex items-center gap-2">时长
-                <ThemedSelect aria-label="授权时长" className="input-pi min-h-11" value={String(minutes)} onChange={e => setMinutes(Number(e.target.value))}>
-                  {[10, 30, 60, 120].map(m => <option key={m} value={m}>{m} 分钟</option>)}
-                </ThemedSelect>
-              </label>
-              <label className="inline-flex items-center gap-2 min-h-11"><input type="checkbox" checked={trust} onChange={e => setTrust(e.target.checked)} />免逐步确认（点击/输入/坐标动作直接执行）</label>
-              <label className="inline-flex items-center gap-2 min-h-11"><input type="checkbox" checked={coordinates} onChange={e => setCoordinates(e.target.checked)} />允许坐标操作（截图后按 x/y 点击、拖动、输入、按键；默认关闭）</label>
+            <label className="inline-flex items-center gap-2 min-h-11 text-sm text-pi-text"><input type="checkbox" checked={coordinates} onChange={e => setCoordinates(e.target.checked)} />允许坐标操作（截图后按 x/y 点击、拖动、输入、按键）</label>
+            <details className="text-sm text-pi-text">
+              <summary className="cursor-pointer select-none text-pi-muted hover:text-pi-text min-h-9 inline-flex items-center">更多选项（时长 · 是否逐步确认）</summary>
+              <div className="flex flex-wrap items-center gap-4 pt-2">
+                <label className="inline-flex items-center gap-2">时长
+                  <ThemedSelect aria-label="授权时长" className="input-pi min-h-11" value={String(minutes)} onChange={e => setMinutes(Number(e.target.value))}>
+                    {[10, 30, 60, 120].map(m => <option key={m} value={m}>{m} 分钟</option>)}
+                  </ThemedSelect>
+                </label>
+                <label className="inline-flex items-center gap-2 min-h-11"><input type="checkbox" checked={trust} onChange={e => setTrust(e.target.checked)} />免逐步确认（点击/输入/坐标动作直接执行）</label>
+              </div>
+            </details>
+            <div className="flex flex-wrap items-center gap-3">
+              <button type="button" className="btn-primary min-h-11 px-4" disabled={busy || !windowId || !sessionId} onClick={() => perform(grant)}>授权并开始（{minutes} 分钟）</button>
+              <button type="button" className="btn-ghost min-h-11 px-3 text-xs" disabled={busy} onClick={() => perform(loadTargets)}>重新读取窗口</button>
             </div>
-            <button type="button" className="btn-primary min-h-11 px-4" disabled={busy || !windowId || !sessionId} onClick={() => perform(grant)}>授权本次桌面操作 {minutes} 分钟</button>
           </div>}
         </>}
         {status?.pending.map(p => <div key={p.id} className="border-t border-pi-border-soft pt-4 space-y-3">
