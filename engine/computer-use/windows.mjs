@@ -34,7 +34,10 @@ export function createWindowsAdapter({platform=process.platform,spawn=spawnProce
       child.stdin.end(JSON.stringify(body));
     } catch(e){done(e);child?.kill();}
   });
-  return {supported,windows:async()=> (await call({mode:'windows'})).windows,
+  return {supported,
+    // windows 列表里带 foreground 标记；foreground() 直接取当前前台窗口（被黑名单拦截时原生层会报错）。
+    windows:async()=> (await call({mode:'windows'})).windows,
+    foreground:async(opts)=> (await call({mode:'foreground'},opts)).window,
     observe:(window,opts)=>call({mode:'observe',window},opts),
     // 截图：只截授权窗口区域；outPath 由控制器生成（工作区 生成物/桌面截图/），原生层写完返回宽高/屏幕原点。
     screen:(window,{signal,outPath}={})=>call({mode:'screen',window,outPath},{signal}),

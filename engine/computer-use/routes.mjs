@@ -1,7 +1,8 @@
 import { isLocalMaintenanceApproval } from '../maintenance-approval.mjs';
 
 // 2026-11-20 放权：查看状态、停止可以远程（手机）做——鉴权已由全局令牌把关；
-// 开授权（grant / 选窗口 / 读窗口）仍只在本机页面，避免远端在你不在电脑前时打开桌面控制。
+// 开授权（grant / 读窗口）仍只在本机页面，避免远端在你不在电脑前时打开桌面控制。
+// 2026-12-15：授权改为会话级，不再绑定/切换窗口；观察目标由 observe 的 window 参数决定（省略用前台窗口）。
 export function createComputerRoutes({service,json,readBody}) {
   const handle = (work, localOnly = true) => async (res,req) => {
     res.setHeader?.('Cache-Control','no-store');
@@ -13,8 +14,9 @@ export function createComputerRoutes({service,json,readBody}) {
     ['GET','/api/computer/status',handle(()=>service.status(),false)],
     ['GET','/api/computer/windows',handle(async()=>({windows:await service.windows()}))],
     ['POST','/api/computer/grant',handle(async req=>service.grant(await readBody(req,0.01)))],
-    ['POST','/api/computer/target',handle(async req=>service.selectWindow(await readBody(req,0.01)))],
+    // 兼容旧客户端：授权不再绑定窗口，也不再需要「切换目标窗口」；给出明确提示而不是 404。
+    ['POST','/api/computer/target',handle(async()=>{throw new Error('授权不再绑定窗口，也不需要在授权中心切换目标窗口：观察哪个窗口在 observe 时决定（observe 传 window，省略则用当前前台窗口）。请重新观察即可；旧的 windowId 参数可继续传但会被忽略。');})],
     ['POST','/api/computer/stop',handle(()=>service.stop(),false)],
-    ['POST','/api/computer/observe',handle(async req=>{const body=await readBody(req,0.01);return service.observe(body?.sessionId,{mode:body?.mode});})],
+    ['POST','/api/computer/observe',handle(async req=>{const body=await readBody(req,0.01);return service.observe(body?.sessionId,{mode:body?.mode,window:body?.window});})],
   ];
 }

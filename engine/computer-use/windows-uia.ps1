@@ -323,9 +323,28 @@ namespace YuanshuDesk {
   if ($request.mode -eq 'windows') {
     $desktop = [System.Windows.Automation.AutomationElement]::RootElement
     $items = $desktop.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
+    $fgHandle = [string][YuanshuDesk.Native]::GetForegroundWindow()
     $windows = @()
-    foreach ($item in $items) { try { if (-not $item.Current.IsOffscreen) { $windows += DescribeWindow $item } } catch { } }
+    foreach ($item in $items) {
+      try {
+        if (-not $item.Current.IsOffscreen) {
+          $w = DescribeWindow $item
+          # Mark the current foreground window so observe without a target can default to it.
+          $w['foreground'] = ([string]$w['handle'] -eq $fgHandle)
+          $windows += $w
+        }
+      } catch { }
+    }
     @{ windows = @($windows) } | ConvertTo-Json -Depth 8 -Compress
+  } elseif ($request.mode -eq 'foreground') {
+    # Default observation target: the current foreground window. DescribeWindow
+    # throws 'Blocked high-risk application' for deny-listed apps, so the caller
+    # gets a clear error instead of silently picking some other window.
+    $fg = [YuanshuDesk.Native]::GetForegroundWindow()
+    if ($fg -eq [IntPtr]::Zero) { throw 'No foreground window is available' }
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($fg)
+    $window = DescribeWindow $root
+    @{ window = $window } | ConvertTo-Json -Depth 8 -Compress
   } elseif ($request.mode -eq 'screen') {
     $root = ResolveWindow $request.window
     Assert-WindowUsable $request.window.handle

@@ -14,7 +14,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 
 function fixture() {
   let now = 1000;
-  const calls = [], screenCalls = [];
+  const calls = [], screenCalls = [], pushes = [];
   const wsRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'yuanshu-cu-screen-'));
   const window = { handle: '100', pid: 10, started: 'start', title: 'Canvas', process: 'paint' };
   const other = { handle: '200', pid: 20, started: 'start', title: 'Other', process: 'paint' };
@@ -22,7 +22,8 @@ function fixture() {
   const adapter = {
     supported: true,
     windows: async () => [window, other],
-    observe: async () => ({ window, elements: [{ id: '1.2', name: 'Body', type: 'Edit', value: 'before', actions: ['type', 'click'] }] }),
+    foreground: async () => window,
+    observe: async w => ({ window: w || window, elements: [{ id: '1.2', name: 'Body', type: 'Edit', value: 'before', actions: ['type', 'click'] }] }),
     screen: async (w, opts) => {
       screenCalls.push({ window: w, outPath: opts.outPath });
       fs.mkdirSync(path.dirname(opts.outPath), { recursive: true });
@@ -31,18 +32,19 @@ function fixture() {
     },
     act: async args => { calls.push(args); return { ok: true }; },
   };
-  const service = createComputerUse({ adapter, registry, now: () => now, wsRoot, sessionExists: s => s === 's1' || s === 's2', log: () => {} });
-  return { service, adapter, calls, screenCalls, window, other, wsRoot, advance: () => { now += 7300000; } };
+  const service = createComputerUse({ adapter, registry, now: () => now, wsRoot, sessionExists: s => s === 's1' || s === 's2', log: () => {},
+    push: (sid, type, data) => pushes.push({ sid, type, data }) });
+  return { service, adapter, calls, screenCalls, pushes, window, other, wsRoot, advance: () => { now += 7300000; } };
 }
 async function grantAndObserve(f, { mode = 'screen', ...opts } = {}) {
-  const list = await f.service.windows();
-  await f.service.grant({ windowId: list[0].id, sessionId: 's1', ...opts });
+  await f.service.grant({ sessionId: 's1', ...opts });
   return mode === 'screen' ? f.service.observe('s1', { mode: 'screen' }) : f.service.observe('s1');
 }
 function cleanup(t, f) {
-  t.after(() => { try { f.service.stop(); } catch {} try { registry.cancelAll('s1'); } catch {} try { fs.rmSync(f.wsRoot, { recursive: true, force: true }); } catch {} });
+  t.after(() => { try { f.service.stop(); } catch {} try { registry.cancelAll('s1'); registry.cancelAll('s2'); } catch {} try { fs.rmSync(f.wsRoot, { recursive: true, force: true }); } catch {} });
 }
 const pendingForS1 = () => registry.list().find(x => x.toolName === 'computer-use' && x.sessionId === 's1');
+const grantCards = f => f.pushes.filter(p => p.type === 'confirm' && p.data?.toolName === 'computer-grant');
 
 test('tree 模式保持默认：不带 mode 仍读控件树、不触发截图，elementId 点击回归不变', async t => {
   const f = fixture(); cleanup(t, f);
@@ -66,7 +68,14 @@ test('tree 模式保持默认：不带 mode 仍读控件树、不触发截图，
 
 test('screen observe 只截授权窗口并返回 PNG 宽高/路径/媒体', async t => {
   const f = fixture(); cleanup(t, f);
-  await assert.rejects(() => f.service.observe('s1', { mode: 'screen' }), /授权/);
+  // 未授权：先弹 computer-grant 卡（拒绝则不截图、不建授权）
+  const firstJob = f.service.observe('s1', { mode: 'screen' });
+  await tick();
+  const card = grantCards(f)[0];
+  assert.ok(card);
+  assert.equal(f.screenCalls.length, 0);
+  registry.settle('s1', card.data.id, false);
+  await assert.rejects(firstJob, /未授权/);
   assert.equal(f.screenCalls.length, 0);
   const seen = await grantAndObserve(f);
   assert.equal(seen.mode, 'screen');
@@ -85,7 +94,7 @@ test('screen observe 只截授权窗口并返回 PNG 宽高/路径/媒体', asyn
   assert.match(seen.image.markdown, /^!\[桌面截图\]\(\/api\/ws\/file\?path=/);
   const bytes = fs.readFileSync(path.join(f.wsRoot, rel));
   assert.deepEqual([...bytes.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  await assert.rejects(() => f.service.observe('s2', { mode: 'screen' }), /会话/);
+  await assert.rejects(() => f.service.observe('nosuch', { mode: 'screen' }), /请选择有效会话/);
   await assert.rejects(() => f.service.observe('s1', { mode: 'fullscreen' }), /mode/);
   assert.equal(f.screenCalls.length, 1);
   // 工具层：给用户看的 media 与给 pi 通道用的 imagePath 分开；JSON 正文里不重复 media。
@@ -108,18 +117,28 @@ test('screen observe 只截授权窗口并返回 PNG 宽高/路径/媒体', asyn
   assert.equal(gated.media.url, out.media.url);
 });
 
-test('screen 只截当前授权窗口（切换目标后不截旧窗口）', async t => {
+test('screen 截的是 observe 指定的窗口；不指定则用前台窗口（不再由 grant 绑窗口）', async t => {
   const f = fixture(); cleanup(t, f);
-  const list = await f.service.windows();
-  await f.service.grant({ windowId: list[1].id, sessionId: 's1' });
-  await f.service.observe('s1', { mode: 'screen' });
+  await f.service.grant({ sessionId: 's1' });
+  const byTitle = await f.service.observe('s1', { mode: 'screen', window: 'Other' });
+  assert.equal(byTitle.window.handle, '200');
   assert.equal(f.screenCalls.length, 1);
   assert.equal(f.screenCalls[0].window.handle, '200');
-  const list2 = await f.service.windows();
-  await f.service.selectWindow({ windowId: list2[0].id, sessionId: 's1' });
-  await f.service.observe('s1', { mode: 'screen' });
+  const byId = await f.service.observe('s1', { mode: 'screen', window: 'Canvas' });
+  assert.equal(byId.window.handle, '100');
   assert.equal(f.screenCalls.length, 2);
   assert.equal(f.screenCalls[1].window.handle, '100');
+  // 省略 window → 当前前台窗口（注入前台为 Other）
+  f.adapter.foreground = async () => f.other;
+  const byForeground = await f.service.observe('s1', { mode: 'screen' });
+  assert.equal(byForeground.window.handle, '200');
+  assert.equal(f.screenCalls.length, 3);
+  assert.equal(f.screenCalls[2].window.handle, '200');
+  // 观察目标换了，授权本身还是会话级、没有窗口
+  const st = f.service.status();
+  assert.equal(st.enabled, true);
+  assert.equal(st.grant.sessionId, 's1');
+  assert.equal('window' in st.grant, false);
 });
 
 test('未授权坐标时 click{x,y}/move/drag/type/key 全部被拒，并说明怎么开', async t => {
@@ -142,6 +161,7 @@ test('未授权坐标时 click{x,y}/move/drag/type/key 全部被拒，并说明�
   }
   assert.equal(f.calls.length, 0);
   assert.equal(registry.hasPending('s1'), false);
+  assert.equal(grantCards(f).length, 0, '已授权但未开坐标：只报错，不弹授权卡');
   const out = await computerTool(f.service, { action: 'click', observationId: seen.observationId, x: 10, y: 20 }, { sessionId: 's1' });
   assert.equal(out.isError, true);
   assert.match(out.text, /允许坐标操作/);
@@ -291,10 +311,10 @@ test('坐标 move/drag 也走逐步确认，并通过归一化坐标', async t =
 test('双通道 schema 都有新参数，parallel 为 false，描述写清两种模式', async t => {
   assert.equal(COMPUTER_TOOL_SCHEMA.parallel, false);
   const params = COMPUTER_TOOL_SCHEMA.function.parameters;
-  for (const k of ['mode', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'keys']) assert.ok(params.properties[k], k);
-  for (const a of ['move', 'drag', 'key']) assert.ok(params.properties.action.enum.includes(a), a);
+  for (const k of ['mode', 'window', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'keys']) assert.ok(params.properties[k], k);
+  for (const a of ['windows', 'move', 'drag', 'key']) assert.ok(params.properties.action.enum.includes(a), a);
   assert.equal(params.additionalProperties, false);
-  for (const word of ['tree', 'screen', '允许坐标操作', '画布', '默认关闭', '默认 "tree"']) assert.ok(COMPUTER_DESCRIPTION.includes(word), word);
+  for (const word of ['会话级', 'windows', '前台', 'tree', 'screen', '允许坐标操作', '画布', '默认关闭', '默认 "tree"', '每步']) assert.ok(COMPUTER_DESCRIPTION.includes(word), word);
   const Type = {
     record: null,
     Object(o) { this.record = o; return { kind: 'object', properties: o }; },
@@ -304,18 +324,29 @@ test('双通道 schema 都有新参数，parallel 为 false，描述写清两种
     String() { return { kind: 'string' }; },
     Number() { return { kind: 'number' }; },
   };
-  const calls = [];
-  const service = { observe: async (sid, opts) => { calls.push({ sid, opts }); return { mode: 'screen', observationId: 'o1' }; } };
+  const calls = [], listCalls = [];
+  const service = {
+    observe: async (sid, opts) => { calls.push({ sid, opts }); return { mode: 'screen', observationId: 'o1', window: { title: 'T' } }; },
+    windows: async () => { listCalls.push(1); return [{ id: 'w12345678', title: 'T', process: 'paint', foreground: true, handle: '1' }]; },
+  };
   const tool = createPiComputerTool(Type, service, () => 'trusted');
   assert.equal(tool.parallel, false);
   const props = tool.parameters.properties;
-  for (const k of ['mode', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'keys']) assert.ok(props[k], `pi schema ${k}`);
-  for (const a of ['move', 'drag', 'key']) assert.ok(props.action.values.some(v => v.value === a), `pi action ${a}`);
-  const res = await tool.execute('call', { action: 'observe', mode: 'screen' });
+  for (const k of ['mode', 'window', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'keys']) assert.ok(props[k], `pi schema ${k}`);
+  for (const a of ['windows', 'move', 'drag', 'key']) assert.ok(props.action.values.some(v => v.value === a), `pi action ${a}`);
+  const res = await tool.execute('call', { action: 'observe', mode: 'screen', window: 'w12345678' });
   assert.equal(res.isError, false);
   assert.equal(calls[0].sid, 'trusted');
   assert.equal(calls[0].opts.mode, 'screen');
+  assert.equal(calls[0].opts.window, 'w12345678', 'observe 的 window 参数要走工具通道传给控制器');
   assert.equal(res.content[0].type, 'text');
+  // pi 通道的 windows 动作同样可用，且返回短列表
+  const listRes = await tool.execute('call', { action: 'windows' });
+  assert.equal(listRes.isError, false);
+  const listData = JSON.parse(listRes.content[0].text);
+  assert.equal(listData.windows[0].id, 'w12345678');
+  assert.equal(listData.windows[0].foreground, true);
+  assert.equal(listCalls.length, 1);
 
   const f = fixture(); cleanup(t, f);
   await grantAndObserve(f);
@@ -331,22 +362,27 @@ test('双通道 schema 都有新参数，parallel 为 false，描述写清两种
 test('静态断言：默认仍是 tree、坐标能力默认关闭、未显式勾选不生效', async t => {
   const f = fixture(); cleanup(t, f);
   assert.equal(f.service.status().enabled, false);
-  const list = await f.service.windows();
-  const st = await f.service.grant({ windowId: list[0].id, sessionId: 's1' });
+  const st = await f.service.grant({ sessionId: 's1' });
   assert.equal(st.grant.coordinates, false);
   assert.equal(st.grant.trust, false);
   const seen = await f.service.observe('s1');
   assert.equal(seen.mode, 'tree');
   const g = fixture(); cleanup(t, g);
-  const list2 = await g.service.windows();
-  const st2 = await g.service.grant({ windowId: list2[0].id, sessionId: 's1', coordinates: 'yes' });
+  const st2 = await g.service.grant({ sessionId: 's1', coordinates: 'yes' });
   assert.equal(st2.grant.coordinates, false, '只有严格 true 才开启坐标能力');
   const controller = fs.readFileSync(new URL('../../engine/computer-use/controller.mjs', import.meta.url), 'utf8');
   assert.match(controller, /coordinates = false/);
   assert.match(controller, /\? 'tree' :/);
-  assert.match(controller, /coordinates:grant\.coordinates===true/);
+  assert.match(controller, /coordinates:active\.coordinates===true/);
+  assert.match(controller, /trust:false, coordinates:true/, '聊天弹卡批准的安全默认：保留逐步确认、包含坐标');
+  assert.match(controller, /toolName:\s*'computer-grant'/);
+  assert.match(controller, /trust:trust===true, coordinates:coordinates===true/);
   assert.ok(!/coordinates\s*=\s*true/.test(controller));
   const tools = fs.readFileSync(new URL('../../engine/computer-use/tools.mjs', import.meta.url), 'utf8');
   assert.match(tools, /mode:\{type:'string',enum:\['tree','screen'\]/);
   assert.match(tools, /mode:Type\.Optional\(Type\.Union\(\['tree','screen'\]/);
+  assert.match(tools, /window:\{type:'string'/);
+  assert.match(tools, /window:Type\.Optional\(Type\.String\(\)\)/);
+  assert.match(tools, /action:\{type:'string',enum:\['windows','observe'/);
+  assert.match(tools, /action:Type\.Union\(\['windows','observe'/);
 });

@@ -7767,6 +7767,9 @@ const API_ROUTES = [
       const pending = confirmRegistry.list().find(item => item.sessionId === sid && item.id === id);
       if (pending?.toolName === 'cultivation-policy' && !canAccessSessionOrigin(sid)) return json(res, 403, {error:'培养确认所属会话已不可用，请重新选择会话。'});
       // 2026-11-20 放权：电脑操作单步确认允许手机/远程批准（开授权本身仍只在本机），不再拦 computer-use。
+      // 2026-12-15：聊天里弹的「电脑操作授权」卡会建立会话级桌面授权，等同于 POST /api/computer/grant，
+      // 所以批准仍只许本机；手机/远程只能看到或拒绝（拒绝会 settle 掉卡片，模型收到"已拒绝"）。
+      if (ok && pending?.toolName === 'computer-grant' && !isLocalMaintenanceApproval(req)) return json(res, 403, { error: '开启电脑操作授权只允许在运行元枢的电脑上确认；手机上可以查看、拒绝或停止电脑操作。' });
       if (ok && pending?.toolName === 'maintenance' && !isLocalMaintenanceApproval(req)) return json(res, 403, { error: '请在运行元枢的电脑上，通过 http://127.0.0.1:8787 的超维面板人工确认。远程入口不能批准。' });
       if (ok && ['gene-governance', 'persona-governance'].includes(pending?.toolName) && !isLocalMaintenanceApproval(req)) return json(res, 403, { error: '人格及基线批准与回退须在运行元枢的电脑上，通过本地人工确认。' });
       // 2026-11-09：换代/回滚同属人格级变化，同样只许本机确认（远程入口不能批准）。
