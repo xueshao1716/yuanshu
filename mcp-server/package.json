@@ -1,6 +1,6 @@
 {
   "name": "pi-web-mcp",
-  "version": "2.242.4",
+  "version": "2.244.0",
   "description": "",
   "main": "index.js",
   "scripts": {

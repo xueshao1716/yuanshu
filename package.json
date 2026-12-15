@@ -1,6 +1,6 @@
 {
   "name": "yuanshu",
-  "version": "2.242.4",
+  "version": "2.244.0",
   "author": "xueshao1716 <xue-xiaofeng@outlook.com> (QQ 37303467)",
   "license": "Apache-2.0",
   "private": true,
@@ -22,6 +22,7 @@
     "start": "node server.mjs",
     "test": "node --test --test-concurrency=1 tests/unit/*.test.mjs",
     "verify": "node scripts/verify-workbench.mjs",
+    "check:secrets": "node scripts/check-secrets.mjs",
     "build:frontend": "npm --prefix frontend run build",
     "version:bump": "node scripts/bump-version.mjs",
     "prune:dist": "node scripts/prune-dist.mjs",
