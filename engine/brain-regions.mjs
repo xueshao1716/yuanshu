@@ -153,6 +153,9 @@ export const PROTOCOL_KEEP_TOOLS = new Set([
   // 工具表里没有，她只能用 bash 找别的路。图/视频没被裁，所以只有配音这一个"注册不上"。
   // share_project 同理：红线写「外链唯一做法 = share_project」，裁掉等于把唯一的门焊死。
   "generate_tts", "share_project",
+  // 2026-12-15：电脑操作被裁的同一个坑。用户给了会话级授权，但工具表里没有 →
+  // 授权了也调不了。它不是"高级玩具"：授权链已经由用户显式开关把关，工具本身很小。
+  "computer_use",
 ]);
 
 /** 按工具档过滤 schema 列表（保留函数名与结构，不认识的工具默认保留）。 */
