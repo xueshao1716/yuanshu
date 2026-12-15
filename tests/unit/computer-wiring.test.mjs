@@ -16,7 +16,9 @@ test('computer tool is wired to both engines and local approval',()=>{
 });
 test('system UI exposes scoped grant, clear support boundary and stop',()=>{
   const panel=read('frontend/src/components/panels/ComputerUsePanel.tsx');
-  for(const word of ['立即停止','免逐步确认','操作会话','目标窗口','屏幕文字','/api/computer/stop','/api/computer/grant','/api/computer/target'])assert.ok(panel.includes(word),word);
+  for(const word of ['立即停止','免逐步确认','操作会话','屏幕文字','/api/computer/stop','/api/computer/grant','观察哪个窗口在 observe 时决定'])assert.ok(panel.includes(word),word);
+  // 2026-12-15：授权不再绑定/切换窗口——面板不拉窗口列表、不提供目标窗口下拉和切换按钮。
+  for(const gone of ['目标窗口','切换目标窗口','/api/computer/target','/api/computer/windows'])assert.ok(!panel.includes(gone),`panel should not contain ${gone}`);
   // 2026-10-14：电脑控制是限时授权，归授权中心「桌面操作」；任务页、系统页都不放
   assert.ok(read('frontend/src/pages/Grants.tsx').includes("area === 'desktop' && <ComputerUsePanel />"));
   assert.ok(!read('frontend/src/pages/Tasks.tsx').includes('ComputerUsePanel'));
@@ -26,4 +28,15 @@ test('system UI exposes scoped grant, clear support boundary and stop',()=>{
   assert.ok(panel.includes('电脑操作（一次授权）'));
   assert.ok(panel.includes('不需要分别给元枢、应用或窗口开权限'));
   assert.ok(panel.includes('只确认这一步操作'));
+});
+test('聊天内授权卡：ChatArea 处理 computer-grant 并区分文案；开授权仍只许本机批准',()=>{
+  const chat=read('frontend/src/components/chat/ChatArea.tsx');
+  for(const word of ["'computer-grant'","'gene-governance'",'允许操作电脑','允许 30 分钟','不允许','ConfirmApi.answer','会话级桌面授权'])assert.ok(chat.includes(word),word);
+  // 弹卡走现有 confirm 通道，批准/拒绝回传仍走 /api/agent/confirm
+  assert.ok(chat.includes('setConfirm(data)'));
+  const server=read('server.mjs');
+  assert.ok(server.includes("pending?.toolName === 'computer-grant' && !isLocalMaintenanceApproval(req)"),'computer-grant 批准须本机');
+  assert.ok(read('engine/agent-pending.mjs').includes("['computer-grant', ['电脑操作授权', true]]"));
+  // 单步 computer-use 仍允许远程批准（2026-11-20 放权不回退）
+  assert.ok(!server.includes("pending?.toolName === 'computer-use' && !isLocalMaintenanceApproval"));
 });

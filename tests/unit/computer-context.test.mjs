@@ -9,13 +9,13 @@ import registry from '../../engine/tools/confirm-registry.mjs';
 
 test('scheduler to desktop chain trusts host session, never model arguments, and carries cancellation', async t => {
   let observations = 0;
-  const win = { handle:'fixture', pid:1, title:'Isolated test', process:'notepad' };
-  const adapter = { supported:true, windows:async()=>[win],
+  const win = { handle:'fixture', pid:1, title:'Isolated test', process:'notepad', foreground:true };
+  const adapter = { supported:true, windows:async()=>[win], foreground:async()=>win,
     observe:async()=>{ observations++; return { window:win, elements:[{id:'field', name:'Body',type:'Edit',actions:['type']}] }; },
     act:async()=>assert.fail('cancelled operation must not reach native input') };
   const service = createComputerUse({adapter,registry,sessionExists:s=>s==='host-session'});
-  const windows = await service.windows();
-  await service.grant({windowId:windows[0].id,sessionId:'host-session'});
+  // 2026-12-15：会话级授权不再需要窗口；observe 不指定窗口时用前台窗口。
+  await service.grant({sessionId:'host-session'});
   const execute = createUnifiedToolExecutor({extraExecutors:{computer_use:(args,ctx)=>computerTool(service,args,ctx)}});
   const gateway = await createGateway({defaultExecutor:execute});
   gateway.tools.register({...COMPUTER_TOOL_SCHEMA.function, parallel:false, executor:(args,ctx)=>execute('computer_use',args,ctx)});

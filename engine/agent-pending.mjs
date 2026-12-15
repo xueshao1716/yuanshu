@@ -11,6 +11,7 @@ const KINDS = new Map([
   ['cultivation-policy', ['培养策略（一次性）', false]],
   ['maintenance', ['超维模式', true]],
   ['computer-use', ['电脑操作', false]], // 2026-11-20 放权：单步可在手机/远程批准
+  ['computer-grant', ['电脑操作授权', true]], // 2026-12-15：聊天内弹卡开桌面授权；开授权只许本机确认（与 /api/computer/grant 同一道边界）
 ]);
 
 export function pendingKind(toolName) {
