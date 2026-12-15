@@ -94,7 +94,7 @@ export default function ComputerUsePanel() {
           <details className="mt-2 text-xs">
             <summary className="cursor-pointer select-none text-pi-muted hover:text-pi-text">说明与限制</summary>
             <div className="mt-2 space-y-1 leading-relaxed">
-              <p>这是一个限时的本次桌面授权，覆盖整个桌面，不拆成应用权限或窗口权限。支持桌面上可被 Windows 无障碍接口读取的普通应用；浏览器、终端、密码/认证、安全设置等高风险界面会被拦截。</p>
+              <p>这是一个限时的本次桌面授权，覆盖整个桌面，不拆成应用权限或窗口权限。支持桌面上可被 Windows 无障碍接口读取的应用（含浏览器与终端窗口）；凭据/密码、锁屏、安全中心、系统设置、任务管理器、注册表等安全界面仍会被拦截。</p>
               <p>读取到的屏幕文字与截图会进入所选会话，并可能发送给该会话使用的模型，请先关闭敏感内容。</p>
               <p>默认按控件树元素操作；模型观察时可以用截图看当前观察窗口（默认前台窗口，也可以在 observe 时指定标题/进程/id）。坐标点击/拖动/输入/按键默认关闭，勾选「允许坐标操作」后才可用（每步仍按下面的确认规则执行）。截图模式下无法自动识别密码框，请勿授权密码管理、银行或安全设置类窗口。</p>
             </div>

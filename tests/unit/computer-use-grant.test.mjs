@@ -110,7 +110,7 @@ test('前台是黑名单/读不到时明确报错，不随便挑别的窗口；�
   await f.service.grant({ sessionId: 's1' });
   const before = f.observedWindows.length;
   f.adapter.foreground = async () => { throw new Error('Blocked high-risk application'); };
-  await assert.rejects(() => f.service.observe('s1'), err => /无法确定前台窗口/.test(err.message) && /高风险/.test(err.message) && /windows/.test(err.message));
+  await assert.rejects(() => f.service.observe('s1'), err => /无法确定前台窗口/.test(err.message) && /安全界面/.test(err.message) && /windows/.test(err.message));
   assert.equal(f.observedWindows.length, before);
   f.adapter.foreground = async () => null;
   await assert.rejects(() => f.service.observe('s1'), /无法确定前台窗口/);
@@ -306,10 +306,14 @@ test('windows 动作：短列表、前台优先、最多 15 个；不需要授�
   assert.match(empty.notice, /没有找到可操作窗口/);
 });
 
-test('高风险应用仍在原生层被拦：ps1 黑名单 + 统一 DescribeWindow + ASCII-only', () => {
+test('安全界面仍在原生层被拦；浏览器与终端已放行；DescribeWindow 统一校验 + ASCII-only', () => {
   const ps1 = fs.readFileSync(new URL('../../engine/computer-use/windows-uia.ps1', import.meta.url), 'utf8');
-  for (const name of ['cmd', 'powershell', 'windowsterminal', 'regedit', 'msedge', 'chrome', 'credentialui', 'winlogon', 'services']) {
+  for (const name of ['regedit', 'taskmgr', 'credentialui', 'logonui', 'lockapp', 'winlogon', 'services', 'systemsettings', 'control', 'lsass']) {
     assert.ok(ps1.includes(`'${name}'`), `ps1 黑名单缺 ${name}`);
+  }
+  // 2026-12-15：用户明确要求打通浏览器和终端 —— 它们不再在拒绝名单里。
+  for (const name of ['cmd', 'powershell', 'windowsterminal', 'msedge', 'chrome', 'firefox', 'brave', 'opera']) {
+    assert.equal(ps1.includes(`'${name}'`), false, `${name} 应已放行（不再在 $blocked 名单中）`);
   }
   assert.ok(ps1.includes("if ($blocked -contains $name) { throw 'Blocked high-risk application' }"));
   // windows 列表、默认前台、观察/动作都走同一个 DescribeWindow/ResolveWindow 校验

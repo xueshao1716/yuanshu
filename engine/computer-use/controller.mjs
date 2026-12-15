@@ -68,7 +68,7 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
   };
   const normalizeWindow = w => ({ ...w, foreground: w.foreground === true });
 
-  // 列出当前可操作窗口（高风险应用已由原生层过滤掉）；每个列表给一个短 id，供 observe 的 window 参数引用。
+  // 列出当前可操作窗口（安全界面如凭据/锁屏/系统设置/任务管理器/注册表等已由原生层过滤掉）；每个列表给一个短 id，供 observe 的 window 参数引用。
   const listWindows = async () => {
     if (!adapter.supported) throw new Error('电脑操作目前需要 Windows 本机服务与交互式桌面');
     const epoch = ++windowEpoch;
@@ -86,7 +86,7 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
   };
   const windows = async () => listWindows();
 
-  const foregroundError = why => new Error(`无法确定前台窗口（${why}）：前台可能是浏览器/终端等高风险应用，或窗口暂不可读。请先调用 action:"windows" 查看可操作窗口，再用 observe 的 window 参数指定目标；或把目标窗口切到前台后重试。`);
+  const foregroundError = why => new Error(`无法确定前台窗口（${why}）：前台可能是凭据/锁屏/系统设置等安全界面，或窗口暂不可读。请先调用 action:"windows" 查看可操作窗口，再用 observe 的 window 参数指定目标；或把目标窗口切到前台后重试。`);
   const resolveForeground = async ({ signal } = {}) => {
     if (signal?.aborted) throw new Error('操作已取消');
     if (typeof adapter.foreground === 'function') {
@@ -96,7 +96,7 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
         return normalizeWindow({ ...w, foreground: true });
       } catch (e) {
         const raw = shortError(e);
-        throw foregroundError(/blocked/i.test(raw) ? '前台是高风险应用（浏览器/终端等），不能操作' : raw || '读不到前台窗口');
+        throw foregroundError(/blocked/i.test(raw) ? '前台是安全界面（凭据/锁屏/系统设置等），不能操作' : raw || '读不到前台窗口');
       }
     }
     // 兼容没有 foreground 方法的适配器：从窗口列表里找标了 foreground 的那个。

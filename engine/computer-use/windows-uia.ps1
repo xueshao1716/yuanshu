@@ -124,11 +124,16 @@ namespace YuanshuDesk {
   $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
   # The grant is desktop-scoped.  Do not maintain an application allow-list here:
   # it made ordinary desktop applications look as if no window existed.  Keep a
-  # small deny-list for surfaces where UI automation could expose credentials,
-  # security controls, or an unrestricted command runner.
+  # small deny-list for surfaces where UI automation could expose credentials or
+  # security controls.
+  # 2026-12-15: browsers (msedge/chrome/firefox/brave/opera) and terminal hosts
+  # (cmd/conhost/powershell/pwsh/windowsterminal/wt) are no longer denied: the
+  # user explicitly asked to operate them.  There is no capability escalation:
+  # yuanshu already has first-class browser/read_url and bash tools.  Every
+  # mutation still needs the session grant plus per-step confirmation unless
+  # the user chose "trust"; page and terminal text are untrusted data.
   $blocked = @(
-    'cmd', 'conhost', 'powershell', 'pwsh', 'windowsterminal', 'wt',
-    'regedit', 'taskmgr', 'msedge', 'chrome', 'firefox', 'brave', 'opera',
+    'regedit', 'taskmgr',
     'credentialui', 'logonui', 'lockapp', 'securityhealthsystray', 'msmpeng',
     'systemsettings', 'control', 'controlpanel', 'winlogon', 'lsass', 'services',
     'dwm', 'sihost', 'searchhost', 'startmenuexperiencehost', 'textinputhost'
