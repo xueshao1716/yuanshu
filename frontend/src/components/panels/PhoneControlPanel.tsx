@@ -69,7 +69,7 @@ export default function PhoneControlPanel() {
             <input type="checkbox" className="mt-1" checked={!!native.bubble} onChange={e => { bridge()?.setBubble?.(e.target.checked); setTimeout(refresh, 300) }} />
             <span className="space-y-1">
               <span className="block text-pi-text">问小语悬浮球{native.bubble && !native.accessibility && <span className="text-pi-danger">（要先在无障碍设置里启用元枢）</span>}</span>
-              <span className="block text-pi-dim">屏幕边上一个小圆球，在任何应用里都能用：点一下提问，长按直接说话，双击把当前屏幕的文字一起带给小语（比如聊天界面里问「这条怎么回」）。可以拖，松手贴边。支付/银行类应用里不读屏。</span>
+              <span className="block text-pi-dim">轻点提问，长按说话，双击带上屏幕文字。拖动可换边，支付和银行应用不读屏。</span>
             </span>
           </label>}
           {bridge()?.setMoneyOnly && <label className="flex items-start gap-3 text-sm min-h-11">
@@ -88,7 +88,7 @@ export default function PhoneControlPanel() {
           </div>
           {native.batteryFree === false && <p className="text-sm text-pi-danger leading-relaxed">电池优化还开着：元枢一切到后台（比如替你打开别的应用时），系统可能把它冻住，指令就断了。点「后台保活」关掉；荣耀/华为手机还要到 设置 → 应用 → 应用启动管理 → 元枢，改成手动管理并打开「允许后台活动」。</p>}
           <p className="text-sm text-pi-dim leading-relaxed">当前线路：{native.route || '域名'}。和电脑连同一个 Wi-Fi，或手机装上 Tailscale 并登录和电脑同一个账号，会自动改走直连（快几百倍）；连不上自动回到域名。电量、网络这些不用开关，随时能查。</p>
-          <p className="text-sm text-pi-dim leading-relaxed">设为默认数字助理后，长按电源键或主页键会直接打开元枢语音。屏幕操作时右侧有紫色「停」小圆按钮（可上下拖），点一下立刻收回；打电话、发短信，以及点付款/下单/转账这类按钮前都会在手机上问你。{!native.screenshot && '这台手机低于 Android 11，不支持截图（读界面文字不受影响）。'}</p>
+          <p className="text-sm text-pi-dim leading-relaxed">设为默认数字助理后，长按电源键或主页键会直接打开元枢语音。操作手机时，悬浮球变成红橙色「停」，轻点即可收回授权。即使平时关闭悬浮球，操作时也会显示。打电话、发短信，以及点付款/下单/转账这类按钮前都会在手机上问你。{!native.screenshot && '这台手机低于 Android 11，不支持截图（读界面文字不受影响）。'}</p>
         </div> : <p className="text-sm text-pi-dim border-t border-pi-border-soft pt-4">能力开关在手机上：用元枢安卓 App 打开「授权中心 → 手机控制」。</p>}
       </div>
     </section>

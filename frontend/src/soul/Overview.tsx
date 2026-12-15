@@ -1,4 +1,3 @@
-import AutoPatchCard from './AutoPatchCard'
 import useSWR from 'swr'
 import TasteList from './TasteList'
 import MoodDiaryList from './MoodDiary'
@@ -24,16 +23,17 @@ export const sections = [
   // 2026-11-10：关系 / 五维成长与世代 / 正向账本 / 教训复习——后台早就有只读接口，前端一直没出口。
   ['growth','成长与自省','关系进度、五维成长、做对过的事、教训复习'],
   ['voice','声音与形象','外貌、服装、声音与现有立绘'],
+  ['autopatch','自动补丁','查看代码改动，决定是否合并。'],
   // 2026-11-18：公仔开关和形象从「声音与形象」拆出来单独一页
   ['pet','桌面公仔','是否显示在桌面、展开方式、主动打扰与立绘'], ['history','审批与回退','修订、人工确认与安全撤回'],
 ] as const
 export type Section = typeof sections[number][0]
-// 导航按 6 组呈现，组内用子标签切换；分区本身不变，草稿与确认逻辑照旧按分区判断。
+// 组内用子标签切换，草稿与确认逻辑按分区判断。
 export const groups = [
   ['overview','总览',['overview']], ['self','身份与形象',['identity','voice']], ['pet','桌面公仔',['pet']],
   ['nature','性格与情绪',['genes','rhythm']], ['mind','记忆与学习',['memory','learning']],
   ['growth','成长与自省',['growth']],
-  ['cultivation','智能体培养',['cultivation']], ['records','记录与协作',['history','team','mother']],
+  ['cultivation','智能体培养',['cultivation']], ['records','记录与协作',['history','autopatch','team','mother']],
 ] as const satisfies readonly (readonly [string,string,readonly Section[]])[]
 export const groupOf = (id: Section) => groups.find(g => (g[2] as readonly Section[]).includes(id))!
 export default function Overview({open}: {open:(section:Section)=>void}) {
@@ -68,9 +68,6 @@ export default function Overview({open}: {open:(section:Section)=>void}) {
     <Block title="记忆 Wiki" hint="把记忆、经验库、知识库按主题摊开成你能读的页面。手写过的页不会被覆盖。">
       <WikiCard />
     </Block>
-    <Block title="自动补丁" hint="系统自己写的改动。只在独立分支上，合并之前不影响任何东西：看改动 → 满意就合并，不满意就丢弃。">
-      <AutoPatchCard />
-</Block>
     <Block title="收件箱" hint="自动上报的崩溃回执 + 你提交的反馈。分组看条数，可以标完成或忽略。">
       <FeedbackCard />
     </Block>

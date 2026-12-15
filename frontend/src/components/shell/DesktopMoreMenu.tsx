@@ -3,6 +3,7 @@ import { Ellipsis } from 'lucide-react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import type { Route } from '../../hooks/useHashRoute'
 import { groupRoutes, railOwner } from '../../nav'
+import { PatchBadge } from '../../soul/usePatches'
 
 export default function DesktopMoreMenu({
   items,
@@ -49,6 +50,7 @@ export default function DesktopMoreMenu({
                     >
                       <n.icon className="w-4 h-4 flex-shrink-0" strokeWidth={1.8} />
                       {n.label}
+                      {n.route === 'soul' && <PatchBadge />}
                     </Menu.Item>
                   ))}
                 </div>

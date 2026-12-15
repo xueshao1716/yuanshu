@@ -1,25 +1,8 @@
-import useSWR from 'swr'
 import { useState } from 'react'
 import { api } from '../api'
-
-/**
- * 小语自己改的地方（2026-10-28 改版）
- *
- * 用户反馈：「自动补丁这个界面有点工程化，不够工作化」
- * 改法：不提分支/commit，只说人话——改了什么、影响多大、你点哪个。
- * 三个动作：看看改了什么 / 用上这个改动 / 不要这个改动。
- */
-type Patch = {
-  branch: string
-  commit: string
-  subject: string
-  at: number | null
-  stat: string
-  files: string[]
-}
+import type { usePatches } from './usePatches'
 
 const PatchApi = {
-  list: () => api<{ ok: boolean; error?: string; items: Patch[]; state?: Record<string, { state: string; files: number; ageDays: number | null; reasons: string[] }> }>('/api/autopatch/patches'),
   diff: (branch: string) => api<{ ok: boolean; diff?: string; error?: string; truncated?: boolean }>(
     `/api/autopatch/diff?branch=${encodeURIComponent(branch)}`),
   // 2026-10-28：先领一次性凭据（绑 commit sha），再凭它合并——防"批准 A、合并 B"
@@ -27,15 +10,6 @@ const PatchApi = {
   merge: (branch: string, token: string) => api<{ ok: boolean; error?: string; reason?: string; conflict?: boolean; files?: string[] }>('/api/autopatch/merge', { method: 'POST', body: { branch, token } }),
   discard: (branch: string) => api<{ ok: boolean; error?: string }>('/api/autopatch/discard', { method: 'POST', body: { branch } }),
 }
-
-const btn = (primary = false): React.CSSProperties => ({
-  display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-  minHeight: 32, padding: '0 14px', borderRadius: 999, fontSize: 12.5, lineHeight: 1, cursor: 'pointer',
-  border: `1px solid ${primary ? 'var(--pi-accent, #2f6bff)' : 'var(--pi-border-soft, #bfc4cb)'}`,
-  background: primary ? 'var(--pi-accent-soft, rgba(47,107,255,0.12))' : 'var(--pi-bg3, #eef0f3)',
-  color: primary ? 'var(--pi-accent, #2f6bff)' : 'var(--pi-text, #222)',
-  fontWeight: primary ? 600 : 400,
-})
 
 /** 把 `+115 −13` 说成人话；认不出来就不说。 */
 function humanStat(stat: string): string {
@@ -53,8 +27,8 @@ function cleanSubject(s: string): string {
     .trim()
 }
 
-export default function AutoPatchCard() {
-  const { data, mutate, isLoading } = useSWR('autopatch-patches', () => PatchApi.list(), { refreshInterval: 60000 })
+export default function AutoPatchCard({ patches }: { patches: ReturnType<typeof usePatches> }) {
+  const { data, mutate, isLoading, error } = patches
   const state = data?.state || {}
   const [openDiff, setOpenDiff] = useState<string | null>(null)
   const [diff, setDiff] = useState('')
@@ -84,8 +58,8 @@ export default function AutoPatchCard() {
       if (!ok.ok || !ok.token) { setMsg(ok.error || '拿不到审批凭据，请重试'); return }
       // ② 凭据执行：如果这中间分支又被改过，sha 对不上会被拒
       const r = await PatchApi.merge(branch, ok.token)
-      if (r.ok) setMsg('✓ 已用上')
-      else if (r.conflict) setMsg(`⚠️ ${r.error} 点「不要这个改动」清掉它，让她基于现在的代码重新提一个。`)
+      if (r.ok) setMsg('补丁已合并')
+      else if (r.conflict) setMsg(r.error || '合并有冲突，请检查改动。')
       else setMsg(r.error || '没成功')
       await mutate()
     } catch (e: any) { setMsg(String(e?.message || e).slice(0, 120)) }
@@ -97,98 +71,44 @@ export default function AutoPatchCard() {
     setBusy(branch); setMsg('')
     try {
       const r = await PatchApi.discard(branch)
-      setMsg(r.ok ? '✓ 已丢掉' : (r.error || '没成功'))
+      setMsg(r.ok ? '补丁已丢弃' : (r.error || '没成功'))
       await mutate()
     } catch (e: any) { setMsg(String(e?.message || e).slice(0, 120)) }
     finally { setBusy('') }
   }
 
-  if (isLoading) return <p className="tone-sources-dim">读取中…</p>
-  if (data && data.ok === false) return <p className="tone-sources-dim">{data.error || '暂时读不到'}</p>
-  if (!items.length) {
-    return (
-      <div className="tone-sources">
-        <p className="tone-sources-line">
-          现在没有要你点头的改动。
-        </p>
-        <p className="tone-sources-dim">
-          小语自己动手改完代码后，会先把改动放在这里等你看——<strong>在你说“用上”之前，什么都不会变</strong>。
-        </p>
-      </div>
-    )
-  }
+  if (isLoading) return <p className="soul-hint" role="status">正在读取补丁…</p>
+  if (error || !data?.ok) return <div className="soul-patches" role="alert">
+    <p className="soul-hint">{data?.error || '暂时无法读取补丁'}</p>
+    <button type="button" onClick={() => void mutate()}>重试</button>
+  </div>
 
   return (
-    <div className="tone-sources">
-      <p className="tone-sources-line">
-        有 <strong>{items.length}</strong> 处改动等你看。
-        <span className="tone-sources-dim">这些改动还没生效，点「用上」才算数。</span>
-      </p>
-
-      {items.map((p) => {
-        const st = state[p.branch]
-        return (
-          <article key={p.branch} className="soul-record">
-            <h4 style={{ fontWeight: 600 }}>
-              {cleanSubject(p.subject)}
-              {st ? (
-                <span
-                  style={{
-                    marginLeft: 8, fontSize: 11, padding: '1px 7px', borderRadius: 999,
-                    border: '1px solid var(--pi-border-soft, #bfc4cb)',
-                    color: st.state === 'stale' ? 'var(--pi-warn, #d97706)' : 'var(--pi-dim2)',
-                    fontWeight: 400,
-                  }}
-                >
-                  {st.state === 'stale' ? '放了几天了' : '等你决定'}
-                </span>
-              ) : null}
-            </h4>
-
-            <p className="tone-sources-dim">
-              {humanStat(p.stat)}
-              {p.at ? ` · ${new Date(p.at).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}` : ''}
-            </p>
-
-            {p.files?.length ? (
-              <details style={{ marginTop: 2 }}>
-                <summary className="tone-sources-dim" style={{ cursor: 'pointer', fontSize: 12 }}>
-                  涉及 {p.files.length} 个文件
-                </summary>
-                <p className="tone-sources-dim" style={{ marginTop: 4, fontSize: 12 }}>
-                  {p.files.slice(0, 12).join('、')}{p.files.length > 12 ? ` 等 ${p.files.length} 个` : ''}
-                </p>
-              </details>
-            ) : null}
-
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
-              <button type="button" style={btn()} disabled={busy === p.branch} onClick={() => showDiff(p.branch)}>
-                {openDiff === p.branch ? '收起' : '看看改了什么'}
-              </button>
-              <button type="button" style={btn(true)} disabled={busy === p.branch} onClick={() => merge(p.branch)}>
-                用上这个改动
-              </button>
-              <button type="button" style={btn()} disabled={busy === p.branch} onClick={() => discard(p.branch)}>
-                不要这个改动
-              </button>
-            </div>
-
-            {openDiff === p.branch && (
-              <>
-                <p className="tone-sources-dim" style={{ marginTop: 8, fontSize: 12 }}>
-                  下面是逐行的代码对比（<span style={{ color: 'var(--pi-success, #16a34a)' }}>绿色是加的</span>、
-                  <span style={{ color: 'var(--pi-danger, #dc2626)' }}>红色是删的</span>）。看不懂也没关系，直接决定用不用就行。
-                </p>
-                <pre style={{ whiteSpace: 'pre-wrap', fontSize: 11.5, lineHeight: 1.55, maxHeight: 420, overflow: 'auto', margin: '6px 0 0', color: 'var(--pi-dim2)' }}>
-                  {diff}
-                </pre>
-              </>
-            )}
-          </article>
-        )
-      })}
-
-      {msg ? <p className="tone-sources-dim">{msg}</p> : null}
+    <div className="soul-patches">
+      {msg && <p className="soul-hint" role="status">{msg}</p>}
+      {!items.length && <p className="soul-hint">暂无待审补丁</p>}
+      {items.map(p => (
+        <article key={p.branch} className="soul-record">
+          <h3 className="font-semibold">{cleanSubject(p.subject)}</h3>
+          <p className="tone-sources-dim">
+            {state[p.branch]?.state === 'stale' && '已搁置多日 · '}
+            {humanStat(p.stat)}
+            {p.at ? ` · ${new Date(p.at).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}` : ''}
+          </p>
+          {!!p.files?.length && <details className="mt-2">
+            <summary className="cursor-pointer text-sm">涉及 {p.files.length} 个文件</summary>
+            <ul className="tone-sources-dim">{p.files.map(file => <li key={file}>{file}</li>)}</ul>
+          </details>}
+          <div className="soul-actions">
+            <button type="button" disabled={!!busy} aria-expanded={openDiff === p.branch} onClick={() => showDiff(p.branch)}>
+              {openDiff === p.branch ? '收起' : '看看改了什么'}
+            </button>
+            <button type="button" className="patch-accept" disabled={!!busy} onClick={() => merge(p.branch)}>用上这个改动</button>
+            <button type="button" disabled={!!busy} onClick={() => discard(p.branch)}>不要这个改动</button>
+          </div>
+          {openDiff === p.branch && <pre>{diff || '没有差异'}</pre>}
+        </article>
+      ))}
     </div>
   )
 }

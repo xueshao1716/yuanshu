@@ -12,6 +12,8 @@ test("独立页面名称精确导航，普通句子不误跳", () => {
   for (const route of ["health", "agents", "goals", "sop", "followups", "aboutme", "plugins"]) {
     assert.equal(parseOpenIntent("打开" + ROUTE_LABELS[route])?.route, route);
   }
+  for (const name of ["目标", "长期目标", "目标与跟进"]) assert.equal(parseOpenIntent("打开" + name)?.route, "goals");
+  assert.equal(parseOpenIntent("打开待跟进")?.route, "followups");
   assert.equal(parseOpenIntent("看看目标是否合适"), null);
 });
 

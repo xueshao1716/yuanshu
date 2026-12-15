@@ -71,7 +71,7 @@ export default function CommandPalette({ open, onClose, nav, onRightPanel, onMod
       page('grants', '打开授权中心（放权 / 提权 / 批准）', ShieldCheck),
       page('goals', '打开目标（长期目标的完整时间线）', Target),
       page('sop', '打开流程与时间线（SOP）', Workflow),
-      page('autopatch', '打开自动补丁', GitCompare),
+      page('autopatch', '灵魂培养 · 自动补丁', GitCompare),
       page('followups', '打开跟进（你说过要办的事 · 快用完的东西）', ListTodo),
       page('aboutme', '打开关于你（她记得你什么，可改可删）', UserRound),
       { key: 'rp-inspect', icon: ClipboardCheck, label: '右栏 · 任务检查', hint: '对话页', run: () => { onRightPanel('inspect'); nav('chat'); onClose() } },

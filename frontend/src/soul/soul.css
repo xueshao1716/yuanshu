@@ -18,6 +18,13 @@
 .soul-page .soul-nav button[aria-current] { background:var(--pi-bg2); border-color:var(--pi-border); }
 .soul-mobile-nav { display:none; }
 .soul-workarea { min-width:0; }
+.soul-page .soul-patch-alert { color:var(--pi-accent); border-color:transparent; background:transparent; font-weight:600; }
+.soul-patches { margin-top:16px; min-width:0; }
+.soul-patches .soul-record:first-child { border-top:0; padding-top:0; }
+.soul-patches .soul-actions { margin:12px 0 0; gap:8px; }
+.soul-page .soul-patches button { padding:8px 12px; }
+.soul-page .soul-patches .patch-accept { color:var(--pi-accent); }
+.soul-patches pre { white-space:pre-wrap; overflow:auto; max-height:420px; font-size:12px; margin-top:12px; }
 .soul-section-heading { padding-bottom:20px; border-bottom:1px solid var(--pi-border); }
 .soul-section-heading h2 { font-size:24px; font-weight:650; line-height:1.3; margin:0; }
 .soul-section-heading p { color:var(--pi-dim); margin-top:8px; }
@@ -69,6 +76,12 @@
 .soul-page .soul-gallery[aria-pressed=true] { border-color:var(--pi-accent); background:var(--pi-bg2); }
 @media(max-width:900px) { .soul-shell { padding:20px 20px 48px; } .soul-layout { gap:24px; grid-template-columns:180px minmax(0,1fr); } .soul-galleries { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media(max-width:640px) { .soul-shell { padding:18px 16px 48px; } .soul-layout { display:block; margin-top:20px; } .soul-nav { display:none; } .soul-mobile-nav { display:flex; flex-direction:column; gap:6px; margin-bottom:24px; } .soul-form { grid-template-columns:1fr; } .soul-page .soul-directory button { grid-template-columns:1fr 18px; gap:4px 12px; } .soul-directory button span:first-of-type { grid-column:1; grid-row:2; font-size:13px; } .soul-directory button span:last-child { grid-column:2; grid-row:1 / 3; align-self:center; } .soul-section-heading h2 { font-size:22px; } .soul-confirm { padding:14px; } .soul-facts { gap:16px 24px; } }
+@media(max-width:520px) {
+  .soul-subtabs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .soul-page .soul-subtabs button { min-height:44px; padding:6px; border-radius:var(--pi-radius-sm,8px); }
+  .soul-patches .soul-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .soul-patches .soul-actions button:first-child { grid-column:1 / -1; }
+}
 @media(prefers-reduced-motion:reduce) { .soul-page button { transition:none; } }
 
 /* 灵魂图谱（2026-10-06）：画布画线与辉光，节点是绝对定位的按钮，由 JS 每帧写 transform */

@@ -3,8 +3,6 @@ import useSWR from 'swr'
 import { ListTodo, Check, X, BellOff, Clock, RotateCcw, Plus } from 'lucide-react'
 import { FollowupApi, type FollowupItem } from '../api'
 import EmptyState from '../components/EmptyState'
-import PageHeader from '../components/PageHeader'
-import SectionHeader from '../components/SectionHeader'
 import { toast } from '../components/shell/Toast'
 
 // 跟进页（2026-11-29，学小豆的「帮你跟进」）：你在对话里说过要办的事、开封过的消耗品。
@@ -28,7 +26,7 @@ function OpenRow({ it, onDone }: { it: FollowupItem; onDone: () => void }) {
   }
   const btn = 'min-h-11 px-3 text-sm inline-flex items-center gap-1'
   return (
-    <li className="panel space-y-2" data-slot="followup-open">
+    <li className="space-y-2" data-slot="followup-open">
       <p className="text-sm text-pi-text break-words">{it.text}</p>
       <p className="text-xs text-pi-dim">
         {it.overdue ? '到点了' : `${when(it.askAt)} 问你`}
@@ -39,8 +37,11 @@ function OpenRow({ it, onDone }: { it: FollowupItem; onDone: () => void }) {
       <div className="flex flex-wrap gap-2">
         <button type="button" className={`${btn} btn-primary`} disabled={busy} onClick={() => act('done')}><Check size={14} aria-hidden="true" />{it.kind === 'supply' ? '补上了' : '办完了'}</button>
         <button type="button" className={btn} disabled={busy} onClick={() => act('snooze', 1)}><Clock size={14} aria-hidden="true" />明天再问</button>
+        <details>
+          <summary>更多</summary>
         <button type="button" className={btn} disabled={busy} onClick={() => act('drop')}><X size={14} aria-hidden="true" />不用了</button>
         <button type="button" className={`${btn} text-pi-dim`} disabled={busy} title="以后同类的事不再记、不再提" onClick={() => act('mute')}><BellOff size={14} aria-hidden="true" />别再提</button>
+        </details>
       </div>
     </li>
   )
@@ -67,22 +68,21 @@ export default function Followups() {
   }
   const open = data?.open || []
   return (
-    <div className="page-shell space-y-6">
-      <PageHeader title="跟进" description="小语会跟进对话里的待办和已开封的消耗品。每件事最多提醒两次。" />
+    <div className="space-y-4">
+      {!data && !error && <p role="status">读取中…</p>}
       {error && <p role="alert" className="text-sm text-pi-danger">读取失败，请刷新重试</p>}
 
       <section className="space-y-3">
-        <SectionHeader title={`在跟的（${open.length}）`} />
         <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); void add() }}>
-          <input className="input-pi flex-1 min-w-[12rem] min-h-11" value={text} onChange={(e) => setText(e.target.value)} placeholder="手动加一件，比如：周五去体检" aria-label="要跟进的事" />
+          <input className="input-pi flex-1 min-w-[12rem] min-h-11" value={text} onChange={(e) => setText(e.target.value)} placeholder="添加待办，例如周五去体检" aria-label="要跟进的事" />
           <button type="submit" className="btn-primary min-h-11 px-3 inline-flex items-center gap-1" disabled={!text.trim()}><Plus size={14} aria-hidden="true" />加上</button>
         </form>
         {data && open.length === 0 && <EmptyState icon={ListTodo} title="现在没有要跟的事" hint="在对话里说「我明天要…」「提醒我…」，这里就会出现。" />}
         <ul className="space-y-2">{open.map((it) => <OpenRow key={it.id} it={it} onDone={refresh} />)}</ul>
       </section>
 
-      <section className="space-y-3">
-        <SectionHeader title="消耗品" description="说过「开了一袋/一瓶…」的会记在这里。说了能用多久就按你说的；没说就按前后两次开封的间隔推算。" />
+      <details className="space-y-3">
+        <summary>补货提醒</summary>
         <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); void opened() }}>
           <input className="input-pi flex-1 min-w-[8rem] min-h-11" value={supply} onChange={(e) => setSupply(e.target.value)} placeholder="今天开了：猫粮" aria-label="开封的东西" />
           <input className="input-pi w-28 min-h-11" value={days} onChange={(e) => setDays(e.target.value.replace(/\D/g, ''))} placeholder="能用几天" inputMode="numeric" aria-label="能用几天（可不填）" />
@@ -98,21 +98,9 @@ export default function Followups() {
             ))}
           </ul>
         )}
-      </section>
+      </details>
 
-      {(data?.muted || []).length > 0 && (
-        <section className="space-y-3">
-          <SectionHeader title="别再提" description="这些你说过不用再提，同类的不会再记、也不会再推。" />
-          <ul className="flex flex-wrap gap-2">
-            {data!.muted.map((m) => (
-              <li key={m.key} className="inline-flex items-center gap-1 px-2 py-1 rounded-pi-pill border border-pi-border text-sm">
-                <span className="break-all">{m.text}</span>
-                <button type="button" className="min-h-8 px-1 text-pi-dim" aria-label={`把「${m.text}」移出别再提`} title="移出" onClick={async () => { await FollowupApi.unmute(m.key); refresh() }}><X size={14} aria-hidden="true" /></button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      {!!data?.muted?.length && <a className="block text-sm text-pi-dim" href="#/aboutme?group=muted">管理「别再提」（{data.muted.length}）</a>}
 
       {(data?.closed || []).length > 0 && (
         <details>

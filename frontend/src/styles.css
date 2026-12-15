@@ -1800,7 +1800,7 @@ button:focus:not(:focus-visible) { outline: none; }
 /* ── Toast 层：桌面 bottom 4rem；移动端抬到 TabBar(48px)+安全区之上，避免遮挡 ── */
 .toast-stack { bottom: 4rem; }
 @media (max-width: 768px) {
-  .toast-stack { bottom: calc(3.25rem + env(safe-area-inset-bottom, 0px)); }
+  .toast-stack { bottom: calc(58px + var(--pi-safe-bottom)); }
 }
 
 @media (max-width: 768px) {
@@ -1820,19 +1820,46 @@ button:focus:not(:focus-visible) { outline: none; }
   }
 }
 
-/* ── Task 2：移动主导航与桌面辅助面板 ── */
+/* WebView 和浏览器可能同时报告手势区，只留一份。 */
+:root {
+  --pi-safe-bottom: max(var(--pi-native-bottom, 0px), env(safe-area-inset-bottom, 0px));
+}
 .mobile-tab-bar {
-  min-height: calc(52px + env(safe-area-inset-bottom, 0px));
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  min-height: calc(58px + var(--pi-safe-bottom));
+  padding: 3px env(safe-area-inset-right, 0px) calc(5px + var(--pi-safe-bottom)) env(safe-area-inset-left, 0px);
   background: color-mix(in srgb, var(--pi-bg1) 72%, transparent);
   -webkit-backdrop-filter: blur(18px) saturate(1.15);
   backdrop-filter: blur(18px) saturate(1.15);
 }
 .mobile-tab-button {
   min-height: 44px;
+  min-width: 0;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.mobile-tab-icon {
+  display: grid;
+  place-items: center;
+  width: min(48px, 90%);
+  height: 28px;
+  border-radius: 14px;
+}
+.mobile-tab-label {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+}
+.mobile-tab-button[aria-current="page"] .mobile-tab-icon {
+  background: color-mix(in srgb, var(--pi-accent) 16%, transparent);
+}
+.mobile-tab-button[aria-current="page"] .mobile-tab-label {
+  font-weight: 700;
+}
+.mobile-tab-button:active .mobile-tab-icon {
+  background: color-mix(in srgb, var(--pi-accent) 24%, transparent);
 }
 .mobile-more-sheet {
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: var(--pi-safe-bottom);
   animation: mobile-more-enter var(--pi-motion-base) both;
 }
 .mobile-more-action {

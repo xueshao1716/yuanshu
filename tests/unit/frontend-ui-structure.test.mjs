@@ -117,9 +117,9 @@ test('更多菜单承载设置路由和辅助面板，并提供可访问状态',
   }
   // 2026-11-19：账号管理挪到标题栏；技能商店并入能力（页内分区）→ 15 个页面
   // 2026-11-29：加目标、跟进、关于你 → 18 个页面
-  assert.equal((menu.match(/route: '/g) || []).length, 19, '含流程与时间线共 19 个页面')
+  assert.equal((menu.match(/route: '/g) || []).length, 17, '目标与跟进共用入口，自动补丁并入灵魂培养')
   assert.ok(!menu.includes("route: 'plugins'"), '技能商店已并入能力，不再单列')
-  for (const route of ['canvas', 'autopatch', 'agents', 'sop']) assert.ok(menu.includes(`route: '${route}'`), `更多菜单缺少 ${route}`)
+  for (const route of ['canvas', 'soul', 'agents', 'sop']) assert.ok(menu.includes(`route: '${route}'`), `更多菜单缺少 ${route}`)
   assert.ok(menu.includes('aria-label="账号管理"'), '账号管理入口必须保留（在标题栏）')
   // 2026-11-21：账号管理不能再渲染在带 transform/overflow 的菜单面板里（被裁掉看不见），菜单里也要有看得见的一行入口
   assert.match(menu, /if \(accountsOpen\) return <ProfileManager/)

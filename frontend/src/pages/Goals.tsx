@@ -3,7 +3,6 @@ import useSWR from 'swr'
 import { Target, Check, Pause, Play, RefreshCw, Trash2 } from 'lucide-react'
 import { GoalLoopApi, type LoopGoalDetail, type GoalInsightFull } from '../api'
 import EmptyState from '../components/EmptyState'
-import PageHeader from '../components/PageHeader'
 import SectionHeader from '../components/SectionHeader'
 import { toast } from '../components/shell/Toast'
 import { CHOICE_EVENT } from '../lib/choice-reply.mjs'
@@ -26,7 +25,7 @@ function InsightRow({ ins, busy, onChoose, onSkip }: {
 }) {
   const picked = ins.options.find((o) => o.id === ins.choice)
   return (
-    <li className={`panel space-y-2 ${ins.status === 'pending' ? '' : 'opacity-80'}`}>
+    <li className={`decision-row space-y-2 ${ins.status === 'pending' ? '' : 'opacity-80'}`}>
       <div className="flex flex-wrap items-center gap-2 text-xs text-pi-dim">
         <span>{when(ins.at)}</span>
         <span className="px-1.5 py-0.5 rounded-pi-pill border border-pi-border">{INSIGHT_TEXT[ins.status] || ins.status}</span>
@@ -64,11 +63,20 @@ function GoalBlock({ g, onChanged }: { g: LoopGoalDetail; onChanged: () => void 
     // 选了方案：交给对话去做，和首页一致
     if (r.prompt) window.dispatchEvent(new CustomEvent(CHOICE_EVENT, { detail: { text: r.prompt } }))
   })
+  const pending = g.insights.filter(i => i.status === 'pending')
+  const history = g.insights.filter(i => i.status !== 'pending')
   const live = g.status !== 'done'
   return (
     <section className="space-y-3" data-slot="goal-block">
-      <SectionHeader title={g.title} description={`${STATUS_TEXT[g.status]} · 创建于 ${when(g.createdAt)}${g.lastRunAt ? ` · 最近想过 ${when(g.lastRunAt)}` : ' · 还没跑过'}`} />
+      <SectionHeader title={g.title} />
+      <p className="text-xs text-pi-dim">{STATUS_TEXT[g.status]} · {pending.length} 条待决定 · {g.lastRunAt ? '上次更新 ' + when(g.lastRunAt) : '创建于 ' + when(g.createdAt)}</p>
       {g.detail && <p className="text-sm text-pi-dim break-words">{g.detail}</p>}
+      <ul>{pending.map(ins => (
+        <InsightRow key={ins.id} ins={ins} busy={!!busy}
+          onChoose={oid => void resolve(ins, 'choose', oid)} onSkip={() => void resolve(ins, 'skip')} />
+      ))}</ul>
+      <details>
+        <summary>管理目标</summary>
       <div className="flex flex-wrap gap-2">
         {g.status === 'active' && <button type="button" className="min-h-11 px-3 text-sm inline-flex items-center gap-1" disabled={!!busy} onClick={() => act('run', () => GoalLoopApi.run(g.id), '想好了')}><RefreshCw size={14} aria-hidden="true" />现在想一轮</button>}
         {g.status === 'active' && <button type="button" className="min-h-11 px-3 text-sm inline-flex items-center gap-1" disabled={!!busy} onClick={() => act('pause', () => GoalLoopApi.update(g.id, { status: 'paused' }))}><Pause size={14} aria-hidden="true" />暂停</button>}
@@ -76,22 +84,19 @@ function GoalBlock({ g, onChanged }: { g: LoopGoalDetail; onChanged: () => void 
         {live && <button type="button" className="min-h-11 px-3 text-sm inline-flex items-center gap-1" disabled={!!busy} onClick={() => act('done', () => GoalLoopApi.update(g.id, { status: 'done' }), '目标完成，辛苦了')}><Check size={14} aria-hidden="true" />标记完成</button>}
         <button type="button" className="min-h-11 px-3 text-sm inline-flex items-center gap-1 text-pi-danger" disabled={!!busy} onClick={() => { if (confirm(`删除目标「${g.title}」？它的全部记录也会删掉。`)) void act('del', () => GoalLoopApi.remove(g.id)) }}><Trash2 size={14} aria-hidden="true" />删除</button>
       </div>
-      {g.log.length > 0 && (
-        <details open>
-          <summary className="text-sm text-pi-text cursor-pointer">进展记录（{g.log.length}）</summary>
+      </details>
+      {(g.log.length > 0 || history.length > 0) && (
+        <details>
+          <summary className="text-sm text-pi-text cursor-pointer">历史记录（{g.log.length + history.length}）</summary>
           <ul className="mt-2 space-y-1 text-sm text-pi-dim">
             {g.log.map((l, i) => <li key={i} className="break-words">{when(l.at)} · {l.text}</li>)}
           </ul>
+          <ul>{history.map(ins => (
+            <InsightRow key={ins.id} ins={ins} busy={!!busy}
+              onChoose={oid => void resolve(ins, 'choose', oid)} onSkip={() => void resolve(ins, 'skip')} />
+          ))}</ul>
         </details>
       )}
-      {g.insights.length > 0 ? (
-        <ul className="space-y-2">
-          {g.insights.map((ins) => (
-            <InsightRow key={ins.id} ins={ins} busy={busy === ins.id}
-              onChoose={(oid) => void resolve(ins, 'choose', oid)} onSkip={() => void resolve(ins, 'skip')} />
-          ))}
-        </ul>
-      ) : <p className="text-sm text-pi-dim">还没有洞察。</p>}
     </section>
   )
 }
@@ -102,15 +107,15 @@ export default function Goals() {
   const open = goals.filter((g) => g.status !== 'done')
   const done = goals.filter((g) => g.status === 'done')
   return (
-    <div className="page-shell space-y-6">
-      <PageHeader title="目标" description="小语每天围绕你的长期目标想一轮。这里能看到每个目标的完整时间线：想了什么、你选了什么、跳过了什么。" />
+    <div className="space-y-4">
+      {!data && !error && <p role="status">读取中…</p>}
       {error && <p role="alert" className="text-sm text-pi-danger">读取失败，请刷新重试</p>}
       {data && goals.length === 0 && <EmptyState icon={Target} title="还没有长期目标" hint="在对话首页的「长期目标」卡里设一个，小语就会每天围绕它想一轮。" />}
       {open.map((g) => <GoalBlock key={g.id} g={g} onChanged={() => void mutate()} />)}
-      {done.length > 0 && <>
-        <SectionHeader title={`已完成（${done.length}）`} />
+      {done.length > 0 && <details>
+        <summary>已完成（{done.length}）</summary>
         {done.map((g) => <GoalBlock key={g.id} g={g} onChanged={() => void mutate()} />)}
-      </>}
+      </details>}
     </div>
   )
 }

@@ -11,6 +11,8 @@ import Memory from '../soul/Memory'
 import Cultivation from '../soul/cultivation/Panel'
 import Overview, { groupOf, groups, sections, type Section } from '../soul/Overview'
 import Growth from '../soul/Growth'
+import AutoPatchCard from '../soul/AutoPatchCard'
+import { usePatches } from '../soul/usePatches'
 import { Learning, Mother, Rhythm, Team } from '../soul/LiveSections'
 import { Confirmations, SessionChoice } from '../soul/Confirmations'
 import { errorText } from '../soul/shared'
@@ -24,19 +26,40 @@ function initialSection(): Section {
   try {
     const raw = new URLSearchParams(location.hash.split('?')[1] || '').get('s')
     if (raw && sections.some(([id]) => id === raw)) return raw as Section
+    if (/^#\/?autopatch(?:\?|$)/.test(location.hash)) return 'autopatch'
   } catch {}
   return 'overview'
 }
 
 export default function Soul() {
   const { currentSessionId } = useApp()
+  const patches = usePatches()
+  const { pending } = patches
   const [section,setSection] = useState<Section>(initialSection), [visited,setVisited] = useState<Section[]>([section])
   const [sessionId,setSessionId] = useState(currentSessionId || '')
   // 会话列表异步加载：进页面时当前会话可能还没就绪，就绪后自动补上，不让人从几百个会话里挑。
   useEffect(()=>{if(!sessionId&&currentSessionId)setSessionId(currentSessionId)},[currentSessionId,sessionId])
   const [busy,setBusy] = useState(false), [message,setMessage] = useState(''), [failed,setFailed] = useState(false), [dirty,setDirty] = useState(false)
   const running = useRef(false), heading = useRef<HTMLHeadingElement>(null)
-  const open = (id: Section) => {setSection(id); setVisited(prev=>prev.includes(id)?prev:[...prev,id]); requestAnimationFrame(()=>heading.current?.focus())}
+  const select = (id: Section) => {
+    setSection(id)
+    setVisited(prev => [...prev.filter(v => v !== id), id])
+    requestAnimationFrame(() => heading.current?.focus())
+  }
+  const open = (id: Section) => {
+    const [path, query] = location.hash.split('?')
+    const params = new URLSearchParams(query)
+    params.set('s', id)
+    history.replaceState(history.state, '', path + '?' + params)
+    select(id)
+  }
+  useEffect(() => {
+    const onHash = () => {
+      if (/^#\/?(?:soul|autopatch)(?:\?|$)/.test(location.hash)) select(initialSection())
+    }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
   const run = async (work:()=>Promise<unknown>) => {
     if(running.current) return false
     running.current=true; setBusy(true); setFailed(false); setMessage('正在处理；若需要批准，请核对下方确认卡。')
@@ -62,7 +85,9 @@ export default function Soul() {
   const props = {sessionId,busy,run}
   return <div className="soul-page">
     <div className="soul-shell">
-      <PageHeader title="灵魂培养中心" meta={dirty && <span role="status" className="text-pi-warning">人格草稿未保存 · 分区切换会保留，离开页面前请处理</span>} />
+      <PageHeader title="灵魂培养中心"
+        actions={pending > 0 && section !== 'autopatch' && <button className="soul-patch-alert" onClick={() => open('autopatch')}>{pending} 个补丁待审</button>}
+        meta={dirty && <span role="status" className="text-pi-warning">人格草稿未保存 · 分区切换会保留，离开页面前请处理</span>} />
       <div className="soul-layout">
         <nav className="soul-nav" aria-label="培养分区">{groups.map(([gid,label,ids])=><button key={gid} aria-current={group[0]===gid?'page':undefined} onClick={()=>open(lastIn(ids))}><span>{label}</span></button>)}</nav>
         <label className="soul-mobile-nav">培养分区<ThemedSelect value={group[0]} onChange={e=>open(lastIn(groups.find(g=>g[0]===e.target.value)![2]))}>{groups.map(([gid,label])=><option key={gid} value={gid}>{label}</option>)}</ThemedSelect></label>
@@ -75,7 +100,8 @@ export default function Soul() {
           {message && <p role={failed?'alert':'status'} className="soul-notice">{message}</p>}
           {(visited.includes('identity') || visited.includes('voice')) && <div hidden={!(section === 'identity' || section === 'voice')}><PersonaEditor {...props} designMode={section === 'voice'} onDirtyChange={setDirty}/></div>}
           {visited.filter(id => id === section || draftSections.includes(id)).map(id=><div key={id} hidden={id!==section}>
-            {id==='overview'?<Overview open={open}/>:id==='growth'?<Growth/>:id==='identity'?null:id==='genes'?<Genes {...props}/>:id==='rhythm'?<Rhythm sessionId={sessionId}/>:id==='memory'?<Memory/>:id==='learning'?<Learning/>:id==='mother'?<Mother/>:id==='team'?<Team/>:id==='voice'?<VoiceAppearance/>:id==='pet'?<DesktopPet/>:id==='cultivation'?<Cultivation sessionId={sessionId}/>:<History {...props}/>}
+            {id==='autopatch'?<AutoPatchCard patches={patches}/>:
+             id==='overview'?<Overview open={open}/>:id==='growth'?<Growth/>:id==='identity'?null:id==='genes'?<Genes {...props}/>:id==='rhythm'?<Rhythm sessionId={sessionId}/>:id==='memory'?<Memory/>:id==='learning'?<Learning/>:id==='mother'?<Mother/>:id==='team'?<Team/>:id==='voice'?<VoiceAppearance/>:id==='pet'?<DesktopPet/>:id==='cultivation'?<Cultivation sessionId={sessionId}/>:<History {...props}/>}
           </div>)}
         </main>
       </div>

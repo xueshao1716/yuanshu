@@ -3,14 +3,28 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 const read = f => fs.readFileSync(new URL(`../../frontend/src/${f}`, import.meta.url), 'utf8');
 
-test('流程与自动补丁在桌面和手机更多菜单、命令面板都有入口', () => {
+test('流程保留独立入口，自动补丁归属灵魂培养并兼容原命令和深链', () => {
   const desktop = read('nav.ts').match(/RAIL_MORE\s*=\s*\[([^\]]*)\]/)[1];
   const mobile = read('components/shell/MobileMoreMenu.tsx');
-  for (const route of ['sop', 'autopatch']) {
-    assert.ok(desktop.includes(`'${route}'`), route);
-    assert.ok(mobile.includes(`route: '${route}'`), route);
-    assert.ok(read('components/shell/CommandPalette.tsx').includes(`page('${route}',`), route);
-  }
+  assert.ok(desktop.includes("'sop'") && mobile.includes("route: 'sop'"));
+  assert.ok(!desktop.includes("'autopatch'") && !mobile.includes("route: 'autopatch'"));
+  assert.ok(read('nav.ts').includes("autopatch: 'soul'"));
+  const alias = read('AppLayout.tsx').split('\n').find(line => line.includes("route: 'autopatch'"));
+  assert.ok(alias?.includes('Page: SoulPage') && alias.includes('nav: false'));
+  for (const route of ['sop', 'autopatch']) assert.ok(read('components/shell/CommandPalette.tsx').includes(`page('${route}',`), route);
+});
+
+test('补丁只在记录与协作中审批，总览和事务台不再常驻审批卡', () => {
+  const overview = read('soul/Overview.tsx');
+  const soul = read('pages/Soul.tsx');
+  assert.ok(overview.split('\n').some(line => line.includes("'records'") && line.includes("'autopatch'")));
+  assert.ok(!overview.includes('AutoPatchCard') && !read('pages/Gateway.tsx').includes('AutoPatchCard'));
+  assert.ok(soul.includes('<AutoPatchCard') && soul.includes("open('autopatch')"));
+  assert.ok(soul.includes('pending > 0') && soul.includes("section !== 'autopatch'"));
+  for (const menu of ['DesktopMoreMenu', 'MobileMoreMenu']) assert.ok(read('components/shell/' + menu + '.tsx').includes('<PatchBadge'));
+  const card = read('soul/AutoPatchCard.tsx');
+  assert.ok(card.includes('role="alert"') && card.includes('暂无待审补丁'));
+  for (const action of ['diff', 'approve', 'merge', 'discard']) assert.ok(card.includes('PatchApi.' + action + '('));
 });
 
 test('相近页面并入同一板块：旧路由保留为深链别名并归属所在板块', () => {

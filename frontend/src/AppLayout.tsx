@@ -41,12 +41,11 @@ const HealthPage = lazy(() => import('./pages/Health'))
 const SopFlowsPage = lazy(() => import('./pages/SopFlows'))
 const ExternalAgentsPage = lazy(() => import('./pages/ExternalAgents'))
 const SoulPage = lazy(() => import('./pages/Soul'))
-const AutoPatchesPage = lazy(() => import('./pages/AutoPatches'))
 const GatewayPage = lazy(() => import('./pages/Gateway'))
 const GrantsPage = lazy(() => import('./pages/Grants'))
 // 2026-11-29：目标页——长期目标的完整时间线（每轮想了什么、选了哪个方案、跳过了什么）
-const GoalsPage = lazy(() => import('./pages/Goals'))
-const FollowupsPage = lazy(() => import('./pages/Followups'))
+const GoalsPage = lazy(() => import('./pages/Planning'))
+function FollowupsPage() { return <GoalsPage followups /> }
 const AboutMePage = lazy(() => import('./pages/AboutMe'))
 const TvPage = lazy(() => import('./pages/Tv'))
 const ThemesPage = lazy(() => import('./pages/Themes'))
@@ -104,13 +103,12 @@ const PAGE_ROUTES: PageRoute[] = [
   { route: 'soul', icon: Sparkles, label: ROUTE_LABELS.soul, Page: SoulPage },
   { route: 'goals', icon: Target, label: ROUTE_LABELS.goals, Page: GoalsPage },
   { route: 'sop', icon: Workflow, label: ROUTE_LABELS.sop, Page: SopFlowsPage },
-  { route: 'followups', icon: ListTodo, label: ROUTE_LABELS.followups, Page: FollowupsPage },
+  { route: 'followups', icon: ListTodo, label: ROUTE_LABELS.followups, Page: FollowupsPage, nav: false },
   { route: 'aboutme', icon: UserRound, label: ROUTE_LABELS.aboutme, Page: AboutMePage },
   { route: 'grants', icon: ShieldCheck, label: ROUTE_LABELS.grants, Page: GrantsPage },
   { route: 'tv', icon: Film, label: ROUTE_LABELS.tv, Page: TvPage },
   { route: 'board', icon: LayoutDashboard, label: ROUTE_LABELS.board, Page: BoardPage },
-  // 2026-10-26：自动补丁升为一级入口（用户不敲命令，只能在界面上审）
-  { route: 'autopatch', icon: GitCompare, label: ROUTE_LABELS.autopatch, Page: AutoPatchesPage },
+  { route: 'autopatch', icon: GitCompare, label: ROUTE_LABELS.autopatch, Page: SoulPage, nav: false },
   // 2026-10-27：接口台——入站事件 / 出站投递 / 在盯的事
   { route: 'gateway', icon: Network, label: ROUTE_LABELS.gateway, Page: GatewayPage },
   { route: 'plugins', icon: Puzzle, label: ROUTE_LABELS.plugins, Page: EngineStorePage, nav: false },
@@ -439,8 +437,8 @@ export default function AppLayout() {
           {([
             { key: 'chat', icon: MessagesSquare, label: '对话', active: !mobileMoreOpen && route === 'chat' && mobileDrawer === 'none', onClick: () => { setMobileMoreOpen(false); setMobileDrawer('none'); nav('chat') } },
             { key: 'sessions', icon: FolderClosed, label: '会话', active: !mobileMoreOpen && mobileDrawer === 'sessions', onClick: () => { setMobileMoreOpen(false); setMobileDrawer('sessions') } },
-            { key: 'assets', icon: Images, label: '资产', active: !mobileMoreOpen && route === 'assets' && mobileDrawer === 'none', onClick: () => { setMobileMoreOpen(false); setMobileDrawer('none'); nav('assets') } },
-            { key: 'tasks', icon: Clock4, label: '任务', active: !mobileMoreOpen && route === 'tasks' && mobileDrawer === 'none', onClick: () => { setMobileMoreOpen(false); setMobileDrawer('none'); nav('tasks') } },
+            { key: 'assets', icon: Images, label: '资产', active: !mobileMoreOpen && route === 'assets' && mobileDrawer === 'none' || (!mobileMoreOpen && railOwner(route) === 'assets' && mobileDrawer === 'none'), onClick: () => { setMobileMoreOpen(false); setMobileDrawer('none'); nav('assets') } },
+            { key: 'tasks', icon: ListTodo, label: '任务', active: !mobileMoreOpen && route === 'tasks' && mobileDrawer === 'none', onClick: () => { setMobileMoreOpen(false); setMobileDrawer('none'); nav('tasks') } },
             { key: 'more', icon: Ellipsis, label: '更多', active: mobileMoreOpen || (mobileDrawer === 'none' && !['chat', 'assets', 'tasks'].includes(railOwner(route))), onClick: () => { setMobileDrawer('none'); setMobileMoreOpen(open => !open) } },
           ] as const).map(item => (
             <button
@@ -452,8 +450,10 @@ export default function AppLayout() {
               className={`mobile-tab-button flex-1 flex flex-col items-center justify-center gap-0.5 transition-colors ${item.active ? 'text-pi-accent' : 'text-pi-dim2'}`}
               onClick={item.onClick}
             >
-              <item.icon className="w-[18px] h-[18px]" strokeWidth={1.8} />
-              <span className="text-[11px] leading-none">{item.label}</span>
+              <span className="mobile-tab-icon" aria-hidden="true">
+                <item.icon size={21} strokeWidth={item.active ? 2.25 : 1.8} />
+              </span>
+              <span className="mobile-tab-label">{item.label}</span>
             </button>
           ))}
         </nav>

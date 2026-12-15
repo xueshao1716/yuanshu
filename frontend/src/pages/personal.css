@@ -1,0 +1,58 @@
+.personal-page {
+  width: 100%;
+  max-width: 960px;
+  margin-inline: auto;
+  padding: clamp(20px, 4vw, 44px) clamp(16px, 4vw, 40px) calc(48px + env(safe-area-inset-bottom));
+  overflow-wrap: anywhere;
+  color: var(--pi-text);
+}
+.personal-page .page-header { margin-bottom: 12px; }
+.personal-page ul { margin: 0; padding: 0; list-style: none; }
+.personal-page .section-header { margin-bottom: 0; }
+.personal-tabs {
+  display: flex;
+  gap: 4px 24px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--pi-border);
+  margin-bottom: 24px;
+}
+.personal-tabs :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 6px;
+  color: var(--pi-dim);
+  font-size: 14px;
+  border-bottom: 2px solid transparent;
+  text-decoration: none;
+}
+.personal-tabs :is([aria-current], [aria-pressed="true"]) {
+  border-color: currentColor;
+  color: var(--pi-accent);
+  font-weight: 600;
+}
+.personal-tabs span { font-size: 12px; font-variant-numeric: tabular-nums; }
+.personal-page :is(button:not(.btn-primary), summary, .personal-tabs a):hover { color: var(--pi-accent); }
+.personal-page summary { padding-block: 12px; cursor: pointer; font-size: 14px; color: var(--pi-dim); }
+.personal-page :is(input, textarea).input-pi {
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--pi-border);
+  border-radius: 10px;
+  background: var(--pi-bg1);
+}
+.personal-page textarea.input-pi { min-height: 140px; }
+.personal-page :is([data-slot], .decision-row) {
+  padding-block: 16px;
+  border-bottom: 1px solid var(--pi-border-soft, var(--pi-border));
+}
+.personal-page .decision-row:last-child { border-bottom: none; }
+.personal-page .decision-row button { white-space: normal; overflow-wrap: anywhere; max-width: 100%; height: auto; }
+.personal-page .memory-row { display: flex; align-items: flex-start; gap: 8px; }
+.personal-page .memory-copy { flex: 1; min-width: 0; padding-block: 10px; line-height: 1.7; }
+.personal-page .memory-actions { display: flex; flex-shrink: 0; }
+@media (max-width: 600px) {
+  .personal-tabs { gap: 0 16px; margin-bottom: 16px; }
+  .personal-page :is(input, textarea).input-pi { font-size: 16px; }
+  .personal-page .memory-row { padding-block: 6px; }
+}

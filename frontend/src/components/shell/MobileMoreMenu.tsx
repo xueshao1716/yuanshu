@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  Activity, Bot, Film, BrainCircuit, ClipboardCheck, Cpu, Factory, FolderKanban, GitCompare,
+  Activity, Bot, Film, BrainCircuit, ClipboardCheck, Cpu, Factory, FolderKanban,
   LayoutDashboard, LayoutGrid, UserRound, MonitorCog, PackageCheck, Layers, Palette, PanelRight, ShieldCheck, Sparkles, Workflow,
-  TerminalSquare, X, Download, Target, ListTodo,
+  TerminalSquare, X, Download, Target,
 } from 'lucide-react'
 import ProfileManager from '../onboarding/ProfileManager'
+import { PatchBadge } from '../../soul/usePatches'
 import { APK_AVAILABLE_EVENT, APK_SHOW_EVENT, availableApk } from './AppUpdateNotice'
 import type { Route } from '../../hooks/useHashRoute'
 import { ROUTE_LABELS, groupRoutes, railOwner } from '../../nav'
@@ -17,14 +18,12 @@ export type UtilityPanelKey = 'workspace' | 'deliveries' | 'terminal' | 'activit
 const MORE_ROUTES: { route: Route; icon: typeof Sparkles; label: string }[] = [
   { route: 'soul', icon: Sparkles, label: ROUTE_LABELS.soul },
   { route: 'goals', icon: Target, label: ROUTE_LABELS.goals },
-  { route: 'followups', icon: ListTodo, label: ROUTE_LABELS.followups },
   { route: 'sop', icon: Workflow, label: ROUTE_LABELS.sop },
   { route: 'aboutme', icon: UserRound, label: ROUTE_LABELS.aboutme },
   { route: 'grants', icon: ShieldCheck, label: ROUTE_LABELS.grants },
   { route: 'tv', icon: Film, label: ROUTE_LABELS.tv },
   { route: 'board', icon: LayoutDashboard, label: ROUTE_LABELS.board },
   { route: 'workshop', icon: Factory, label: ROUTE_LABELS.workshop },
-  // 2026-11-19：对比台、自动补丁是独立页面，桌面有入口，手机以前到不了
   { route: 'canvas', icon: Workflow, label: ROUTE_LABELS.canvas },
   { route: 'models', icon: BrainCircuit, label: ROUTE_LABELS.models },
   { route: 'apps', icon: LayoutGrid, label: ROUTE_LABELS.apps },
@@ -33,7 +32,6 @@ const MORE_ROUTES: { route: Route; icon: typeof Sparkles; label: string }[] = [
   { route: 'themes', icon: Palette, label: ROUTE_LABELS.themes },
   { route: 'gateway', icon: Layers, label: ROUTE_LABELS.gateway },
   { route: 'health', icon: Activity, label: ROUTE_LABELS.health },
-  { route: 'autopatch', icon: GitCompare, label: ROUTE_LABELS.autopatch },
   { route: 'system', icon: MonitorCog, label: ROUTE_LABELS.system },
 ]
 
@@ -145,6 +143,7 @@ export default function MobileMoreMenu({ open, onClose, route, nav, onOpenPanel,
                   >
                     <item.icon className="h-4 w-4 shrink-0 text-pi-dim" strokeWidth={1.8} />
                     <span>{item.label}</span>
+                    {item.route === 'soul' && <PatchBadge />}
                   </button>
                 ))}
               </div>

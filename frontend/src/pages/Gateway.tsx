@@ -1,7 +1,7 @@
 import useSWR from 'swr'
 import { useState } from 'react'
 import { api } from '../api'
-import AutoPatchCard from '../soul/AutoPatchCard'
+import { PatchLink } from '../soul/usePatches'
 import PageHeader from '../components/PageHeader'
 import SectionHeader from '../components/SectionHeader'
 
@@ -370,10 +370,7 @@ export default function Gateway() {
           <p className="mt-1.5">放行的：ls、cat、grep、git status、git diff、wc、node 跑一个脚本文件 这类只读命令。</p>
         </details>
       </section>
-      {/* 小语改了自己：改动先放这儿，点头才生效 */}
-      <section className="panel p-4 space-y-3">
-        <AutoPatchCard />
-      </section>
+      <PatchLink />
       <section className="panel space-y-3">
         <SectionHeader title="外面进来的事" description="邮件已经在自动进来了。别的系统（钉钉、监控、价格变动）只要往 /api/inbound/event 推一条 JSON：{ source, text, severity }。" />
 
