@@ -430,13 +430,13 @@ export async function runYuanshuToolRound({
       const stuck = detectStuck(stuckEvents);
       if (stuck) {
         out.text = `${out?.text || text}\n[宿主纠偏] ${stuck.hint}`;
-        history.push({ role: "tool", tool_call_id: id, content: wrapUntrusted(name, spill(name, out.text)) });
+        history.push({ role: "tool", tool_call_id: id, content: wrapUntrusted(name, spill(name, out.text)), ...(out?.imagePath ? { _imagePath: String(out.imagePath) } : {}) });
         for (const hint of hints) history.push({ role: "system", content: hint });
         if (stuck.soft || taskStage) continue;
         return { history, toolPlan, stop: { error: stuck.hint } };
       }
     }
-    history.push({ role: "tool", tool_call_id: id, content: wrapUntrusted(name, spill(name, out?.text)) });
+    history.push({ role: "tool", tool_call_id: id, content: wrapUntrusted(name, spill(name, out?.text)), ...(out?.imagePath ? { _imagePath: String(out.imagePath) } : {}) });
     // 内部自查放在 tool 结果之后：tool_calls 与 tool 结果必须相邻，中间不能插 system。
     for (const hint of hints) history.push({ role: "system", content: hint });
   }

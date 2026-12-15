@@ -85,6 +85,7 @@ import { goalPrompt } from "./goals.mjs";
 import { effectiveSandboxMode } from "./sandbox-session.mjs";
 import { resolveAuth } from "./dsh-keys.mjs";
 import { runYuanshuToolRound, attachYuanshuCodeTool, toolCallLoopKey } from "./yuanshu-loop.mjs";
+import { expandToolImages, modelSupportsVision, makeImageReader } from "./tool-vision.mjs";
 import { createTaskStageExecution } from "./task-stage-execution.mjs";
 import { taskStageToolDefs } from "./task-stage-plan.mjs";
 import { withTeamToolContext } from "./team-tool-context.mjs";
@@ -466,7 +467,11 @@ async function _unifiedChatCore(model, messages, opts = {}) {
     if (nativeMessages) return buildMessagesRequest({ model: model.id, modelKey: `${model.provider}/${model.id}`, messages: history, tools: toolDefs, maxTokens: outputBudget, stream: wantStream, params: opts.params });
     const body = {
       model: model.id,
-      messages: history.map(({ anthropic_content, anthropic_model, ...message }) => message),
+      // 2026-12-15：带截图的工具消息展开成 user 图片消息（仅视觉模型）；内部 _imagePath 不外发。
+      messages: expandToolImages(history, {
+        supportsImage: modelSupportsVision({ model, mdef }),
+        readImage: makeImageReader({ fs }),
+      }).map(({ anthropic_content, anthropic_model, _imagePath, ...message }) => message),
       ...(toolDefs ? { tools: normTools(toolDefs), tool_choice: "auto" } : {}),
       stream: wantStream,
     };
