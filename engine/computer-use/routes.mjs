@@ -15,6 +15,6 @@ export function createComputerRoutes({service,json,readBody}) {
     ['POST','/api/computer/grant',handle(async req=>service.grant(await readBody(req,0.01)))],
     ['POST','/api/computer/target',handle(async req=>service.selectWindow(await readBody(req,0.01)))],
     ['POST','/api/computer/stop',handle(()=>service.stop(),false)],
-    ['POST','/api/computer/observe',handle(async req=>service.observe((await readBody(req,0.01))?.sessionId))],
+    ['POST','/api/computer/observe',handle(async req=>{const body=await readBody(req,0.01);return service.observe(body?.sessionId,{mode:body?.mode});})],
   ];
 }

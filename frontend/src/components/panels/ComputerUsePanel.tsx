@@ -9,7 +9,7 @@ import { useApp } from '../../store'
 type DesktopWindow = { id: string; title: string; process: string }
 type Status = {
   supported: boolean; enabled: boolean; busy: boolean
-  grant: { scope?: 'desktop'; sessionId: string; window: DesktopWindow; trust?: boolean; expiresAt: number } | null
+  grant: { scope?: 'desktop'; sessionId: string; window: DesktopWindow; trust?: boolean; coordinates?: boolean; expiresAt: number } | null
   pending: { id: string; sessionId: string; reason: string }[]
 }
 
@@ -32,6 +32,7 @@ export default function ComputerUsePanel() {
   const [choosingTarget, setChoosingTarget] = useState(false)
   const [minutes, setMinutes] = useState(30)
   const [trust, setTrust] = useState(false)
+  const [coordinates, setCoordinates] = useState(false)
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
 
@@ -50,8 +51,13 @@ export default function ComputerUsePanel() {
     setWindows(desktop.windows); setSessions(chats.sessions); setWindowId(''); setLoaded(true)
   }
   async function grant() {
-    await api('/api/computer/grant', { method: 'POST', body: { windowId, sessionId, minutes, trust } })
-    if (mounted.current) setMessage(trust ? '本次桌面操作已授权，点击和输入不再逐步确认；随时可以立即停止。' : '本次桌面操作已授权。目标窗口只是观察位置；真正改变内容时只确认那一步（手机上也能点）。')
+    await api('/api/computer/grant', { method: 'POST', body: { windowId, sessionId, minutes, trust, coordinates } })
+    if (mounted.current) setMessage(
+      trust && coordinates ? '本次桌面操作已授权，点击/输入与坐标操作都不再逐步确认；随时可以立即停止。'
+        : trust ? '本次桌面操作已授权，点击和输入不再逐步确认；随时可以立即停止。'
+          : coordinates ? '本次桌面操作已授权，坐标操作已允许（默认每步仍需确认）；随时可以立即停止。'
+            : '本次桌面操作已授权。目标窗口只是观察位置；真正改变内容时只确认那一步（手机上也能点）。'
+    )
   }
   async function chooseTarget() {
     if (!active || !windowId) return
@@ -85,13 +91,14 @@ export default function ComputerUsePanel() {
         </div>
         <p className="text-sm leading-relaxed text-pi-dim">
           这是一个限时的本次桌面授权，不再拆成应用权限或窗口权限。
-          支持桌面上可被 Windows 无障碍接口读取的普通应用；浏览器、终端、密码/认证、安全设置等高风险界面会被拦截，不使用坐标点击。读取到的屏幕文字会进入所选会话，并可能发送给该会话使用的模型，请先关闭敏感内容。
+          支持桌面上可被 Windows 无障碍接口读取的普通应用；浏览器、终端、密码/认证、安全设置等高风险界面会被拦截。读取到的屏幕文字会进入所选会话，并可能发送给该会话使用的模型，请先关闭敏感内容。
+          默认按控件树元素操作；模型可以用截图观察当前授权窗口。坐标点击/拖动/输入/按键默认关闭，勾选「允许坐标操作」后才可用（每步仍按下面的确认规则执行）。截图模式下无法自动识别密码框，请勿授权密码管理、银行或安全设置类窗口。
         </p>
         {active ? <div className="space-y-2 text-sm text-pi-text">
           <p className="break-words">授权范围：本次受控桌面会话（普通应用）</p>
           <p className="break-words">应用与窗口无需另开权限；下面只选择当前观察目标。</p>
           <p className="break-words">当前观察窗口：{active.window.title} · {active.window.process}</p>
-          <p>授权截至 {new Date(active.expiresAt).toLocaleTimeString()}，离开本页不会立即撤销。{active.trust ? '点击和输入不逐步确认。' : '点击和输入逐步确认（手机上也能批准）。'}</p>
+          <p>授权截至 {new Date(active.expiresAt).toLocaleTimeString()}，离开本页不会立即撤销。{active.trust ? '点击和输入不逐步确认。' : '点击和输入逐步确认（手机上也能批准）。'}{active.coordinates ? '坐标操作已允许（截图坐标）。' : '坐标操作未开启（点击/输入仍按控件树元素）。'}</p>
           <button type="button" className="btn-ghost min-h-11 px-3" disabled={busy} onClick={() => perform(async () => { setChoosingTarget(true); await loadTargets() })}>切换目标窗口</button>
           {choosingTarget && <div className="space-y-3">
             <label className="text-sm text-pi-text space-y-2">新的观察窗口
@@ -128,7 +135,8 @@ export default function ComputerUsePanel() {
                   {[10, 30, 60, 120].map(m => <option key={m} value={m}>{m} 分钟</option>)}
                 </ThemedSelect>
               </label>
-              <label className="inline-flex items-center gap-2 min-h-11"><input type="checkbox" checked={trust} onChange={e => setTrust(e.target.checked)} />免逐步确认（点击/输入直接执行）</label>
+              <label className="inline-flex items-center gap-2 min-h-11"><input type="checkbox" checked={trust} onChange={e => setTrust(e.target.checked)} />免逐步确认（点击/输入/坐标动作直接执行）</label>
+              <label className="inline-flex items-center gap-2 min-h-11"><input type="checkbox" checked={coordinates} onChange={e => setCoordinates(e.target.checked)} />允许坐标操作（截图后按 x/y 点击、拖动、输入、按键；默认关闭）</label>
             </div>
             <button type="button" className="btn-primary min-h-11 px-4" disabled={busy || !windowId || !sessionId} onClick={() => perform(grant)}>授权本次桌面操作 {minutes} 分钟</button>
           </div>}

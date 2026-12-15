@@ -1,10 +1,126 @@
 # Data arrives on stdin; never evaluate model-provided code, keys or coordinates.
+# 2026-12-15: adds "authorized-window screenshot + coordinate actions" on top of the
+# existing UI Automation control-tree path.
+#   - mode=screen: capture ONLY the authorized window's visible area (CopyFromScreen)
+#     and save it as PNG to the workspace path chosen by Node.
+#   - mode=act + coordinate=true: coordinates are relative to the screenshot's
+#     top-left corner. Window identity, bounds, occlusion and foreground are
+#     revalidated natively before any SendInput / mouse_event injection.
+# Keep this file ASCII-only: Windows PowerShell 5.1 reads BOM-less .ps1 as ANSI.
 $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 try {
   Add-Type -AssemblyName UIAutomationClient
   Add-Type -AssemblyName UIAutomationTypes
+  Add-Type -AssemblyName System.Drawing
+  Add-Type -AssemblyName System.Windows.Forms
+  Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Threading;
+namespace YuanshuDesk {
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
+  [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+  [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+  [StructLayout(LayoutKind.Explicit)] public struct INPUTUNION { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+  [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public INPUTUNION u; }
+  public static class Native {
+    [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+    [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+    [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+    [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT point);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
+    [DllImport("user32.dll", SetLastError=true)] public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+  }
+  public static class Injector {
+    const uint KEYEVENTF_KEYUP = 0x0002;
+    const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
+    const uint KEYEVENTF_UNICODE = 0x0004;
+    const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
+    const uint MOUSEEVENTF_LEFTUP = 0x0004;
+    static INPUT KeyInput(ushort vk, ushort scan, uint flags) {
+      INPUT i = new INPUT(); i.type = 1; i.u.ki.wVk = vk; i.u.ki.wScan = scan; i.u.ki.dwFlags = flags; return i;
+    }
+    static void Send(List<INPUT> list) {
+      if (list.Count == 0) return;
+      INPUT[] arr = list.ToArray();
+      uint sent = Native.SendInput((uint)arr.Length, arr, Marshal.SizeOf(typeof(INPUT)));
+      if (sent != arr.Length) throw new InvalidOperationException("SendInput failed (" + sent + "/" + arr.Length + ")");
+    }
+    public static void SendCombo(int[] mods, int vk, bool extended) {
+      List<INPUT> list = new List<INPUT>();
+      foreach (int m in mods) list.Add(KeyInput((ushort)m, 0, 0));
+      uint flags = extended ? KEYEVENTF_EXTENDEDKEY : 0;
+      list.Add(KeyInput((ushort)vk, 0, flags));
+      list.Add(KeyInput((ushort)vk, 0, flags | KEYEVENTF_KEYUP));
+      for (int i = mods.Length - 1; i >= 0; i--) list.Add(KeyInput((ushort)mods[i], 0, KEYEVENTF_KEYUP));
+      Send(list);
+    }
+    public static void TypeText(string text) {
+      foreach (char c in text) {
+        if (c == '\r') continue;
+        List<INPUT> list = new List<INPUT>();
+        if (c == '\n') {
+          list.Add(KeyInput(0x0D, 0, 0)); list.Add(KeyInput(0x0D, 0, KEYEVENTF_KEYUP));
+        } else if (c == '\t') {
+          list.Add(KeyInput(0x09, 0, 0)); list.Add(KeyInput(0x09, 0, KEYEVENTF_KEYUP));
+        } else {
+          list.Add(KeyInput(0, c, KEYEVENTF_UNICODE));
+          list.Add(KeyInput(0, c, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
+        }
+        Send(list);
+        Thread.Sleep(1);
+      }
+    }
+    public static void MoveTo(int x, int y) {
+      if (!Native.SetCursorPos(x, y)) throw new InvalidOperationException("SetCursorPos failed");
+      Thread.Sleep(30);
+    }
+    public static void ClickAt(int x, int y) {
+      if (!Native.SetCursorPos(x, y)) throw new InvalidOperationException("SetCursorPos failed");
+      Thread.Sleep(40);
+      Native.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
+      Thread.Sleep(40);
+      Native.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
+      Thread.Sleep(80);
+    }
+    public static void DragTo(int x1, int y1, int x2, int y2) {
+      if (!Native.SetCursorPos(x1, y1)) throw new InvalidOperationException("SetCursorPos failed");
+      Thread.Sleep(60);
+      Native.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
+      int steps = 12;
+      for (int i = 1; i <= steps; i++) {
+        int x = x1 + (x2 - x1) * i / steps;
+        int y = y1 + (y2 - y1) * i / steps;
+        Native.SetCursorPos(x, y);
+        Thread.Sleep(18);
+      }
+      Thread.Sleep(60);
+      Native.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
+      Thread.Sleep(80);
+    }
+  }
+}
+'@
+  # One coordinate system everywhere: physical pixels on the virtual desktop.
+  # Prefer Per-Monitor V2 (mixed-DPI multi-monitor setups); fall back to system DPI aware.
+  $dpiReady = $false
+  try { $dpiReady = [YuanshuDesk.Native]::SetProcessDpiAwarenessContext([IntPtr]::new(-4)) } catch { $dpiReady = $false }
+  if (-not $dpiReady) { [void][YuanshuDesk.Native]::SetProcessDPIAware() }
   $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
   # The grant is desktop-scoped.  Do not maintain an application allow-list here:
   # it made ordinary desktop applications look as if no window existed.  Keep a
@@ -71,12 +187,216 @@ try {
     }
     return $result.ToArray()
   }
+  function Assert-WindowUsable($handle) {
+    $hwnd = [IntPtr]::new([long]$handle)
+    if (-not [YuanshuDesk.Native]::IsWindowVisible($hwnd)) { throw 'Authorized window is not visible' }
+    if ([YuanshuDesk.Native]::IsIconic($hwnd)) { throw 'Authorized window is minimized; restore it on the desktop before screenshot or coordinate actions' }
+  }
+  function Get-VisibleBounds($handle) {
+    $hwnd = [IntPtr]::new([long]$handle)
+    $rect = New-Object YuanshuDesk.RECT
+    $ok = $false
+    try {
+      $size = [System.Runtime.InteropServices.Marshal]::SizeOf([type][YuanshuDesk.RECT])
+      # DWM visible frame: GetWindowRect on a maximized window includes a few
+      # invisible border pixels, which would capture content outside the window.
+      if ([YuanshuDesk.Native]::DwmGetWindowAttribute($hwnd, 9, [ref]$rect, $size) -eq 0) { $ok = $true }
+    } catch { $ok = $false }
+    if (-not $ok) {
+      $rect = New-Object YuanshuDesk.RECT
+      if (-not [YuanshuDesk.Native]::GetWindowRect($hwnd, [ref]$rect)) { throw 'Cannot read authorized window bounds' }
+    }
+    $left = [int]$rect.Left; $top = [int]$rect.Top; $right = [int]$rect.Right; $bottom = [int]$rect.Bottom
+    if (($right - $left) -le 0 -or ($bottom - $top) -le 0) { throw 'Authorized window has no visible area' }
+    $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
+    $x1 = [Math]::Max($left, [int]$vs.Left); $y1 = [Math]::Max($top, [int]$vs.Top)
+    $x2 = [Math]::Min($right, [int]$vs.Right); $y2 = [Math]::Min($bottom, [int]$vs.Bottom)
+    if (($x2 - $x1) -lt 16 -or ($y2 - $y1) -lt 16) { throw 'Authorized window is outside the visible desktop (minimized or moved off-screen)' }
+    return @{ x = $x1; y = $y1; width = ($x2 - $x1); height = ($y2 - $y1); left = $left; top = $top; right = $right; bottom = $bottom }
+  }
+  function Get-Foreground($hwnd, [int]$watchedPid) {
+    $fg = [YuanshuDesk.Native]::GetForegroundWindow()
+    if ($fg -eq [IntPtr]::Zero) { return $false }
+    if ($fg -eq $hwnd) { return $true }
+    $root = [YuanshuDesk.Native]::GetAncestor($fg, 2)
+    if ($root -eq $hwnd) { return $true }
+    $fgPid = [uint32]0
+    [void][YuanshuDesk.Native]::GetWindowThreadProcessId($fg, [ref]$fgPid)
+    return ([int]$fgPid -eq $watchedPid)
+  }
+  function Activate-Window($hwnd, [int]$watchedPid) {
+    if (Get-Foreground $hwnd $watchedPid) { return }
+    [void][YuanshuDesk.Native]::SetForegroundWindow($hwnd)
+    Start-Sleep -Milliseconds 120
+    if (Get-Foreground $hwnd $watchedPid) { return }
+    # Background processes are often blocked by the foreground lock; attach to
+    # the current foreground thread for one retry, then restore the attachment.
+    $fg = [YuanshuDesk.Native]::GetForegroundWindow()
+    $fgPid = [uint32]0
+    $fgThread = [uint32]0
+    if ($fg -ne [IntPtr]::Zero) { $fgThread = [YuanshuDesk.Native]::GetWindowThreadProcessId($fg, [ref]$fgPid) }
+    $curThread = [YuanshuDesk.Native]::GetCurrentThreadId()
+    if ($fgThread -ne 0 -and $curThread -ne $fgThread) {
+      [void][YuanshuDesk.Native]::AttachThreadInput($curThread, $fgThread, $true)
+      try {
+        [void][YuanshuDesk.Native]::SetForegroundWindow($hwnd)
+        [void][YuanshuDesk.Native]::BringWindowToTop($hwnd)
+      } finally {
+        [void][YuanshuDesk.Native]::AttachThreadInput($curThread, $fgThread, $false)
+      }
+      Start-Sleep -Milliseconds 150
+    }
+    if (-not (Get-Foreground $hwnd $watchedPid)) { throw 'Cannot bring the authorized window to the foreground; click it once on the desktop, then observe again' }
+  }
+  function Get-IntInRange($value, [string]$label, [int]$max) {
+    if (-not ($value -is [int] -or $value -is [long] -or $value -is [int16] -or $value -is [byte])) { throw "Coordinate is not an integer: $label" }
+    $n = [long]$value
+    if ($n -lt 0 -or $n -ge $max) { throw "Coordinate out of screenshot range: $label=$n (allowed 0..$($max-1))" }
+    return [int]$n
+  }
+  function Assert-PointOwned($hwnd, [int]$watchedPid, [int]$screenX, [int]$screenY, $bounds) {
+    if ($screenX -lt $bounds.x -or $screenY -lt $bounds.y -or $screenX -ge ($bounds.x + $bounds.width) -or $screenY -ge ($bounds.y + $bounds.height)) {
+      throw 'Coordinate is outside the authorized window visible area; observe again'
+    }
+    $point = New-Object YuanshuDesk.POINT
+    $point.X = $screenX; $point.Y = $screenY
+    $hit = [YuanshuDesk.Native]::WindowFromPoint($point)
+    if ($hit -eq [IntPtr]::Zero) { throw 'No window at target coordinate (occluded or off-screen); observe again' }
+    $root = [YuanshuDesk.Native]::GetAncestor($hit, 2)
+    if ($root -eq $hwnd) { return }
+    $hitPid = [uint32]0
+    [void][YuanshuDesk.Native]::GetWindowThreadProcessId($hit, [ref]$hitPid)
+    if ([int]$hitPid -ne $watchedPid) { throw 'Target coordinate is covered by another application window; bring the authorized window to the foreground and observe again' }
+  }
+  function Assert-BoundsUnchanged($current, $expected) {
+    if ($null -eq $expected) { throw 'Missing observed window bounds; observe again' }
+    foreach ($key in @('x','y','width','height')) {
+      $want = $expected.$key
+      if ($null -eq $want -or [long]$current[$key] -ne [long]$want) { throw 'Window position or size changed since observation; observe again' }
+    }
+  }
+  function Convert-KeyCombo([string]$keys) {
+    if ([string]::IsNullOrWhiteSpace($keys) -or $keys.Length -gt 60) { throw 'Invalid key combination' }
+    $parts = @($keys.ToLowerInvariant().Split('+') | ForEach-Object { $_.Trim() })
+    if ($parts.Count -lt 1 -or ($parts | Where-Object { $_ -eq '' })) { throw 'Invalid key combination format' }
+    $mods = @()
+    for ($i = 0; $i -lt $parts.Count - 1; $i++) {
+      switch ($parts[$i]) {
+        'ctrl' { $mods += 0x11 }
+        'control' { $mods += 0x11 }
+        'alt' { $mods += 0x12 }
+        'shift' { $mods += 0x10 }
+        default { throw 'Unsupported modifier (only ctrl/alt/shift; Win key is not supported)' }
+      }
+    }
+    $key = $parts[$parts.Count - 1]
+    $named = @{
+      'enter'=@(0x0D,$false); 'return'=@(0x0D,$false); 'tab'=@(0x09,$false); 'esc'=@(0x1B,$false); 'escape'=@(0x1B,$false);
+      'space'=@(0x20,$false); 'backspace'=@(0x08,$false); 'delete'=@(0x2E,$true); 'del'=@(0x2E,$true);
+      'insert'=@(0x2D,$true); 'ins'=@(0x2D,$true); 'home'=@(0x24,$true); 'end'=@(0x23,$true);
+      'pageup'=@(0x21,$true); 'pgup'=@(0x21,$true); 'pagedown'=@(0x22,$true); 'pgdn'=@(0x22,$true);
+      'up'=@(0x26,$true); 'down'=@(0x28,$true); 'left'=@(0x25,$true); 'right'=@(0x27,$true)
+    }
+    if ($named.ContainsKey($key)) { $spec = $named[$key]; return @{ mods = @($mods); vk = [int]$spec[0]; extended = [bool]$spec[1] } }
+    if ($key -match '^f([1-9]|1[0-2])$') { return @{ mods = @($mods); vk = (0x6F + [int]$Matches[1]); extended = $false } }
+    if ($key -match '^[a-z0-9]$') {
+      $upper = $key.ToUpperInvariant()
+      return @{ mods = @($mods); vk = [int][char]($upper.Substring(0,1)); extended = $false }
+    }
+    throw 'Unsupported key'
+  }
+  function Copy-WindowToPng($bounds, [string]$outPath) {
+    if ([string]::IsNullOrWhiteSpace($outPath) -or -not [System.IO.Path]::IsPathRooted($outPath)) { throw 'Invalid screenshot output path' }
+    if ([System.IO.Path]::GetExtension($outPath).ToLowerInvariant() -ne '.png') { throw 'Screenshot output must be a .png file' }
+    $dir = [System.IO.Path]::GetDirectoryName($outPath)
+    if ($dir -and -not [System.IO.Directory]::Exists($dir)) { [void][System.IO.Directory]::CreateDirectory($dir) }
+    $bmp = New-Object -TypeName System.Drawing.Bitmap -ArgumentList ([int]$bounds.width), ([int]$bounds.height), ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    try {
+      $graphics = [System.Drawing.Graphics]::FromImage($bmp)
+      try {
+        $size = New-Object System.Drawing.Size -ArgumentList ([int]$bounds.width), ([int]$bounds.height)
+        $graphics.CopyFromScreen([int]$bounds.x, [int]$bounds.y, 0, 0, $size, [System.Drawing.CopyPixelOperation]::SourceCopy)
+      } finally { $graphics.Dispose() }
+      $bmp.Save($outPath, [System.Drawing.Imaging.ImageFormat]::Png)
+    } finally { $bmp.Dispose() }
+  }
   if ($request.mode -eq 'windows') {
     $desktop = [System.Windows.Automation.AutomationElement]::RootElement
     $items = $desktop.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
     $windows = @()
     foreach ($item in $items) { try { if (-not $item.Current.IsOffscreen) { $windows += DescribeWindow $item } } catch { } }
     @{ windows = @($windows) } | ConvertTo-Json -Depth 8 -Compress
+  } elseif ($request.mode -eq 'screen') {
+    $root = ResolveWindow $request.window
+    Assert-WindowUsable $request.window.handle
+    $hwnd = [IntPtr]::new([long]$request.window.handle)
+    # Screenshot and coordinate actions need the authorized window visible and
+    # in the foreground: otherwise CopyFromScreen captures other windows and a
+    # click/key would target another window.
+    Activate-Window $hwnd ([int]$request.window.pid)
+    $bounds = Get-VisibleBounds $request.window.handle
+    # An always-on-top window from another process can still cover the center;
+    # refuse instead of silently capturing someone else's pixels.
+    $centerX = [int]$bounds.x + [int]([int]$bounds.width / 2)
+    $centerY = [int]$bounds.y + [int]([int]$bounds.height / 2)
+    Assert-PointOwned $hwnd ([int]$request.window.pid) $centerX $centerY $bounds
+    Copy-WindowToPng $bounds ([string]$request.outPath)
+    $bytes = (Get-Item -LiteralPath ([string]$request.outPath)).Length
+    @{ ok = $true; mode = 'screen'; width = [int]$bounds.width; height = [int]$bounds.height; bytes = [long]$bytes; method = 'CopyFromScreen'; bounds = @{ x = [int]$bounds.x; y = [int]$bounds.y; width = [int]$bounds.width; height = [int]$bounds.height } } | ConvertTo-Json -Depth 6 -Compress
+  } elseif ($request.mode -eq 'act' -and $request.coordinate -eq $true) {
+    $action = [string]$request.action
+    $root = ResolveWindow $request.window
+    Assert-WindowUsable $request.window.handle
+    $hwnd = [IntPtr]::new([long]$request.window.handle)
+    $watchedPid = [int]$request.window.pid
+    Activate-Window $hwnd $watchedPid
+    $bounds = Get-VisibleBounds $request.window.handle
+    Assert-BoundsUnchanged $bounds $request.bounds
+    switch ($action) {
+      'click' {
+        $x = Get-IntInRange $request.x 'x' ([int]$bounds.width)
+        $y = Get-IntInRange $request.y 'y' ([int]$bounds.height)
+        $sx = [int]$bounds.x + $x; $sy = [int]$bounds.y + $y
+        Assert-PointOwned $hwnd $watchedPid $sx $sy $bounds
+        [YuanshuDesk.Injector]::ClickAt($sx, $sy)
+        @{ ok = $true; action = 'click'; x = $x; y = $y; message = 'Click dispatched. Observe again to verify; do not blindly repeat.' } | ConvertTo-Json -Compress
+      }
+      'move' {
+        $x = Get-IntInRange $request.x 'x' ([int]$bounds.width)
+        $y = Get-IntInRange $request.y 'y' ([int]$bounds.height)
+        $sx = [int]$bounds.x + $x; $sy = [int]$bounds.y + $y
+        Assert-PointOwned $hwnd $watchedPid $sx $sy $bounds
+        [YuanshuDesk.Injector]::MoveTo($sx, $sy)
+        @{ ok = $true; action = 'move'; x = $x; y = $y; message = 'Mouse moved.' } | ConvertTo-Json -Compress
+      }
+      'drag' {
+        $x1 = Get-IntInRange $request.x1 'x1' ([int]$bounds.width)
+        $y1 = Get-IntInRange $request.y1 'y1' ([int]$bounds.height)
+        $x2 = Get-IntInRange $request.x2 'x2' ([int]$bounds.width)
+        $y2 = Get-IntInRange $request.y2 'y2' ([int]$bounds.height)
+        $sx1 = [int]$bounds.x + $x1; $sy1 = [int]$bounds.y + $y1
+        $sx2 = [int]$bounds.x + $x2; $sy2 = [int]$bounds.y + $y2
+        Assert-PointOwned $hwnd $watchedPid $sx1 $sy1 $bounds
+        Assert-PointOwned $hwnd $watchedPid $sx2 $sy2 $bounds
+        [YuanshuDesk.Injector]::DragTo($sx1, $sy1, $sx2, $sy2)
+        @{ ok = $true; action = 'drag'; x1 = $x1; y1 = $y1; x2 = $x2; y2 = $y2; message = 'Drag dispatched. Observe again to verify.' } | ConvertTo-Json -Compress
+      }
+      'type' {
+        $text = [string]$request.text
+        if ($text.Length -eq 0 -or $text.Length -gt 2000) { throw 'Invalid input text' }
+        if ($text -match '[\x00-\x08\x0B\x0C\x0E-\x1F]') { throw 'Input text contains control characters' }
+        if (-not (Get-Foreground $hwnd $watchedPid)) { throw 'Authorized window is not foreground; keyboard input could land in another window; observe again' }
+        [YuanshuDesk.Injector]::TypeText($text)
+        @{ ok = $true; action = 'type'; textLength = $text.Length; message = 'Text typed. Observe again to verify.' } | ConvertTo-Json -Compress
+      }
+      'key' {
+        $combo = Convert-KeyCombo ([string]$request.keys)
+        if (-not (Get-Foreground $hwnd $watchedPid)) { throw 'Authorized window is not foreground; keys could land in another window; observe again' }
+        [YuanshuDesk.Injector]::SendCombo([int[]]@($combo.mods), [int]$combo.vk, [bool]$combo.extended)
+        @{ ok = $true; action = 'key'; keys = [string]$request.keys; message = 'Key dispatched. Observe again to verify.' } | ConvertTo-Json -Compress
+      }
+      default { throw 'Unsupported coordinate action' }
+    }
   } elseif ($request.mode -eq 'observe' -or $request.mode -eq 'act') {
     $root = ResolveWindow $request.window
     $elements = @(CollectElements $root)
