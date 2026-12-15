@@ -414,10 +414,13 @@ final class PhoneCommands {
         if (cmd.equals("stop")) { if (s != null) s.revoke(); return new JSONObject().put("ok", true); }
         if (s == null) throw new Exception("元枢的无障碍服务没有启用：请用户在系统设置 → 无障碍 → 元枢 里打开");
         String sid = a.optString("sessionId", "");
+        int ticket = YuanshuAccess.task.generation();
+        if (!YuanshuAccess.task.canGrant(ticket)) throw new Exception("请先打开元枢再操作手机");
         if (!s.sessionGranted(sid.isEmpty() ? "default" : sid)) {
-            Confirmations.ask(ctx, id + "-grant", "允许元枢操作这台手机？", "元枢要读屏幕并替你点按/输入。本次对话内有效，屏幕右侧会出现紫色「停」小圆按钮，随时点它收回。支付和银行类应用一律不碰。", null, 85000);
-            s.grant(sid);
+            Confirmations.ask(ctx, id + "-grant", "允许元枢操作这台手机？", "元枢要读屏幕并替你点按/输入。本次对话内有效，悬浮球会变成红橙色「停」，轻点即可收回授权。支付和银行类应用一律不碰。", null, 85000);
+            s.grant(sid, ticket);
         }
+        if (!s.sessionGranted(sid.isEmpty() ? "default" : sid)) throw new Exception("手机操作已停止");
         switch (cmd) {
             case "screen_read": return s.read();
             case "tap": {
@@ -429,6 +432,7 @@ final class PhoneCommands {
                     boolean money = danger != null && YuanshuAccess.MONEY_TEXT.matcher(danger).find();
                     if (danger != null && (money || !YuanshuAccess.moneyOnly(ctx))) Confirmations.ask(ctx, id, "元枢要点「" + YuanshuNotifs.clip(danger, 20) + "」",
                         money ? "这一下可能会付款、下单或转账。确认是你要的再允许。" : "这一下可能会发送、付款或删除东西。确认是你要的再允许。", null, 85000);
+                    if (!s.sessionGranted(sid.isEmpty() ? "default" : sid)) throw new Exception("手机操作已停止");
                     s.tapNode(n);
                 } else {
                     s.tapAt((float) a.getDouble("x"), (float) a.getDouble("y"));

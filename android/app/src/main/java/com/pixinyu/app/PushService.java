@@ -103,6 +103,11 @@ public class PushService extends Service {
         return START_STICKY;
     }
 
+    @Override public void onTaskRemoved(Intent rootIntent) {
+        if (MainActivity.isMainTask(rootIntent)) YuanshuAccess.exitTask();
+        super.onTaskRemoved(rootIntent);
+    }
+
     @Override
     public void onDestroy() {
         stopListening();

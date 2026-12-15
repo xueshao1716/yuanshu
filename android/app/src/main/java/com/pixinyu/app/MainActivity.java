@@ -12,6 +12,7 @@ import androidx.core.content.ContextCompat;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.WebViewListener;
 
 /**
  * 2026-10-12 手机壳键盘避让（回归修复）：
@@ -28,16 +29,42 @@ public class MainActivity extends BridgeActivity {
     private final YuanshuUpdate update = new YuanshuUpdate(this);
     private final YuanshuDisplay display = new YuanshuDisplay();
     private final YuanshuFlash flash = new YuanshuFlash();
+    private final WebViewRecovery recovery = new WebViewRecovery(this);
+
+    static boolean isMainTask(Intent intent) {
+        return intent != null && intent.getComponent() != null
+            && MainActivity.class.getName().equals(intent.getComponent().getClassName());
+    }
+
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        bridgeBuilder.addWebViewListener(new WebViewListener() {
+            @Override public void onPageLoaded(WebView view) {
+                ViewCompat.requestApplyInsets(view);
+            }
+            @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                recovery.rendererGone(view);
+                return true;
+            }
+        });
+        super.onCreate(savedInstanceState);
+        if (bridge == null || bridge.getWebView() == null) return;
+        attachPage(bridge.getWebView());
+    }
 
     @Override
     public void onStart() {
         super.onStart();
+        if (bridge == null || bridge.getWebView() == null || recovery.failed()) return;
         PushService.visible = true;
+        YuanshuAccess.task.start();
+        YuanshuAccess.syncBubble();
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1001);
         }
-        WebView webView = this.bridge.getWebView();
-        if (webView == null) return;
+    }
+
+    private void attachPage(WebView webView) {
         downloads.attach(webView);
         webView.addJavascriptInterface(downloads, "YuanshuDownloads");
         webView.addJavascriptInterface(new YuanshuPush(getApplicationContext()), "YuanshuPush");
@@ -53,10 +80,13 @@ public class MainActivity extends BridgeActivity {
             float density = view.getResources().getDisplayMetrics().density;
             float safeDensity = Math.max(1f, density);
             long cssIme = Math.round(imeBottom / safeDensity);
-            String script = "(function(){window.dispatchEvent(new CustomEvent('yuanshu-ime',"
+            int navBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
+            long cssBottom = Math.round(navBottom / safeDensity);
+            String script = "(function(){if(!document.documentElement)return;document.documentElement.style.setProperty('--pi-native-bottom','"
+                + cssBottom + "px');window.dispatchEvent(new CustomEvent('yuanshu-ime',"
                 + "{detail:{height:" + cssIme + ",visible:" + (imeBottom > 0) + "}}));})();";
             view.post(() -> {
-                if (view instanceof WebView) {
+                if (view instanceof WebView && !isDestroyed() && !recovery.failed()) {
                     ((WebView) view).evaluateJavascript(script, null);
                 }
             });
@@ -68,10 +98,12 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        WebView wv = bridge == null ? null : bridge.getWebView();
+        recovery.resume(wv);
+        if (wv == null || recovery.failed()) return;
         // 从系统设置（无障碍/通知使用权/权限）回来：把最新能力告诉服务器，并刷新设置页
         if (PhoneControl.anyOn(this)) phone.kick();
-        WebView wv = this.bridge == null ? null : this.bridge.getWebView();
-        if (wv != null) wv.evaluateJavascript("window.dispatchEvent(new Event('yuanshu-phone-state'))", null);
+        wv.evaluateJavascript("window.dispatchEvent(new Event('yuanshu-phone-state'))", null);
         handleAssist(getIntent());
     }
 
@@ -85,7 +117,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == 2001) {
+        if (requestCode == 2001 && !recovery.failed()) {
             phone.kick();
             WebView wv = this.bridge == null ? null : this.bridge.getWebView();
             if (wv != null) wv.evaluateJavascript("window.dispatchEvent(new Event('yuanshu-phone-state'))", null);
@@ -133,7 +165,7 @@ public class MainActivity extends BridgeActivity {
      * 前端挂好后把 window.__ysAssistReady 置 true，本循环随即收工；取走后 hasPending 也变空。
      */
     private void deliver(String event, int attempt) {
-        if (!flash.hasPending()) return;
+        if (!flash.hasPending() || isDestroyed() || recovery.failed()) return;
         WebView wv = this.bridge == null ? null : this.bridge.getWebView();
         if (wv == null) {
             if (attempt < ASSIST_RETRY) new android.os.Handler(getMainLooper()).postDelayed(() -> deliver(event, attempt + 1), 250);
@@ -147,14 +179,23 @@ public class MainActivity extends BridgeActivity {
         }), 250);
     }
 
+    @Override public void onPause() {
+        recovery.pause();
+        super.onPause();
+    }
+
     @Override
     public void onStop() {
         PushService.visible = false;
+        YuanshuAccess.task.background();
+        if (isFinishing()) YuanshuAccess.exitTask();
+        else YuanshuAccess.syncBubble();
         super.onStop();
     }
 
     @Override
     public void onDestroy() {
+        if (isFinishing()) YuanshuAccess.exitTask();
         downloads.dispose();
         super.onDestroy();
     }
