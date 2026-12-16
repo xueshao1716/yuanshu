@@ -31,27 +31,31 @@ export function createLiveStream({ enabled = true, spawn = spawnProcess, now = D
 
   const ensure = (target) => {
     if (!enabled || !target) return { ok: false, disabled: !enabled };
-    const handle = String(target.handle ?? '').trim();
-    if (!/^\d+$/.test(handle)) return { ok: false, error: '窗口 handle 无效，无法启动连续采集' };
-    const pid = Number(target.pid) || 0;
-    if (ctx && ctx.handle === handle && ctx.pid === pid && ctx.alive !== false) return { ok: true, reused: true };
+    // 2026-12-16：全屏连续流（Drive）——target.fullScreen=true，采集整个虚拟桌面。
+    const full = target.fullScreen === true;
+    const handle = full ? 'screen' : String(target.handle ?? '').trim();
+    const pid = full ? 0 : (Number(target.pid) || 0);
+    if (!full && !/^\d+$/.test(handle)) return { ok: false, error: '窗口 handle 无效，无法启动连续采集' };
+    if (ctx && ctx.fullScreen === full && ctx.handle === handle && ctx.pid === pid && ctx.alive !== false) return { ok: true, reused: true };
     stop();
     let dir;
     try { dir = fs.mkdtempSync(path.join(tmpRoot, 'yuanshu-live-')); } catch (e) { return { ok: false, error: `无法创建实时画面目录：${String(e?.message || e).slice(0, 80)}` }; }
     const stopFile = path.join(dir, 'stop');
     let child;
     try {
-      child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT,
-        '-OutDir', dir, '-StopFile', stopFile, '-Handle', handle, '-TargetPid', String(pid),
-        '-IntervalMs', String(intervalMs), '-MaxMinutes', String(maxMinutes)], { windowsHide: true, stdio: 'ignore' });
+      const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-OutDir', dir, '-StopFile', stopFile];
+      if (full) args.push('-FullScreen');
+      else args.push('-Handle', handle, '-TargetPid', String(pid));
+      args.push('-IntervalMs', String(intervalMs), '-MaxMinutes', String(maxMinutes));
+      child = spawn('powershell.exe', args, { windowsHide: true, stdio: 'ignore' });
     } catch (e) {
       try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
       return { ok: false, error: `无法启动连续采集：${String(e?.message || e).slice(0, 80)}` };
     }
-    const cur = { handle, pid, dir, stopFile, child, alive: true };
+    const cur = { fullScreen: full, handle, pid, dir, stopFile, child, alive: true };
     ctx = cur;
     child?.on?.('exit', () => { cur.alive = false; /* 保持 ctx 让最新帧可读；过期后 latestFor 自动不用 */ });
-    try { log(`[computer-use] 连续画面流启动：handle=${handle} 间隔 ${intervalMs}ms`); } catch {}
+    try { log(`[computer-use] 连续画面流启动：${full ? '全屏' : 'handle=' + handle} 间隔 ${intervalMs}ms`); } catch {}
     return { ok: true };
   };
 
@@ -63,13 +67,15 @@ export function createLiveStream({ enabled = true, spawn = spawnProcess, now = D
   // observe 用：同一窗口 + 前台 + 足够新的 PNG 帧；否则返回 null（调用方回退到按需截图）。
   const latestFor = (target) => {
     if (!enabled || !ctx || !target) return null;
-    if (String(target.handle ?? '') !== ctx.handle) return null;
+    const full = target.fullScreen === true;
+    if (full !== (ctx.fullScreen === true)) return null;
+    if ((full ? 'screen' : String(target.handle ?? '')) !== ctx.handle) return null;
     const meta = readMeta();
     if (!meta || String(meta.handle) !== ctx.handle) return null;
-    if (ctx.pid > 0 && Number(meta.pid) !== ctx.pid) return null;
+    if (!full && ctx.pid > 0 && Number(meta.pid) !== ctx.pid) return null;
     const at = Number(meta.at) || 0;
     if (!at || now() - at > freshnessMs) return null;
-    if (meta.foreground !== true) return null; // 非前台时可能被遮挡，回退到会激活窗口的按需截图
+    if (!full && meta.foreground !== true) return null; // 非前台时可能被遮挡，回退到会激活窗口的按需截图
     const width = Number(meta.width), height = Number(meta.height), b = meta.bounds;
     if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) return null;
     if (!b || Number(b.width) !== width || Number(b.height) !== height || !Number.isInteger(Number(b.x)) || !Number.isInteger(Number(b.y))) return null;
@@ -89,8 +95,9 @@ export function createLiveStream({ enabled = true, spawn = spawnProcess, now = D
     try { image = 'data:image/jpeg;base64,' + fs.readFileSync(jpg).toString('base64'); } catch { return { ok: false, error: '读取实时画面失败', handle: ctx.handle }; }
     const ageMs = Math.max(0, now() - (Number(meta.at) || 0));
     return {
-      ok: true, handle: ctx.handle, title: String(meta.title || '').slice(0, 120),
-      foreground: meta.foreground === true, width: Number(meta.width) || 0, height: Number(meta.height) || 0,
+      ok: true, handle: ctx.handle, fullScreen: ctx.fullScreen === true,
+      title: String(meta.title || (ctx.fullScreen ? '全屏（虚拟桌面）' : '')).slice(0, 120),
+      foreground: ctx.fullScreen ? true : meta.foreground === true, width: Number(meta.width) || 0, height: Number(meta.height) || 0,
       bounds: meta.bounds || null, at: Number(meta.at) || 0, ageMs, fresh: ageMs <= previewFreshMs, image,
     };
   };

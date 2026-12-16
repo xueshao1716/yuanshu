@@ -21,6 +21,8 @@ const MAX_SCREENSHOT_BYTES = 64 * 1024 * 1024;
 const WINDOW_ID_RE = /^w[0-9a-f]{8}$/;
 const DRY_RUN_NOTICE = '试运行（dry-run）：只返回将执行的动作与坐标，没有真正点击/输入/按键，也没有弹确认卡。要真执行，请伙伴在本机「授权中心 → 桌面操作」关闭「只预览不执行（dry-run）」后重新授权。';
 const ESC_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'esc-watch.ps1');
+const FULLSCREEN_DENIED = '未开启全屏坐标（Drive）操作：全屏可以点任意窗口，风险更高，默认关闭。请伙伴在本机「授权中心 → 桌面操作」重新授权并勾选「允许全屏坐标（Drive 模式）」；未开启时请用普通窗口 observe（window 传窗口 id/标题/进程名）和截图坐标。';
+const FULLSCREEN_TARGET = Object.freeze({ handle: 'screen', pid: 0, title: '全屏', process: 'screen', fullScreen: true });
 
 // 2026-12-15 改版：授权是「会话级桌面授权」，不再绑定单个窗口。
 // 观察哪个窗口由 observe 决定：传 window（列表里的 id / 标题 / 进程名 / handle）或省略用当前前台窗口；
@@ -111,7 +113,7 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
     if (grant && grant.expiresAt <= now() && !grantPending) stop();
     const active = grant && grant.expiresAt > now() ? grant : null;
     return { supported:adapter.supported, enabled:!!active,
-      grant:active ? {scope:active.scope || 'desktop',sessionId:active.sessionId,trust:!!active.trust,coordinates:active.coordinates===true,dryRun:active.dryRun===true,expiresAt:active.expiresAt} : null,
+      grant:active ? {scope:active.scope || 'desktop',sessionId:active.sessionId,trust:!!active.trust,coordinates:active.coordinates===true,fullScreen:active.fullScreen===true,dryRun:active.dryRun===true,expiresAt:active.expiresAt} : null,
       pending:pending ? registry.list().filter(x=>x.id===pending.id && x.sessionId===pending.sessionId) : [], busy:!!operation };
   };
   const check = sid => {
@@ -207,7 +209,7 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
     throw new Error('observe 的 window 参数需要是窗口标识字符串（列表里的 id、标题、进程名或 handle）');
   };
 
-  const enable = async ({ sessionId, trust = false, coordinates = false, dryRun = false, minutes = 30 } = {}) => {
+  const enable = async ({ sessionId, trust = false, coordinates = false, fullScreen = false, dryRun = false, minutes = 30 } = {}) => {
     if (operation) throw new Error('电脑操作正在进行，请先停止');
     requireSession(sessionId);
     clearState();
@@ -218,7 +220,7 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
     // 旧的 windowId 参数直接忽略（兼容旧调用），不报错。
     const span = Math.min(120, Math.max(10, Number(minutes) || 30)) * 60000;
     // 2026-12-16：dryRun=只预览不执行（试运行）——动作仍校验/返回将做什么，但不触达原生输入、不弹逐步确认。
-    grant = { id:randomUUID(), scope:'desktop', sessionId, trust:trust===true, coordinates:coordinates===true, dryRun:dryRun===true, expiresAt:now()+span };
+    grant = { id:randomUUID(), scope:'desktop', sessionId, trust:trust===true, coordinates:coordinates===true, fullScreen:fullScreen===true, dryRun:dryRun===true, expiresAt:now()+span };
     startEmergencyStop();
     return status();
   };
@@ -251,7 +253,7 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
     if (ctrl?.signal.aborted) throw new Error('操作已取消');
     clearState(); // 旧授权、旧观察、旧窗口列表全部作废
     // 弹卡批准的安全默认：30 分钟、保留逐步确认（trust=false）、包含截图坐标（每步仍确认）。
-    grant = { id:randomUUID(), scope:'desktop', sessionId:sid, trust:false, coordinates:true, dryRun:false, expiresAt:now() + 30 * 60000 };
+    grant = { id:randomUUID(), scope:'desktop', sessionId:sid, trust:false, coordinates:true, fullScreen:false, dryRun:false, expiresAt:now() + 30 * 60000 };
     startEmergencyStop();
     return grant;
   };
@@ -276,11 +278,18 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
       }
     } catch { shot = null; }
     if (!shot) {
-      if (typeof adapter.screen !== 'function') throw new Error('当前电脑操作适配器不支持截图观察');
       const { dir, absPath } = screenshotPath();
       try { fs.mkdirSync(dir, { recursive: true }); } catch (e) { throw new Error('无法创建截图目录：' + String(e?.message || e).slice(0, 120)); }
-      const raw = await adapter.screen(target, { signal, outPath: absPath });
-      shot = { absPath, raw, source: 'screen' };
+      if (target?.fullScreen === true) {
+        // 2026-12-16：全屏（Drive）观察——整个虚拟桌面，需授权 fullScreen。
+        if (typeof adapter.screenFull !== 'function') throw new Error('当前电脑操作适配器不支持全屏截图');
+        const raw = await adapter.screenFull({ signal, outPath: absPath });
+        shot = { absPath, raw, source: 'screen-full' };
+      } else {
+        if (typeof adapter.screen !== 'function') throw new Error('当前电脑操作适配器不支持截图观察');
+        const raw = await adapter.screen(target, { signal, outPath: absPath });
+        shot = { absPath, raw, source: 'screen' };
+      }
     }
     const { absPath, raw } = shot;
     const width = Number(raw?.width), height = Number(raw?.height), bounds = raw?.bounds;
@@ -296,7 +305,7 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
     if (!head.equals(PNG_HEAD)) throw new Error('截图失败：输出不是 PNG');
     const rel = wsRoot ? path.relative(String(wsRoot), absPath).replace(/\\/g, '/') : '';
     const url = rel ? workspaceFileUrl(rel) : '';
-    const out = { absPath, media: url ? { url, type: 'image' } : null, result: { mode:'screen', window: target, bounds: { x: bounds.x, y: bounds.y, width, height }, width, height, file: rel || absPath, url, ...(shot.source === 'live' ? { source: 'live' } : {}) } };
+    const out = { absPath, media: url ? { url, type: 'image' } : null, result: { mode:'screen', window: target, bounds: { x: bounds.x, y: bounds.y, width, height }, width, height, file: rel || absPath, url, ...(shot.source === 'live' ? { source: 'live' } : {}), ...(target?.fullScreen === true ? { fullScreen: true } : {}) } };
     try { live?.ensure?.(target); } catch {}
     return out;
   };
@@ -322,8 +331,18 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
     try {
       await ensureGrant(sid, { ctrl });
       if (ctrl.signal.aborted) throw new Error('操作已取消');
-      const target = await resolveWindow(windowSpec, { signal: ctrl.signal });
       const current = check(sid);
+      if (ctrl.signal.aborted) throw new Error('操作已取消');
+      // 2026-12-16：window:"screen" = 全屏 Drive 观察（需授权勾选「允许全屏坐标」）；坐标以虚拟桌面左上角为原点。
+      const fullSpec = windowSpec === 'screen' || windowSpec === '全屏';
+      let target;
+      if (fullSpec) {
+        if (current.fullScreen !== true) throw new Error(FULLSCREEN_DENIED);
+        if (wanted !== 'screen') throw new Error('全屏观察只支持 mode:"screen"（截图坐标）；tree 模式请指定具体窗口或用前台窗口');
+        target = { ...FULLSCREEN_TARGET };
+      } else {
+        target = await resolveWindow(windowSpec, { signal: ctrl.signal });
+      }
       if (ctrl.signal.aborted) throw new Error('操作已取消');
       if (wanted === 'screen') {
         const shot = await captureScreen(target, ctrl.signal);
@@ -342,6 +361,7 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
           },
           ...(shot.media ? { media: shot.media } : {}),
           ...(shot.result.source ? { source: shot.result.source } : {}),
+          ...(target.fullScreen === true ? { fullScreen: true } : {}),
           notice: SCREEN_NOTICE,
         };
         // 非枚举属性：给 pi 通道把 PNG 作为 ImageContent 附给模型；不进 JSON/路由响应。
@@ -413,7 +433,7 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
       audit(step);
       try {
         // 窗口身份、位置/大小、是否遮挡、是否在前台都由本机原生层再校验一遍；坐标不离开观察窗口。
-        const result = await adapter.act({window:win,coordinate:true,action,...payload,bounds:seen.result.bounds},{signal:ctrl.signal});
+        const result = await adapter.act({window:win,coordinate:true,action,...payload,bounds:seen.result.bounds, ...(win.fullScreen === true ? { fullScreen: true } : {})},{signal:ctrl.signal});
         audit({ ...baseAudit, approval, phase:'result', ok:true });
         return result;
       } catch (e) {
@@ -486,10 +506,12 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
     if(!seen || args.observationId!==seen.id || seen.expiresAt<=now()) throw new Error('观察已过期或已使用，请重新观察');
     // 纯本地校验先做完：模式/控件/参数本身就不成立时直接报错，不让伙伴白批一张授权卡。
     const coordinate = needsCoordinate(args);
+    const full = seen.window?.fullScreen === true;
     if (coordinate) {
       if (seen.mode !== 'screen') throw new Error('坐标操作前请先用 observe mode:"screen" 观察目标窗口，拿到最新 observationId 和截图尺寸');
       validateCoordinateAction(args, seen.result?.bounds);
     } else {
+      if (full) throw new Error('全屏观察只支持坐标动作（click{x,y}、type 不给 elementId、move、drag、key）；要按控件操作请 observe 具体窗口（mode:"tree"）');
       if (seen.mode !== 'tree') throw new Error('当前观察来自 screen 模式；按 elementId 操作前请先用 observe mode:"tree" 重新观察');
       const target = seen.result.elements.find(e=>e.id===args.elementId);
       if(!target || target.password || !['click','type','scroll'].includes(args.action) || !target.actions.includes(args.action)) throw new Error('目标控件不支持此操作');
@@ -501,7 +523,8 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
       // 当前会话没有有效授权时，这里会在聊天里弹授权卡并等伙伴批准。
       const current = await ensureGrant(sid, { ctrl });
       // 授权已开但没勾选坐标：保持原样直接拒绝，不弹卡（去授权中心重新授权）。
-      if (coordinate && current.coordinates !== true) throw new Error(COORDINATE_DENIED);
+      if (coordinate && current.coordinates !== true && !full) throw new Error(COORDINATE_DENIED);
+      if (full && current.fullScreen !== true) throw new Error(FULLSCREEN_DENIED);
       if (ctrl.signal.aborted) throw new Error('操作已取消');
       // 观察必须仍是进入本次调用时那一条：等授权期间被替换/清空（换了会话、stop、重新授权）就不能沿用。
       if (observation !== seen || seen.expiresAt <= now()) throw new Error('授权或观察已变化，请重新观察');

@@ -8,13 +8,13 @@ import { useApp } from '../../store'
 
 type Status = {
   supported: boolean; enabled: boolean; busy: boolean
-  grant: { scope?: 'desktop'; sessionId: string; trust?: boolean; coordinates?: boolean; dryRun?: boolean; expiresAt: number } | null
+  grant: { scope?: 'desktop'; sessionId: string; trust?: boolean; coordinates?: boolean; fullScreen?: boolean; dryRun?: boolean; expiresAt: number } | null
   pending: { id: string; sessionId: string; reason: string }[]
 }
 
 type Live = {
   ok: boolean; error?: string; title?: string; width?: number; height?: number
-  at?: number; ageMs?: number; fresh?: boolean; foreground?: boolean; image?: string
+  at?: number; ageMs?: number; fresh?: boolean; foreground?: boolean; fullScreen?: boolean; image?: string
 }
 
 export default function ComputerUsePanel() {
@@ -35,6 +35,7 @@ export default function ComputerUsePanel() {
   const [minutes, setMinutes] = useState(30)
   const [trust, setTrust] = useState(false)
   const [coordinates, setCoordinates] = useState(false)
+  const [fullScreen, setFullScreen] = useState(false)
   const [dryRun, setDryRun] = useState(false)
   const [liveOpen, setLiveOpen] = useState(false)
   const [live, setLive] = useState<Live | null>(null)
@@ -65,13 +66,14 @@ export default function ComputerUsePanel() {
     if (!loaded && status?.supported && !status?.enabled) void perform(loadSessions)
   }, [status?.supported, status?.enabled, loaded])
   async function grant() {
-    await api('/api/computer/grant', { method: 'POST', body: { sessionId, minutes, trust, coordinates, dryRun } })
+    await api('/api/computer/grant', { method: 'POST', body: { sessionId, minutes, trust, coordinates, fullScreen, dryRun } })
     if (mounted.current) setMessage(
-      dryRun ? '本次桌面操作为试运行（dry-run）：只预览将执行的动作，不真正点击/输入；随时可以立即停止，连按两次 Esc 也可急停。'
+      (dryRun ? '本次桌面操作为试运行（dry-run）：只预览将执行的动作，不真正点击/输入；随时可以立即停止，连按两次 Esc 也可急停。'
         : trust && coordinates ? '本次桌面操作已授权，点击/输入与坐标操作都不再逐步确认；观察哪个窗口在 observe 时决定（默认前台窗口）；随时可以立即停止，连按两次 Esc 也可急停。'
         : trust ? '本次桌面操作已授权，点击和输入不再逐步确认；观察哪个窗口在 observe 时决定（默认前台窗口）；随时可以立即停止。'
           : coordinates ? '本次桌面操作已授权，坐标操作已允许（默认每步仍需确认）；观察哪个窗口在 observe 时决定（默认前台窗口）；随时可以立即停止。'
-            : '本次桌面操作已授权，按控件树逐步确认；观察哪个窗口在 observe 时决定（默认前台窗口）；随时可以立即停止。'
+            : '本次桌面操作已授权，按控件树逐步确认；观察哪个窗口在 observe 时决定（默认前台窗口）；随时可以立即停止。')
+        + (fullScreen ? ' 已允许全屏坐标（Drive 模式，可操作任意窗口；window:"screen"）。' : '')
     )
   }
   async function answer(session: string, id: string, allowed: boolean) {
@@ -122,6 +124,7 @@ export default function ComputerUsePanel() {
               <p>这是一个限时的本次桌面授权，覆盖整个桌面，不拆成应用权限或窗口权限。支持桌面上可被 Windows 无障碍接口读取的应用（含浏览器与终端窗口）；凭据/密码、锁屏、安全中心、系统设置、任务管理器、注册表等安全界面仍会被拦截。</p>
               <p>读取到的屏幕文字与截图会进入所选会话，并可能发送给该会话使用的模型，请先关闭敏感内容。</p>
               <p>默认按控件树元素操作；模型观察时可以用截图看当前观察窗口（默认前台窗口，也可以在 observe 时指定标题/进程/id）。坐标点击/拖动/输入/按键默认关闭，勾选「允许坐标操作」后才可用（每步仍按下面的确认规则执行）。截图模式下无法自动识别密码框，请勿授权密码管理、银行或安全设置类窗口。</p>
+              <p>「允许全屏坐标（Drive 模式）」默认关闭：勾选后模型可 observe mode:"screen" window:"screen" 获取整个虚拟桌面截图（坐标以虚拟桌面左上角为原点），点击/拖动/输入/按键可作用于任意窗口；每步仍按确认规则执行（免确认时先过快速风险判断），命中凭据/任务管理器/系统设置等高风险进程会被本机拒绝；全屏不提供控件树 elementId 操作。全屏画面包含整个桌面（可能含敏感内容），请慎用；停止授权即停。</p>
               <p>勾选「只预览不执行（dry-run）」后，模型的动作只返回将执行什么（坐标/按键/控件），不会真正点击、输入或弹确认卡，适合先看计划；要真执行就取消勾选并重新授权。</p>
               <p>授权期间全局监听「连按两次 Esc」：无论当前焦点在哪个窗口，连按两次 Esc 都会立即撤销授权并中止正在进行的操作（同一个按键短时间连按两次才会触发）。</p>
               <p>授权期间会为观察过的窗口保留一份连续画面流（约 0.8 秒一帧，只抓该窗口区域）：页面可开「实时预览」；模型 observe screen 时若最新帧够新且窗口在前台会直接复用，少一次截图冷启动。授权停止/过期即停；画面只在本机预览，模型仍只在 observe 时取一帧。</p>
@@ -133,7 +136,7 @@ export default function ComputerUsePanel() {
           <p className="break-words">授权范围：本次受控桌面会话（普通应用）</p>
           <p className="break-words">观察哪个窗口在 observe 时决定（默认前台窗口）；不需要另开窗口权限。</p>
           {active.dryRun && <p className="text-pi-accent">试运行（dry-run）：只预览、不执行；取消勾选并重新授权才会真正操作。</p>}
-          <p>授权截至 {new Date(active.expiresAt).toLocaleTimeString()}，离开本页不会立即撤销。{active.trust ? '点击和输入不逐步确认。' : '点击和输入逐步确认（手机上也能批准）。'}{active.coordinates ? '坐标操作已允许（截图坐标）。' : '坐标操作未开启（点击/输入仍按控件树元素）。'} 连按两次 Esc 可立即急停。</p>
+          <p>授权截至 {new Date(active.expiresAt).toLocaleTimeString()}，离开本页不会立即撤销。{active.trust ? '点击和输入不逐步确认。' : '点击和输入逐步确认（手机上也能批准）。'}{active.coordinates ? '坐标操作已允许（截图坐标）。' : '坐标操作未开启（点击/输入仍按控件树元素）。'}{active.fullScreen ? '全屏 Drive 已允许（可操作任意窗口）。' : ''} 连按两次 Esc 可立即急停。</p>
           <button type="button" className="btn-ghost min-h-11 px-3 inline-flex items-center" onClick={() => { selectSession(active.sessionId); location.hash = '#/chat' }}>回到操作会话</button>
           <div className="space-y-2 border-t border-pi-border-soft pt-3">
             <button type="button" className="btn-ghost min-h-11 px-3" onClick={() => setLiveOpen(v => !v)}>{liveOpen ? '关闭实时预览' : '实时预览（当前观察窗口）'}</button>
@@ -159,6 +162,7 @@ export default function ComputerUsePanel() {
             </div>
             {!sessions.length && <p className="text-sm text-pi-dim">请先创建一个聊天会话，再回来授权。</p>}
             <label className="inline-flex items-center gap-2 min-h-11 text-sm text-pi-text"><input type="checkbox" checked={coordinates} onChange={e => setCoordinates(e.target.checked)} />允许坐标操作（截图后按 x/y 点击、拖动、输入、按键）</label>
+            <label className="inline-flex items-center gap-2 min-h-11 text-sm text-pi-text"><input type="checkbox" checked={fullScreen} onChange={e => { const v = e.target.checked; setFullScreen(v); if (v) setCoordinates(true) }} />允许全屏坐标（Drive 模式：可操作任意窗口；window:&quot;screen&quot;；高风险，默认关闭）</label>
             <label className="inline-flex items-center gap-2 min-h-11 text-sm text-pi-text"><input type="checkbox" checked={dryRun} onChange={e => setDryRun(e.target.checked)} />只预览不执行（dry-run；不点击/不输入，只返回将执行的动作）</label>
             <details className="text-sm text-pi-text">
               <summary className="cursor-pointer select-none text-pi-muted hover:text-pi-text min-h-9 inline-flex items-center">更多选项（时长 · 是否逐步确认）</summary>

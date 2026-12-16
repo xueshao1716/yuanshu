@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [2.244.7] - 2026-12-16
+
+### 电脑操作：全屏 Drive 模式（学 Freefall 的 Drive）
+
+- 授权中心新增「允许全屏坐标（Drive 模式）」（默认关闭；勾选自动带上坐标）。授权后可 observe（mode:"screen"，window:"screen"）截整个虚拟桌面（bounds 是虚拟屏幕范围，坐标以虚拟桌面左上角为原点）
+- 之后 click{x,y} / move / drag / type（不给 elementId）/ key 可作用于任意窗口；全屏不提供控件树 elementId 操作；每步仍按确认/免确认+快速风险判断规则
+- 本机原生层对目标点所在窗口（点击/移动/拖动）或前台窗口（输入/按键）再查高风险黑名单（凭据、任务管理器、系统设置等直接拒绝）；越界坐标拒绝
+- 全屏连续画面流与实时预览：live-capture.ps1 支持 -FullScreen；observe 可复用最新全屏帧（source:"live"）；实时预览显示全屏画面；授权停止/过期即停
+- 原生新增 screen-full 截图模式与 fullScreen 动作分支（Assert-PointSafe / Assert-ForegroundSafe）
+- 实测：screen-full 1920×1080、越界坐标被拒、全屏 live 助手 meta handle=screen、全屏画面流可复用
+- 测试：computer-use-fullscreen 6 条；computer-use 全套 60 条全绿；tsc 0
+
 ## [2.244.6] - 2026-12-16
 
 ### 电脑操作：快速决策通道（风险快判）

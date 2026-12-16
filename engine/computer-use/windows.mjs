@@ -17,7 +17,7 @@ export function createWindowsAdapter({platform=process.platform,spawn=spawnProce
     };
     const abort=()=>{done(new Error('操作已取消，结果请人工核对'));child?.kill();};
     // 截图/坐标输入可能比控件树慢：SendInput 逐字键入 2000 字或保存大窗口 PNG 给 20 秒。
-    const timeoutMs=body?.mode==='screen'||body?.mode==='mark'||body?.coordinate===true ? 20000 : 12000;
+    const timeoutMs=body?.mode==='screen'||body?.mode==='screen-full'||body?.mode==='mark'||body?.coordinate===true ? 20000 : 12000;
     const timer=setTimeout(()=>{done(new Error('Windows 桌面响应超时，请人工核对后重试观察'));child?.kill();},timeoutMs);
     try {
       child=spawn(executable,['-NoProfile','-NonInteractive','-File',script],{windowsHide:true,shell:false,stdio:['pipe','pipe','pipe']});
@@ -43,5 +43,7 @@ export function createWindowsAdapter({platform=process.platform,spawn=spawnProce
     screen:(window,{signal,outPath}={})=>call({mode:'screen',window,outPath},{signal}),
     // 2026-12-16：dry-run 预览——在截图副本上按坐标画十字标记（不碰真实桌面）。
     mark:(source,points,{signal,outPath}={})=>call({mode:'mark',source,points,outPath},{signal}),
+    // 2026-12-16：全屏（Drive）观察——截整个虚拟桌面；需授权 fullScreen。
+    screenFull:({signal,outPath}={})=>call({mode:'screen-full',outPath},{signal}),
     act:(args,opts)=>call({mode:'act',...args},opts)};
 }

@@ -229,6 +229,34 @@ namespace YuanshuDesk {
     [void][YuanshuDesk.Native]::GetWindowThreadProcessId($fg, [ref]$fgPid)
     return ([int]$fgPid -eq $watchedPid)
   }
+  # 2026-12-16: full-screen Drive mode - no single target window. Before injecting
+  # at a screen point / keyboard, make sure the window under the point (or the
+  # foreground window) is not one of the deny-listed credential/security surfaces.
+  function Assert-ProcessAllowed([uint32]$targetPid) {
+    if ($targetPid -eq 0) { throw 'No target window process' }
+    $proc = Get-Process -Id ([int]$targetPid) -ErrorAction Stop
+    if ($blocked -contains $proc.ProcessName.ToLowerInvariant()) { throw 'Blocked high-risk application at target point' }
+  }
+  function Assert-PointSafe([int]$sx, [int]$sy) {
+    $pt = New-Object YuanshuDesk.POINT
+    $pt.X = $sx; $pt.Y = $sy
+    $hwndPoint = [YuanshuDesk.Native]::WindowFromPoint($pt)
+    if ($hwndPoint -eq [IntPtr]::Zero) { throw 'No target window at point' }
+    $root = [YuanshuDesk.Native]::GetAncestor($hwndPoint, 2)
+    if ($root -eq [IntPtr]::Zero) { $root = $hwndPoint }
+    $targetPid = [uint32]0
+    [void][YuanshuDesk.Native]::GetWindowThreadProcessId($root, [ref]$targetPid)
+    Assert-ProcessAllowed $targetPid
+  }
+  function Assert-ForegroundSafe() {
+    $fg = [YuanshuDesk.Native]::GetForegroundWindow()
+    if ($fg -eq [IntPtr]::Zero) { throw 'No foreground window' }
+    $root = [YuanshuDesk.Native]::GetAncestor($fg, 2)
+    if ($root -eq [IntPtr]::Zero) { $root = $fg }
+    $fgPid = [uint32]0
+    [void][YuanshuDesk.Native]::GetWindowThreadProcessId($root, [ref]$fgPid)
+    Assert-ProcessAllowed $fgPid
+  }
   function Activate-Window($hwnd, [int]$watchedPid) {
     if (Get-Foreground $hwnd $watchedPid) { return }
     [void][YuanshuDesk.Native]::SetForegroundWindow($hwnd)
@@ -367,6 +395,60 @@ namespace YuanshuDesk {
     Copy-WindowToPng $bounds ([string]$request.outPath)
     $bytes = (Get-Item -LiteralPath ([string]$request.outPath)).Length
     @{ ok = $true; mode = 'screen'; width = [int]$bounds.width; height = [int]$bounds.height; bytes = [long]$bytes; method = 'CopyFromScreen'; bounds = @{ x = [int]$bounds.x; y = [int]$bounds.y; width = [int]$bounds.width; height = [int]$bounds.height } } | ConvertTo-Json -Depth 6 -Compress
+  } elseif ($request.mode -eq 'act' -and $request.coordinate -eq $true -and $request.fullScreen -eq $true) {
+    # 2026-12-16: full-screen Drive actions (coordinates relative to the virtual
+    # desktop screenshot). No window activation / ownership check; every point is
+    # revalidated against the deny-list before input injection.
+    $action = [string]$request.action
+    $b = $request.bounds
+    if ($null -eq $b) { throw 'Missing full-screen bounds; observe screen again' }
+    $bx = [int]$b.x; $by = [int]$b.y; $bw = [int]$b.width; $bh = [int]$b.height
+    if ($bw -le 0 -or $bh -le 0) { throw 'Invalid full-screen bounds' }
+    switch ($action) {
+      'click' {
+        $x = Get-IntInRange $request.x 'x' $bw
+        $y = Get-IntInRange $request.y 'y' $bh
+        $sx = $bx + $x; $sy = $by + $y
+        Assert-PointSafe $sx $sy
+        [YuanshuDesk.Injector]::ClickAt($sx, $sy)
+        @{ ok = $true; action = 'click'; x = $x; y = $y; fullScreen = $true; message = 'Click dispatched. Observe again to verify; do not blindly repeat.' } | ConvertTo-Json -Compress
+      }
+      'move' {
+        $x = Get-IntInRange $request.x 'x' $bw
+        $y = Get-IntInRange $request.y 'y' $bh
+        $sx = $bx + $x; $sy = $by + $y
+        Assert-PointSafe $sx $sy
+        [YuanshuDesk.Injector]::MoveTo($sx, $sy)
+        @{ ok = $true; action = 'move'; x = $x; y = $y; fullScreen = $true; message = 'Mouse moved.' } | ConvertTo-Json -Compress
+      }
+      'drag' {
+        $x1 = Get-IntInRange $request.x1 'x1' $bw
+        $y1 = Get-IntInRange $request.y1 'y1' $bh
+        $x2 = Get-IntInRange $request.x2 'x2' $bw
+        $y2 = Get-IntInRange $request.y2 'y2' $bh
+        $sx1 = $bx + $x1; $sy1 = $by + $y1
+        $sx2 = $bx + $x2; $sy2 = $by + $y2
+        Assert-PointSafe $sx1 $sy1
+        Assert-PointSafe $sx2 $sy2
+        [YuanshuDesk.Injector]::DragTo($sx1, $sy1, $sx2, $sy2)
+        @{ ok = $true; action = 'drag'; x1 = $x1; y1 = $y1; x2 = $x2; y2 = $y2; fullScreen = $true; message = 'Drag dispatched. Observe again to verify.' } | ConvertTo-Json -Compress
+      }
+      'type' {
+        $text = [string]$request.text
+        if ($text.Length -eq 0 -or $text.Length -gt 2000) { throw 'Invalid input text' }
+        if ($text -match '[\x00-\x08\x0B\x0C\x0E-\x1F]') { throw 'Input text contains control characters' }
+        Assert-ForegroundSafe
+        [YuanshuDesk.Injector]::TypeText($text)
+        @{ ok = $true; action = 'type'; textLength = $text.Length; fullScreen = $true; message = 'Text typed. Observe again to verify.' } | ConvertTo-Json -Compress
+      }
+      'key' {
+        $combo = Convert-KeyCombo ([string]$request.keys)
+        Assert-ForegroundSafe
+        [YuanshuDesk.Injector]::SendCombo([int[]]@($combo.mods), [int]$combo.vk, [bool]$combo.extended)
+        @{ ok = $true; action = 'key'; keys = [string]$request.keys; fullScreen = $true; message = 'Key dispatched. Observe again to verify.' } | ConvertTo-Json -Compress
+      }
+      default { throw 'Unsupported coordinate action' }
+    }
   } elseif ($request.mode -eq 'act' -and $request.coordinate -eq $true) {
     $action = [string]$request.action
     $root = ResolveWindow $request.window
@@ -454,6 +536,14 @@ namespace YuanshuDesk {
       if ($bmp) { $bmp.Dispose() }
       $srcImg.Dispose()
     }
+  } elseif ($request.mode -eq 'screen-full') {
+    # 2026-12-16: full-screen (Drive) observation - capture the whole virtual desktop.
+    $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
+    $bounds = @{ x = [int]$vs.Left; y = [int]$vs.Top; width = [int]$vs.Width; height = [int]$vs.Height }
+    if ([int]$bounds.width -lt 16 -or [int]$bounds.height -lt 16) { throw 'Virtual desktop has no visible area' }
+    Copy-WindowToPng $bounds ([string]$request.outPath)
+    $bytes = (Get-Item -LiteralPath ([string]$request.outPath)).Length
+    @{ ok = $true; mode = 'screen-full'; width = [int]$bounds.width; height = [int]$bounds.height; bytes = [long]$bytes; method = 'CopyFromScreen'; bounds = @{ x = [int]$bounds.x; y = [int]$bounds.y; width = [int]$bounds.width; height = [int]$bounds.height } } | ConvertTo-Json -Depth 6 -Compress
   } elseif ($request.mode -eq 'observe' -or $request.mode -eq 'act') {
     $root = ResolveWindow $request.window
     $elements = @(CollectElements $root)
