@@ -421,6 +421,39 @@ namespace YuanshuDesk {
       }
       default { throw 'Unsupported coordinate action' }
     }
+  } elseif ($request.mode -eq 'mark') {
+    # 2026-12-16: dry-run preview - draw a crosshair on a copy of the screenshot at the
+    # coordinates that would be clicked/moved/dragged. Never touches the real desktop.
+    $srcPath = [string]$request.source
+    $outPath = [string]$request.outPath
+    if (-not (Test-Path -LiteralPath $srcPath)) { throw 'Screenshot source missing' }
+    $srcImg = [System.Drawing.Image]::FromFile($srcPath)
+    $bmp = $null; $g = $null
+    try {
+      $w = [int]$srcImg.Width; $h = [int]$srcImg.Height
+      if ($w -le 0 -or $h -le 0 -or $w -gt 20000 -or $h -gt 20000) { throw 'Screenshot size invalid' }
+      $bmp = [System.Drawing.Bitmap]::new($w, $h)
+      $g = [System.Drawing.Graphics]::FromImage($bmp)
+      $g.DrawImage($srcImg, 0, 0, $w, $h)
+      $pen = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(255, 255, 64, 64), 3)
+      $brush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(220, 255, 64, 64))
+      foreach ($pt in @($request.points)) {
+        $px = [int]$pt.x; $py = [int]$pt.y
+        if ($px -lt 0 -or $py -lt 0 -or $px -ge $w -or $py -ge $h) { throw 'Mark point outside screenshot' }
+        $r = 16
+        $g.DrawEllipse($pen, $px - $r, $py - $r, $r * 2, $r * 2)
+        $g.DrawLine($pen, $px - $r - 8, $py, $px + $r + 8, $py)
+        $g.DrawLine($pen, $px, $py - $r - 8, $px, $py + $r + 8)
+        $g.FillEllipse($brush, $px - 3, $py - 3, 6, 6)
+      }
+      $g.Dispose(); $g = $null
+      $bmp.Save($outPath, [System.Drawing.Imaging.ImageFormat]::Png)
+      @{ ok = $true; mode = 'mark'; width = $w; height = $h } | ConvertTo-Json -Compress
+    } finally {
+      if ($g) { $g.Dispose() }
+      if ($bmp) { $bmp.Dispose() }
+      $srcImg.Dispose()
+    }
   } elseif ($request.mode -eq 'observe' -or $request.mode -eq 'act') {
     $root = ResolveWindow $request.window
     $elements = @(CollectElements $root)

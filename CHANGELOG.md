@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [2.244.5] - 2026-12-16
+
+### 电脑操作：试运行标注图 + 连续画面流
+
+- **dry-run 标注预览**：坐标试运行（click / move / drag）会在截图副本上画出将点击/移动/拖到的位置（圆环+十字，drag 画起点终点），作为 media 展示给对话和模型；仍只写预览图、不触达真实桌面（windows-uia.ps1 新增 mark 模式，适配器新增 mark）
+- **连续画面流（学 Freefall）**：授权期间，observe screen 后为该窗口启动常驻采集助手（live-capture.ps1，约 0.8s/帧，仅抓授权窗口矩形），写 latest.png / latest.jpg / meta.json；授权停止/过期/撤销即停（controller.clearState → live.stop）
+- **模型取最新帧**：observe screen 若最新帧 ≤4 秒且窗口在前台，直接复用（结果带 source:"live"），省掉一次 PowerShell 截图冷启动；窗口不在前台或过期时回退按需截图（会先激活窗口）
+- **前端实时预览**：授权中心「实时预览（当前观察窗口）」约 1 秒轮询 /api/computer/live，显示窗口画面（JPEG）、标题、尺寸、是否前台、更新于；接口仅本机、需授权；未观察过 screen 时给出提示
+- 范围说明：这是**窗口级**连续采集 + 模型按需取最新帧，不是全屏连续视频流/实时多模态模型（DeepSeek 普通 chat 接口只能按请求带图）；全屏实时流/逐行命令/快速决策模型仍是后续项
+- 测试：computer-use-dryrun-esc 7 条（含标注图断言）、computer-use-live 5 条；computer-use 全套 49 条全绿；tsc 0
+
 ## [2.244.4] - 2026-12-16
 
 ### 电脑操作：试运行 + 双 Esc 急停

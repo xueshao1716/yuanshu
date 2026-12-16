@@ -5027,7 +5027,7 @@ dependencies = [
 
 [[package]]
 name = "yuanshu"
-version = "2.244.4"
+version = "2.244.5"
 dependencies = [
  "base64 0.22.1",
  "serde",

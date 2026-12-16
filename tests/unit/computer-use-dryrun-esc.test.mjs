@@ -14,7 +14,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 function fixture(t, { escStop = false } = {}) {
   const wsRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ys-cu-dry-'));
   let now = 1000;
-  const calls = [], pushes = [], observed = [], screenCalls = [];
+  const calls = [], pushes = [], observed = [], screenCalls = [], markCalls = [];
   const winA = { handle: '100', pid: 10, started: 'start', title: 'Canvas', process: 'paint', foreground: true };
   const adapter = {
     supported: true,
@@ -26,12 +26,13 @@ function fixture(t, { escStop = false } = {}) {
       fs.writeFileSync(opts.outPath, Buffer.concat([PNG_HEAD, Buffer.alloc(16)]));
       return { width: 100, height: 50, bounds: { x: 0, y: 0, width: 100, height: 50 } };
     },
+    mark: async (source, points, opts) => { markCalls.push({ source, points }); fs.writeFileSync(opts.outPath, fs.readFileSync(source)); return { ok: true }; },
     act: async (args) => { calls.push(args); return { ok: true, executed: args }; },
   };
   const service = createComputerUse({ adapter, registry, now: () => now, sessionExists: (s) => s === 's1', wsRoot,
     push: (sid, type, data) => pushes.push({ sid, type, data }), log: () => {}, escStop });
   t.after(() => { try { service.stop(); } catch {} try { registry.cancelAll('s1'); } catch {} try { fs.rmSync(wsRoot, { recursive: true, force: true }); } catch {} });
-  return { service, calls, pushes, observed, screenCalls };
+  return { service, calls, pushes, observed, screenCalls, markCalls };
 }
 
 test('dry-run 授权：coordinates 点击只返回预览，不触达原生层、不弹确认', async (t) => {
@@ -46,6 +47,12 @@ test('dry-run 授权：coordinates 点击只返回预览，不触达原生层、
   assert.equal(out.action, 'click');
   assert.equal(out.x, 12); assert.equal(out.y, 8);
   assert.match(out.notice, /试运行/);
+  // 2026-12-16：dry-run 标注预览图——在截图副本上按坐标画十字，不触达真实输入
+  assert.equal(f.markCalls.length, 1, '应生成带标记的预览图');
+  assert.deepEqual(f.markCalls[0].points, [{ x: 12, y: 8 }]);
+  assert.ok(out.media?.url, '预览图应作为 media 展示给对话');
+  assert.ok(out.preview?.file, '预览图文件路径应存在');
+  assert.equal(Object.getOwnPropertyDescriptor(out, 'screenshotPath')?.enumerable, false);
   assert.equal(f.calls.length, 0, 'dry-run 不得调用 adapter.act');
   assert.equal(f.pushes.length, 0, 'dry-run 不弹确认卡');
 });

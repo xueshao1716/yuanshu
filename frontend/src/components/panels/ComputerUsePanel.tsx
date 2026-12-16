@@ -12,6 +12,11 @@ type Status = {
   pending: { id: string; sessionId: string; reason: string }[]
 }
 
+type Live = {
+  ok: boolean; error?: string; title?: string; width?: number; height?: number
+  at?: number; ageMs?: number; fresh?: boolean; foreground?: boolean; image?: string
+}
+
 export default function ComputerUsePanel() {
   // Keep one visible permission concept: a time-limited desktop session.
   // The observation target is chosen at observe time (default: foreground window),
@@ -31,6 +36,9 @@ export default function ComputerUsePanel() {
   const [trust, setTrust] = useState(false)
   const [coordinates, setCoordinates] = useState(false)
   const [dryRun, setDryRun] = useState(false)
+  const [liveOpen, setLiveOpen] = useState(false)
+  const [live, setLive] = useState<Live | null>(null)
+  const [liveError, setLiveError] = useState('')
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
 
@@ -79,6 +87,21 @@ export default function ComputerUsePanel() {
     finally { if (mounted.current) setStopping(false) }
   }
   const active = status?.enabled && status.grant
+  useEffect(() => {
+    if (!liveOpen || !status?.enabled || !status.grant) { setLive(null); setLiveError(''); return }
+    let cancelled = false
+    const tick = async () => {
+      try {
+        const r = await api<Live>('/api/computer/live')
+        if (!cancelled) { setLive(r); setLiveError('') }
+      } catch (e) {
+        if (!cancelled) setLiveError(e instanceof Error ? e.message : '读取实时画面失败')
+      }
+    }
+    void tick()
+    const timer = setInterval(() => { void tick() }, 1000)
+    return () => { cancelled = true; clearInterval(timer) }
+  }, [liveOpen, status?.enabled, status?.grant?.sessionId, status?.grant?.expiresAt])
   return (
     <section data-slot="computer-use" className="mb-8">
       <SectionHeader title="电脑操作（一次授权）" description="只需开一个本次桌面授权：会话级授权覆盖整个桌面，不需要分别给元枢、应用或窗口开权限。观察哪个窗口在 observe 时决定（默认前台窗口，也可按标题/进程/列表 id 指定）；真正改变内容时只确认那一步。" />
@@ -101,6 +124,7 @@ export default function ComputerUsePanel() {
               <p>默认按控件树元素操作；模型观察时可以用截图看当前观察窗口（默认前台窗口，也可以在 observe 时指定标题/进程/id）。坐标点击/拖动/输入/按键默认关闭，勾选「允许坐标操作」后才可用（每步仍按下面的确认规则执行）。截图模式下无法自动识别密码框，请勿授权密码管理、银行或安全设置类窗口。</p>
               <p>勾选「只预览不执行（dry-run）」后，模型的动作只返回将执行什么（坐标/按键/控件），不会真正点击、输入或弹确认卡，适合先看计划；要真执行就取消勾选并重新授权。</p>
               <p>授权期间全局监听「连按两次 Esc」：无论当前焦点在哪个窗口，连按两次 Esc 都会立即撤销授权并中止正在进行的操作（同一个按键短时间连按两次才会触发）。</p>
+              <p>授权期间会为观察过的窗口保留一份连续画面流（约 0.8 秒一帧，只抓该窗口区域）：页面可开「实时预览」；模型 observe screen 时若最新帧够新且窗口在前台会直接复用，少一次截图冷启动。授权停止/过期即停；画面只在本机预览，模型仍只在 observe 时取一帧。</p>
             </div>
           </details>
         </p>
@@ -110,6 +134,15 @@ export default function ComputerUsePanel() {
           {active.dryRun && <p className="text-pi-accent">试运行（dry-run）：只预览、不执行；取消勾选并重新授权才会真正操作。</p>}
           <p>授权截至 {new Date(active.expiresAt).toLocaleTimeString()}，离开本页不会立即撤销。{active.trust ? '点击和输入不逐步确认。' : '点击和输入逐步确认（手机上也能批准）。'}{active.coordinates ? '坐标操作已允许（截图坐标）。' : '坐标操作未开启（点击/输入仍按控件树元素）。'} 连按两次 Esc 可立即急停。</p>
           <button type="button" className="btn-ghost min-h-11 px-3 inline-flex items-center" onClick={() => { selectSession(active.sessionId); location.hash = '#/chat' }}>回到操作会话</button>
+          <div className="space-y-2 border-t border-pi-border-soft pt-3">
+            <button type="button" className="btn-ghost min-h-11 px-3" onClick={() => setLiveOpen(v => !v)}>{liveOpen ? '关闭实时预览' : '实时预览（当前观察窗口）'}</button>
+            {liveOpen && <div className="space-y-2">
+              {liveError && <p role="alert" className="text-sm text-pi-danger break-words">{liveError}</p>}
+              {live?.ok && live.image && <img src={live.image} alt="授权窗口实时画面" className="max-w-full rounded-pi-md border border-pi-border-soft" />}
+              {live?.ok && <p className="text-xs text-pi-dim2 break-words">{live.title ? `窗口：${live.title} · ` : ''}{live.width}×{live.height} · {live.foreground ? '窗口在前台' : '窗口不在前台（模型观察时会回退到按需截图）'}{live.ageMs != null ? ` · 更新于 ${(Math.round(live.ageMs / 100) / 10).toFixed(1)} 秒前` : ''}{live.fresh === false ? '（画面已停止更新）' : ''}</p>}
+              {live && !live.ok && <p className="text-xs text-pi-dim2 break-words">先让元枢 observe 一次窗口的 screen（mode:&quot;screen&quot;），实时画面会自动开始；停止授权即停。</p>}
+            </div>}
+          </div>
         </div> : <>
           {!loaded && <button type="button" className="btn-primary min-h-11 px-4" disabled={busy || !status?.supported || !!statusError} onClick={() => perform(loadSessions)}>
             {busy ? '正在读取会话…' : '读取可用会话'}

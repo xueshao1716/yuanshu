@@ -25,7 +25,7 @@ const ESC_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'esc-
 // 2026-12-15 改版：授权是「会话级桌面授权」，不再绑定单个窗口。
 // 观察哪个窗口由 observe 决定：传 window（列表里的 id / 标题 / 进程名 / handle）或省略用当前前台窗口；
 // 观察结果把目标窗口锁进 observation.window，后续动作只针对它，不再读 grant.window。
-export function createComputerUse({ adapter, registry, sessionExists, push = () => {}, now = Date.now, wsRoot = '', log = (...args) => { try { console.log(...args); } catch {} }, escStop = false }) {
+export function createComputerUse({ adapter, registry, sessionExists, push = () => {}, now = Date.now, wsRoot = '', log = (...args) => { try { console.log(...args); } catch {} }, escStop = false, live = null }) {
   let grant = null, observation = null, pending = null, grantPending = null, operation = null, escWatch = null;
   let candidates = new Map(), windowEpoch = 0;
   // 2026-12-15：每次坐标操作落一行审计（不记输入正文）；文件写不进去不阻断，但控制台日志照记。
@@ -48,6 +48,8 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
   const clearState = () => {
     // 2026-12-16：授权清掉/过期/撤销时，连按两次 Esc 的监听也必须停掉，不能留残留进程。
     if (escWatch) { try { escWatch.stop?.(); } catch {}; escWatch = null; }
+    // 2026-12-16：连续画面流的采集助手也随授权一起停掉（只授权期间采集）。
+    if (grant) { try { live?.stop?.(); } catch {} }
     grant = null; observation = null;
     candidates.clear(); windowEpoch++;
   };
@@ -251,10 +253,26 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
     return { dir: base, absPath: path.join(base, name) };
   };
   const captureScreen = async (target, signal) => {
-    if (typeof adapter.screen !== 'function') throw new Error('当前电脑操作适配器不支持截图观察');
-    const { dir, absPath } = screenshotPath();
-    try { fs.mkdirSync(dir, { recursive: true }); } catch (e) { throw new Error('无法创建截图目录：' + String(e?.message || e).slice(0, 120)); }
-    const raw = await adapter.screen(target, { signal, outPath: absPath });
+    // 2026-12-16：连续画面流在采集时，优先复用最新帧（同一窗口 + 前台 + 足够新），省掉一次 PowerShell 截图；
+    // 否则回退到原来的按需截图。截图成功后确保后台流已为这个窗口启动（失败不影响观察）。
+    let shot = null;
+    try {
+      const fresh = typeof live?.latestFor === 'function' ? live.latestFor(target) : null;
+      if (fresh?.file && fs.existsSync(fresh.file)) {
+        const { dir, absPath } = screenshotPath();
+        fs.mkdirSync(dir, { recursive: true });
+        fs.copyFileSync(fresh.file, absPath);
+        shot = { absPath, raw: { width: Number(fresh.meta?.width), height: Number(fresh.meta?.height), bounds: fresh.meta?.bounds }, source: 'live' };
+      }
+    } catch { shot = null; }
+    if (!shot) {
+      if (typeof adapter.screen !== 'function') throw new Error('当前电脑操作适配器不支持截图观察');
+      const { dir, absPath } = screenshotPath();
+      try { fs.mkdirSync(dir, { recursive: true }); } catch (e) { throw new Error('无法创建截图目录：' + String(e?.message || e).slice(0, 120)); }
+      const raw = await adapter.screen(target, { signal, outPath: absPath });
+      shot = { absPath, raw, source: 'screen' };
+    }
+    const { absPath, raw } = shot;
     const width = Number(raw?.width), height = Number(raw?.height), bounds = raw?.bounds;
     // 只接受「与截图尺寸一致、带屏幕原点」的结果：坐标点击要靠 bounds 把截图坐标映射回屏幕。
     if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) throw new Error('截图失败：没有返回有效尺寸');
@@ -268,7 +286,9 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
     if (!head.equals(PNG_HEAD)) throw new Error('截图失败：输出不是 PNG');
     const rel = wsRoot ? path.relative(String(wsRoot), absPath).replace(/\\/g, '/') : '';
     const url = rel ? workspaceFileUrl(rel) : '';
-    return { absPath, media: url ? { url, type: 'image' } : null, result: { mode:'screen', window: target, bounds: { x: bounds.x, y: bounds.y, width, height }, width, height, file: rel || absPath, url } };
+    const out = { absPath, media: url ? { url, type: 'image' } : null, result: { mode:'screen', window: target, bounds: { x: bounds.x, y: bounds.y, width, height }, width, height, file: rel || absPath, url, ...(shot.source === 'live' ? { source: 'live' } : {}) } };
+    try { live?.ensure?.(target); } catch {}
+    return out;
   };
 
   // 每个 observe/act 入口先拿 operation 锁（含等授权卡的时间），防止并发弹多张卡或交错操作。
@@ -311,6 +331,7 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
             ...(shot.result.url ? { url: shot.result.url, markdown: `![桌面截图](${shot.result.url})` } : {}),
           },
           ...(shot.media ? { media: shot.media } : {}),
+          ...(shot.result.source ? { source: shot.result.source } : {}),
           notice: SCREEN_NOTICE,
         };
         // 非枚举属性：给 pi 通道把 PNG 作为 ImageContent 附给模型；不进 JSON/路由响应。
@@ -331,7 +352,28 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
     // 2026-12-16：试运行（dry-run）——校验照做，但不弹确认、不触达原生输入；observation 保留，方便连续预览多步。
     if (current.dryRun === true) {
       audit({ ...baseAudit, approval:'dry-run', phase:'preview', ok:true });
-      return { dryRun:true, executed:false, window:{title:win.title,process:win.process}, summary:describeCoordinate(normalized), ...normalized, observationId:seen.id, notice:DRY_RUN_NOTICE };
+      const preview = { dryRun:true, executed:false, window:{title:win.title,process:win.process}, summary:describeCoordinate(normalized), ...normalized, observationId:seen.id, notice:DRY_RUN_NOTICE };
+      // 2026-12-16：在截图副本上标出会点击/移动/拖到的位置（只写预览图，不碰真实桌面、不点击）。
+      try {
+        const rel = seen.mode === 'screen' ? String(seen.result?.file || '') : '';
+        const srcAbs = rel && wsRoot ? path.join(String(wsRoot), rel) : '';
+        const points = normalized.action === 'drag'
+          ? [{ x: normalized.x1, y: normalized.y1 }, { x: normalized.x2, y: normalized.y2 }]
+          : (normalized.x !== undefined && normalized.y !== undefined ? [{ x: normalized.x, y: normalized.y }] : []);
+        if (srcAbs && fs.existsSync(srcAbs) && points.length && typeof adapter.mark === 'function') {
+          const { dir, absPath } = screenshotPath();
+          fs.mkdirSync(dir, { recursive: true });
+          await adapter.mark(srcAbs, points, { outPath: absPath, signal: ctrl.signal });
+          if (fs.existsSync(absPath)) {
+            const relOut = wsRoot ? path.relative(String(wsRoot), absPath).replace(/\\/g, '/') : '';
+            const url = relOut ? workspaceFileUrl(relOut) : '';
+            preview.preview = { file: relOut || absPath, ...(url ? { url } : {}) };
+            if (url) preview.media = { url, type: 'image' };
+            Object.defineProperty(preview, 'screenshotPath', { value: absPath, enumerable: false });
+          }
+        }
+      } catch { /* 标注失败不影响预览文字 */ }
+      return preview;
     }
     observation = null;
     const onAbort = () => { if (pending) registry.settle(sid, pending.id, false); };
@@ -444,5 +486,7 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
     } finally { release(); }
   };
 
-  return {status,windows,grant:enable,observe,act,stop};
+  // 2026-12-16：聊天/授权页的实时画面预览（只读，同样只在授权期间；由 observe screen 启动采集）。
+  const liveSnapshot = () => (typeof live?.snapshot === 'function' ? live.snapshot() : { ok:false, error:'实时预览不可用（当前平台或配置不支持）' });
+  return {status,windows,grant:enable,observe,act,stop,liveSnapshot};
 }

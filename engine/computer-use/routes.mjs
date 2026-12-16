@@ -13,6 +13,8 @@ export function createComputerRoutes({service,json,readBody}) {
   return [
     ['GET','/api/computer/status',handle(()=>service.status(),false)],
     ['GET','/api/computer/windows',handle(async()=>({windows:await service.windows()}))],
+    // 2026-12-16：授权期间的实时画面预览（JPEG data URL，由 observe screen 触发的后台采集提供）。
+    ['GET','/api/computer/live',handle(async()=>(typeof service.liveSnapshot === 'function' ? service.liveSnapshot() : {ok:false,error:'实时预览不可用'}))],
     ['POST','/api/computer/grant',handle(async req=>service.grant(await readBody(req,0.01)))],
     // 兼容旧客户端：授权不再绑定窗口，也不再需要「切换目标窗口」；给出明确提示而不是 404。
     ['POST','/api/computer/target',handle(async()=>{throw new Error('授权不再绑定窗口，也不需要在授权中心切换目标窗口：观察哪个窗口在 observe 时决定（observe 传 window，省略则用当前前台窗口）。请重新观察即可；旧的 windowId 参数可继续传但会被忽略。');})],
