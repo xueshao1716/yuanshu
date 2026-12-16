@@ -8,7 +8,7 @@ import { useApp } from '../../store'
 
 type Status = {
   supported: boolean; enabled: boolean; busy: boolean
-  grant: { scope?: 'desktop'; sessionId: string; trust?: boolean; coordinates?: boolean; expiresAt: number } | null
+  grant: { scope?: 'desktop'; sessionId: string; trust?: boolean; coordinates?: boolean; dryRun?: boolean; expiresAt: number } | null
   pending: { id: string; sessionId: string; reason: string }[]
 }
 
@@ -30,6 +30,7 @@ export default function ComputerUsePanel() {
   const [minutes, setMinutes] = useState(30)
   const [trust, setTrust] = useState(false)
   const [coordinates, setCoordinates] = useState(false)
+  const [dryRun, setDryRun] = useState(false)
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
 
@@ -56,9 +57,10 @@ export default function ComputerUsePanel() {
     if (!loaded && status?.supported && !status?.enabled) void perform(loadSessions)
   }, [status?.supported, status?.enabled, loaded])
   async function grant() {
-    await api('/api/computer/grant', { method: 'POST', body: { sessionId, minutes, trust, coordinates } })
+    await api('/api/computer/grant', { method: 'POST', body: { sessionId, minutes, trust, coordinates, dryRun } })
     if (mounted.current) setMessage(
-      trust && coordinates ? '本次桌面操作已授权，点击/输入与坐标操作都不再逐步确认；观察哪个窗口在 observe 时决定（默认前台窗口）；随时可以立即停止。'
+      dryRun ? '本次桌面操作为试运行（dry-run）：只预览将执行的动作，不真正点击/输入；随时可以立即停止，连按两次 Esc 也可急停。'
+        : trust && coordinates ? '本次桌面操作已授权，点击/输入与坐标操作都不再逐步确认；观察哪个窗口在 observe 时决定（默认前台窗口）；随时可以立即停止，连按两次 Esc 也可急停。'
         : trust ? '本次桌面操作已授权，点击和输入不再逐步确认；观察哪个窗口在 observe 时决定（默认前台窗口）；随时可以立即停止。'
           : coordinates ? '本次桌面操作已授权，坐标操作已允许（默认每步仍需确认）；观察哪个窗口在 observe 时决定（默认前台窗口）；随时可以立即停止。'
             : '本次桌面操作已授权，按控件树逐步确认；观察哪个窗口在 observe 时决定（默认前台窗口）；随时可以立即停止。'
@@ -90,20 +92,23 @@ export default function ComputerUsePanel() {
           </button>
         </div>
         <p className="text-sm leading-relaxed text-pi-dim">
-          选好会话，点一次授权即可。默认按控件树操作，每步都要你确认；观察哪个窗口在 observe 时决定。
+              选好会话，点一次授权即可。默认按控件树操作，每步都要你确认；观察哪个窗口在 observe 时决定。授权期间连按两次 Esc 可立即急停。
           <details className="mt-2 text-xs">
             <summary className="cursor-pointer select-none text-pi-muted hover:text-pi-text">说明与限制</summary>
             <div className="mt-2 space-y-1 leading-relaxed">
               <p>这是一个限时的本次桌面授权，覆盖整个桌面，不拆成应用权限或窗口权限。支持桌面上可被 Windows 无障碍接口读取的应用（含浏览器与终端窗口）；凭据/密码、锁屏、安全中心、系统设置、任务管理器、注册表等安全界面仍会被拦截。</p>
               <p>读取到的屏幕文字与截图会进入所选会话，并可能发送给该会话使用的模型，请先关闭敏感内容。</p>
               <p>默认按控件树元素操作；模型观察时可以用截图看当前观察窗口（默认前台窗口，也可以在 observe 时指定标题/进程/id）。坐标点击/拖动/输入/按键默认关闭，勾选「允许坐标操作」后才可用（每步仍按下面的确认规则执行）。截图模式下无法自动识别密码框，请勿授权密码管理、银行或安全设置类窗口。</p>
+              <p>勾选「只预览不执行（dry-run）」后，模型的动作只返回将执行什么（坐标/按键/控件），不会真正点击、输入或弹确认卡，适合先看计划；要真执行就取消勾选并重新授权。</p>
+              <p>授权期间全局监听「连按两次 Esc」：无论当前焦点在哪个窗口，连按两次 Esc 都会立即撤销授权并中止正在进行的操作（同一个按键短时间连按两次才会触发）。</p>
             </div>
           </details>
         </p>
         {active ? <div className="space-y-2 text-sm text-pi-text">
           <p className="break-words">授权范围：本次受控桌面会话（普通应用）</p>
           <p className="break-words">观察哪个窗口在 observe 时决定（默认前台窗口）；不需要另开窗口权限。</p>
-          <p>授权截至 {new Date(active.expiresAt).toLocaleTimeString()}，离开本页不会立即撤销。{active.trust ? '点击和输入不逐步确认。' : '点击和输入逐步确认（手机上也能批准）。'}{active.coordinates ? '坐标操作已允许（截图坐标）。' : '坐标操作未开启（点击/输入仍按控件树元素）。'}</p>
+          {active.dryRun && <p className="text-pi-accent">试运行（dry-run）：只预览、不执行；取消勾选并重新授权才会真正操作。</p>}
+          <p>授权截至 {new Date(active.expiresAt).toLocaleTimeString()}，离开本页不会立即撤销。{active.trust ? '点击和输入不逐步确认。' : '点击和输入逐步确认（手机上也能批准）。'}{active.coordinates ? '坐标操作已允许（截图坐标）。' : '坐标操作未开启（点击/输入仍按控件树元素）。'} 连按两次 Esc 可立即急停。</p>
           <button type="button" className="btn-ghost min-h-11 px-3 inline-flex items-center" onClick={() => { selectSession(active.sessionId); location.hash = '#/chat' }}>回到操作会话</button>
         </div> : <>
           {!loaded && <button type="button" className="btn-primary min-h-11 px-4" disabled={busy || !status?.supported || !!statusError} onClick={() => perform(loadSessions)}>
@@ -120,6 +125,7 @@ export default function ComputerUsePanel() {
             </div>
             {!sessions.length && <p className="text-sm text-pi-dim">请先创建一个聊天会话，再回来授权。</p>}
             <label className="inline-flex items-center gap-2 min-h-11 text-sm text-pi-text"><input type="checkbox" checked={coordinates} onChange={e => setCoordinates(e.target.checked)} />允许坐标操作（截图后按 x/y 点击、拖动、输入、按键）</label>
+            <label className="inline-flex items-center gap-2 min-h-11 text-sm text-pi-text"><input type="checkbox" checked={dryRun} onChange={e => setDryRun(e.target.checked)} />只预览不执行（dry-run；不点击/不输入，只返回将执行的动作）</label>
             <details className="text-sm text-pi-text">
               <summary className="cursor-pointer select-none text-pi-muted hover:text-pi-text min-h-9 inline-flex items-center">更多选项（时长 · 是否逐步确认）</summary>
               <div className="flex flex-wrap items-center gap-4 pt-2">

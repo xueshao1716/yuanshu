@@ -4822,7 +4822,7 @@ const uiDesigns = createUiDesignService({root: WS_ROOT, getModelList: () => mode
 const websites = createWebsiteService({root: WS_ROOT, getModelList: () => modelList, getDefaultModel: () => defaultModel, directChat});
 const maintenanceSessionExists = sid => activeSessions.has(sid) || !!findSession(sid);
 // 2026-12-15：截图落工作区 生成物/桌面截图/（wsRoot 用于拼 /api/ws/file 和坐标审计日志 记忆/运行时/电脑坐标操作.jsonl）。
-const computerUse = createComputerUse({adapter:createWindowsAdapter(),registry:confirmRegistry,sessionExists:maintenanceSessionExists,push:busPush,wsRoot:WS_ROOT});
+const computerUse = createComputerUse({adapter:createWindowsAdapter(),registry:confirmRegistry,sessionExists:maintenanceSessionExists,push:busPush,wsRoot:WS_ROOT, escStop: process.platform === 'win32'});
 initComputerTool((Type, sessionId) => createPiComputerTool(Type, () => computerUse, sessionId));
 // 2026-11-20 手机控制通道。USB 调试回落是开发捷径：记忆/运行时/手机控制.json 写 {"adb":true} 才启用。
 const phoneAdbEnabled = () => { try { return JSON.parse(fs.readFileSync(path.join(WS_ROOT, '记忆', '运行时', '手机控制.json'), 'utf8'))?.adb === true; } catch { return false; } };
