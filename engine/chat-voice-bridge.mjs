@@ -1,9 +1,9 @@
 import { WebSocketServer } from 'ws'
 import { voiceSession, createProviderEvents } from './chat-voice-provider.mjs'
-import { createChatVoiceTools, taskTools, taskInstructions } from './chat-voice-tools.mjs'
+import { createChatVoiceTools, taskTools, taskInstructions, computerTools, computerInstructions } from './chat-voice-tools.mjs'
 
 const MAX_QUEUE = 512 * 1024
-export function attachChatVoice({ server, admission, readSession, origins, connect, runtime, canAccess,
+export function attachChatVoice({ server, admission, readSession, origins, connect, runtime, canAccess, computer = null,
   authTimeoutMs = 5000, setupTimeoutMs = 15000, maxCallMs = 25 * 60000, maxPending = 8, onDiagnostic = () => {} }) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 65536, perMessageDeflate: false })
   let pending = 0
@@ -73,7 +73,7 @@ export function attachChatVoice({ server, admission, readSession, origins, conne
           upstream = connect(claim.modelKey)
           const setup = later(() => end('provider_timeout'), setupTimeoutMs)
           later(() => end('call_time_limit'), maxCallMs)
-          if (runtime) tasks = createChatVoiceTools({ runtime, conversationId: claim.conversationId,
+          if (runtime) tasks = createChatVoiceTools({ runtime, conversationId: claim.conversationId, computer,
             canAccess: id => admission.valid(claim) && canAccess?.(id) === true, emit,
             reply: (id, result) => protocol.toolResult(id, result) })
           protocol = createProviderEvents({ context, emit, send, end, onToolCall: tasks ? e => tasks.call(e) : undefined, onReady: () => {
@@ -83,7 +83,11 @@ export function attachChatVoice({ server, admission, readSession, origins, conne
           }, onRecoverableError: code => { if (!recovered.has(code)) { recovered.add(code); diagnostic('recovered', code) } } })
           upstream.on('open', () => {
             diagnostic('provider_connected')
-            send({ type: 'session.update', session: tasks ? { ...voiceSession, tools: taskTools, instructions: taskInstructions } : voiceSession })
+            if (tasks) {
+              send({ type: 'session.update', session: { ...voiceSession,
+                tools: computer ? [...taskTools, ...computerTools] : taskTools,
+                instructions: computer ? taskInstructions + ' ' + computerInstructions : taskInstructions } })
+            } else send({ type: 'session.update', session: voiceSession })
           })
           upstream.on('error', () => end('provider_connection_failed'))
           upstream.on('close', () => end('provider_disconnected'))

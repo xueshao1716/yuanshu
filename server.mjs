@@ -9022,6 +9022,37 @@ setInterval(() => heartbeat(WS_ROOT, { pid: process.pid, version: String(APP_VER
     } catch (e) { console.log("  [实例自检] 登记失败:", String(e?.message || e).slice(0, 100)); }
     attachChatVoice({ server, admission: voiceAdmission, readSession: readVoiceSession, origins: voiceOrigins,
       runtime: voiceTaskRuntime, canAccess: canAccessSessionOrigin,
+      // 2026-12-16：语音驾驶——通话中的实时语音模型可调 computer_drive/computer_stop；
+      // 这里的门：必须已在授权中心为当前会话授权「允许全屏坐标 + 免逐步确认」，否则明确返回需要授权。
+      // 真正的驾驶仍是 runDesktopDrive：每步重新截图、视觉模型出命令、风险快判/原生黑名单都保留。
+      computer: {
+        drive: async ({ conversationId, goal, maxSteps }) => {
+          const st = computerUse.status();
+          if (!st.enabled || st.grant?.sessionId !== conversationId) {
+            return { ok: false, error: 'desktop_not_authorized', instruction: '当前聊天还没有桌面授权：请用户在本机「授权中心 → 桌面操作」为这个会话授权，并勾选「允许全屏坐标（Drive 模式）」和「免逐步确认（trust）」。' };
+          }
+          if (st.grant?.trust !== true) {
+            return { ok: false, error: 'trust_required', instruction: '语音驾驶需要先在「授权中心 → 桌面操作」勾选「免逐步确认（trust）」后重新授权；每一步仍会经过快速风险判断。' };
+          }
+          if (st.grant?.fullScreen !== true) {
+            return { ok: false, error: 'fullscreen_required', instruction: '语音驾驶需要先在「授权中心 → 桌面操作」勾选「允许全屏坐标（Drive 模式）」后重新授权，否则只能操作当前前台窗口。' };
+          }
+          try {
+            return await runDesktopDrive({
+              service: computerUse, sessionId: conversationId, args: { goal, window: 'screen', maxSteps },
+              resolveModel: resolveDriveModel, planner: drivePlanner,
+              log: (...a) => { try { console.log(...a); } catch {} },
+            });
+          } catch (e) { return { ok: false, error: String(e?.message || e || 'computer_drive_failed').slice(0, 300) }; }
+        },
+        stop: async ({ conversationId }) => {
+          const st = computerUse.status();
+          if (!st.enabled || st.grant?.sessionId !== conversationId) {
+            return { ok: false, error: 'desktop_not_authorized', instruction: '当前聊天没有可停止的桌面授权。' };
+          }
+          return computerUse.stop();
+        },
+      },
       onDiagnostic: createVoiceDiagnostics({ rootDir: RUNS_DIR }),
       connect: modelKey => { const model = voiceModels.resolve(modelKey); return connectVoiceProvider(model.key, model.modelKey); } });
     try { initTuiBridge(server, { token: () => CONFIG.token, cwd: WS_ROOT }); console.log("  TUI 桥接: ws://…/ws/tui 已就绪"); } catch {}

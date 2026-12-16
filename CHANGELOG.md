@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [2.244.9] - 2026-12-16
+
+### 电脑操作：语音驾驶（边说边点）
+
+- 实时语音通话中，通话模型新增两个工具：
+  - **computer_drive**（goal，可选 maxSteps）：按语音目标启动桌面驾驶，走同一套 runDesktopDrive——每步重新截屏、当前会话视觉模型输出一行 JSON 命令、经风险快判/原生黑名单/授权校验；仅当本机授权中心已为当前会话打开桌面授权并勾选「允许全屏坐标（Drive 模式）」和「免逐步确认（trust）」时才可执行，否则返回明确的授权提示
+  - **computer_stop**：停止当前桌面驾驶并撤销该会话的桌面授权（只对当前会话有效）
+- 通话 session.update 的工具表 = 原有 propose_tasks/list_tasks + computer_drive/computer_stop；instructions 追加语音驾驶规则（调用不等于完成、必须等工具结果、需要授权时让用户去授权中心、用户说停就调 computer_stop）
+- 通话工具层严格校验参数：不允许 conversationId/trust 等覆盖字段；goal 1~2000 字；maxSteps 1~30；结果与错误原样交给语音模型
+- 授权中心说明补充语音驾驶；未注入 computer 依赖时两个工具关闭（向后兼容）
+- 测试：新增 chat-voice-computer 5 条；chat-voice 全套 59 条通过；tsc 0
+
 ## [2.244.8] - 2026-12-16
 
 ### 电脑操作：桌面驾驶（连续规划循环）
