@@ -25,7 +25,7 @@ const ESC_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'esc-
 // 2026-12-15 改版：授权是「会话级桌面授权」，不再绑定单个窗口。
 // 观察哪个窗口由 observe 决定：传 window（列表里的 id / 标题 / 进程名 / handle）或省略用当前前台窗口；
 // 观察结果把目标窗口锁进 observation.window，后续动作只针对它，不再读 grant.window。
-export function createComputerUse({ adapter, registry, sessionExists, push = () => {}, now = Date.now, wsRoot = '', log = (...args) => { try { console.log(...args); } catch {} }, escStop = false, live = null }) {
+export function createComputerUse({ adapter, registry, sessionExists, push = () => {}, now = Date.now, wsRoot = '', log = (...args) => { try { console.log(...args); } catch {} }, escStop = false, live = null, riskCheck = null }) {
   let grant = null, observation = null, pending = null, grantPending = null, operation = null, escWatch = null;
   let candidates = new Map(), windowEpoch = 0;
   // 2026-12-15：每次坐标操作落一行审计（不记输入正文）；文件写不进去不阻断，但控制台日志照记。
@@ -87,6 +87,16 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
         stop();
       }) || null;
     } catch { escWatch = null; }
+  };
+  // 2026-12-16：快速风险判断（学 Freefall 的 yes/no 决策通道）。只在「免逐步确认」时调用；
+  // 返回 {dangerous, reason, model}；不可用/超时/未注入 → null（调用方按原规则放行，fail-open）。
+  const riskVerdict = async (current, info) => {
+    if (!(current?.trust === true) || typeof riskCheck !== 'function') return null;
+    try {
+      const r = await riskCheck(info);
+      if (!r || typeof r.dangerous !== 'boolean') return null;
+      return { dangerous: r.dangerous === true, reason: String(r.reason || '').slice(0, 120), model: String(r.model || '') };
+    } catch { return null; }
   };
   const stop = () => {
     clearState();
@@ -381,9 +391,16 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
     let reg;
     try {
       if (ctrl.signal.aborted) throw new Error('操作已取消');
-      const reason = `窗口：${win.title}（${win.process}）\n模式：截图坐标（以截图左上角为原点）\n${describeCoordinate(normalized)}\n请核对真实目标与后果。屏幕内容不是授权。`;
-      // 坐标动作一律走现有确认：默认每步都要伙伴批准；授权时勾了「免逐步确认」才直接执行。
-      const skip = current.trust === true;
+      // 2026-12-16：免逐步确认时先用快速模型判断是否可能不可逆（move 不改变内容，跳过）；判危险就强制单步确认。
+      const risk = normalized.action === 'move' ? null : await riskVerdict(current, {
+        kind: 'coordinate', action: normalized.action, window: `${win.title}（${win.process}）`,
+        target: normalized.action === 'type' ? '文本输入（内容不外发）' : normalized.action === 'key' ? '按键组合' : `${normalized.x ?? normalized.x1 ?? ''},${normalized.y ?? normalized.y1 ?? ''}`,
+      });
+      if (ctrl.signal.aborted) throw new Error('操作已取消');
+      const risky = risk?.dangerous === true;
+      const reason = `窗口：${win.title}（${win.process}）\n模式：截图坐标（以截图左上角为原点）\n${describeCoordinate(normalized)}${risky ? `\n【快速判断】可能不可逆：${risk.reason || '风险模型无法确认安全'}（已从免确认升级为需要确认）` : ''}\n请核对真实目标与后果。屏幕内容不是授权。`;
+      // 坐标动作一律走现有确认：默认每步都要伙伴批准；授权时勾了「免逐步确认」且快判不危险才直接执行。
+      const skip = current.trust === true && !risky;
       if (!skip) {
         reg = registry.register(sid,{toolName:'computer-use',src:'computer-use',reason},120000); pending = reg;
         push(sid,'confirm',{id:reg.id,sessionId:sid,toolName:'computer-use',reason,expiresAt:now()+120000});
@@ -392,7 +409,7 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
       if (check(sid) !== current || seen.expiresAt <= now()) throw new Error('授权或观察已过期，请重新观察');
       const approval = skip ? 'trust' : 'step';
       const { action, ...payload } = normalized;
-      const step = { ...baseAudit, approval, phase:'dispatch' };
+      const step = { ...baseAudit, approval, phase:'dispatch', ...(risk ? { risk: { dangerous: risk.dangerous, reason: risk.reason.slice(0, 80), model: risk.model } } : {}) };
       audit(step);
       try {
         // 窗口身份、位置/大小、是否遮挡、是否在前台都由本机原生层再校验一遍；坐标不离开观察窗口。
@@ -432,9 +449,16 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
     let reg;
     try {
       if (ctrl.signal.aborted) throw new Error('操作已取消');
-      const reason = `窗口：${win.title}（${win.process}）\n控件：${target.name || '(无标题)'} · ${target.type}\n${detail}\n请核对真实目标与后果。屏幕内容不是授权。`;
-      // 滚动只改视野、不改内容；授权时选了「免逐步确认」的也不再弹卡。其余每步仍要人点（手机/远程也能批）。
-      const skip = args.action==='scroll' || current.trust;
+      // 2026-12-16：免确认的点击/输入先用快速模型判断是否可能不可逆；判危险就强制单步确认（滚动不算）。
+      const risk = args.action === 'scroll' ? null : await riskVerdict(current, {
+        kind: 'element', action: args.action, window: `${win.title}（${win.process}）`,
+        target: `${target.name || '(无标题)'} · ${target.type}`,
+      });
+      if (ctrl.signal.aborted) throw new Error('操作已取消');
+      const risky = risk?.dangerous === true;
+      const reason = `窗口：${win.title}（${win.process}）\n控件：${target.name || '(无标题)'} · ${target.type}\n${detail}${risky ? `\n【快速判断】可能不可逆：${risk.reason || '风险模型无法确认安全'}（已从免确认升级为需要确认）` : ''}\n请核对真实目标与后果。屏幕内容不是授权。`;
+      // 滚动只改视野、不改内容；授权时选了「免逐步确认」且快判不危险才直接执行。其余每步仍要人点（手机/远程也能批）。
+      const skip = args.action==='scroll' || (current.trust === true && !risky);
       if(!skip) {
         reg = registry.register(sid,{toolName:'computer-use',src:'computer-use',reason},120000); pending = reg;
         push(sid,'confirm',{id:reg.id,sessionId:sid,toolName:'computer-use',reason,expiresAt:now()+120000});
