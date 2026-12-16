@@ -1,0 +1,1 @@
+import"./chunk-FOHPRMQF-Ct0Uv8O-.js";import{S as e}from"./mermaid-parser.core-DQKWOaPR.js";export{e as createPacketServices};

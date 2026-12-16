@@ -347,7 +347,9 @@ import { createComputerUse } from './engine/computer-use/controller.mjs';
 import { createWindowsAdapter } from './engine/computer-use/windows.mjs';
 import { createComputerRoutes } from './engine/computer-use/routes.mjs';
 import { createLiveStream } from './engine/computer-use/live.mjs';
-import { COMPUTER_TOOL_SCHEMA, computerTool, createPiComputerTool } from './engine/computer-use/tools.mjs';
+import { COMPUTER_TOOL_SCHEMA, computerTool, createPiComputerTool, initComputerDrive } from './engine/computer-use/tools.mjs';
+import { runDesktopDrive } from './engine/computer-use/drive.mjs';
+import { modelSupportsVision } from './engine/tool-vision.mjs';
 import { createPhoneHub } from './engine/phone/hub.mjs';
 import { createAdbAdapter } from './engine/phone/adb.mjs';
 import { createPhoneRoutes } from './engine/phone/routes.mjs';
@@ -4846,6 +4848,27 @@ const computerRiskCheck = async (info) => {
   } catch { return null; }
 };
 const computerUse = createComputerUse({adapter:createWindowsAdapter(),registry:confirmRegistry,sessionExists:maintenanceSessionExists,push:busPush,wsRoot:WS_ROOT, escStop: process.platform === 'win32', live: computerLive, riskCheck: computerRiskCheck});
+// 2026-12-16：桌面驾驶（连续规划循环）——用当前会话的视觉模型每步看最新截图、出 JSON 命令，
+// 动作仍全部走 controller 的授权/确认/风险快判；当前通道的 computer_use 工具（统一引擎与 pi）都会走这里。
+const resolveDriveModel = (sessionId) => {
+  const mk = loadSessionModelKey(sessionId);
+  const picked = mk ? modelList.find(m => m.provider === mk.provider && m.id === mk.id) : null;
+  const model = picked || defaultModel || modelList.find(m => m.provider !== 'auto');
+  if (!model) throw new Error('桌面驾驶需要模型，但当前没有可用模型');
+  if (!modelSupportsVision({ model })) throw new Error(`桌面驾驶需要支持图片输入的对话模型；当前会话模型 ${model.provider}/${model.id} 不支持视觉，请在模型中心切换支持图片的模型后重试`);
+  return model;
+};
+const drivePlanner = async ({ model, messages, signal }) => {
+  const r = await unifiedChat(model, messages, { tools: false, maxTokens: 800, signal, onNote: () => {}, onTool: () => {}, onToolEnd: () => {} });
+  if (!r) return { error: '规划模型没有返回结果' };
+  if (r.error) return { error: String(r.error) };
+  return { text: r.text || '' };
+};
+initComputerDrive((service, args, ctx) => runDesktopDrive({
+  service, sessionId: ctx?.sessionId, args, signal: ctx?.signal,
+  resolveModel: resolveDriveModel, planner: drivePlanner,
+  log: (...a) => { try { console.log(...a); } catch {} },
+}));
 initComputerTool((Type, sessionId) => createPiComputerTool(Type, () => computerUse, sessionId));
 // 2026-11-20 手机控制通道。USB 调试回落是开发捷径：记忆/运行时/手机控制.json 写 {"adb":true} 才启用。
 const phoneAdbEnabled = () => { try { return JSON.parse(fs.readFileSync(path.join(WS_ROOT, '记忆', '运行时', '手机控制.json'), 'utf8'))?.adb === true; } catch { return false; } };

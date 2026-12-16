@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [2.244.8] - 2026-12-16
+
+### 电脑操作：桌面驾驶（连续规划循环）
+
+- 新增 computer_use **action:"drive"**（goal，可选 window 指定窗口或 "screen" 全屏；maxSteps 默认 8、上限 30）：
+  每一步重新 observe screen，把最新截图作为图片消息交给当前会话的视觉模型；模型只输出一行 JSON 命令
+  （click / move / drag / type / key / wait / done / ask），命令一律经 controller.act 的授权 / dry-run /
+  每步确认或免确认+快速风险判断 / 原生黑名单校验后执行，再重新截图进入下一步
+- 规划器走 unifiedChat（tools:false、maxTokens 800）；会话模型必须支持图片输入（vision），不支持会明确报错提示切模型
+- dry-run 授权下 drive 拒绝执行；授权撤销/过期、伙伴拒绝、操作失败立即停止并交回主模型；达到 maxSteps 返回未完成提示
+- wait（100~2000ms）等界面变化；ask 把需要伙伴决定的问题交回；done 汇总步骤与摘要
+- 工具描述、授权中心说明同步；全屏与窗口两种目标都支持（全屏需已授权 fullScreen）
+- 测试：新增 computer-use-drive 9 条；computer-use 全套 69 条全绿；tsc 0
+
 ## [2.244.7] - 2026-12-16
 
 ### 电脑操作：全屏 Drive 模式（学 Freefall 的 Drive）
