@@ -28,6 +28,7 @@ export const ROUTE_LABELS = {
   health: "运行健康",
   agents: "协作 agent",
   goals: "目标与跟进",
+  projects: "项目",
   sop: "流程与时间线",
   followups: "跟进",
   aboutme: "关于你",

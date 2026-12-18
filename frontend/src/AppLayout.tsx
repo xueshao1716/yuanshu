@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react'
-import { Bot, Puzzle, Film, MessagesSquare, BrainCircuit, Images, Clock4, Download, LayoutGrid, LayoutDashboard, Settings2, FolderClosed, PanelLeftOpen, Sparkles, Factory, MonitorCog, Cpu, Palette, Database, GitCompare, LogOut, Ellipsis, Globe2, ShieldCheck, Workflow, PenLine, LayoutTemplate, UserRound, Plug, Network, Activity, Target, ListTodo } from 'lucide-react'
+import { Bot, Puzzle, Film, MessagesSquare, BrainCircuit, Images, Clock4, Download, LayoutGrid, LayoutDashboard, Settings2, FolderClosed, FolderKanban, PanelLeftOpen, Sparkles, Factory, MonitorCog, Cpu, Palette, Database, GitCompare, LogOut, Ellipsis, Globe2, ShieldCheck, Workflow, PenLine, LayoutTemplate, UserRound, Plug, Network, Activity, Target, ListTodo } from 'lucide-react'
 import { useApp } from './store'
 import { useIsMobile } from './hooks/useIsMobile'
 import { useHashRoute, PageErrorBoundary, type Route } from './hooks/useHashRoute'
@@ -45,6 +45,7 @@ const GatewayPage = lazy(() => import('./pages/Gateway'))
 const GrantsPage = lazy(() => import('./pages/Grants'))
 // 2026-11-29：目标页——长期目标的完整时间线（每轮想了什么、选了哪个方案、跳过了什么）
 const GoalsPage = lazy(() => import('./pages/Planning'))
+const ProjectsPage = lazy(() => import('./pages/Projects'))
 function FollowupsPage() { return <GoalsPage followups /> }
 const AboutMePage = lazy(() => import('./pages/AboutMe'))
 const TvPage = lazy(() => import('./pages/Tv'))
@@ -102,6 +103,7 @@ type PageRoute = {
 const PAGE_ROUTES: PageRoute[] = [
   { route: 'soul', icon: Sparkles, label: ROUTE_LABELS.soul, Page: SoulPage },
   { route: 'goals', icon: Target, label: ROUTE_LABELS.goals, Page: GoalsPage },
+  { route: 'projects', icon: FolderKanban, label: ROUTE_LABELS.projects, Page: ProjectsPage },
   { route: 'sop', icon: Workflow, label: ROUTE_LABELS.sop, Page: SopFlowsPage },
   { route: 'followups', icon: ListTodo, label: ROUTE_LABELS.followups, Page: FollowupsPage, nav: false },
   { route: 'aboutme', icon: UserRound, label: ROUTE_LABELS.aboutme, Page: AboutMePage },

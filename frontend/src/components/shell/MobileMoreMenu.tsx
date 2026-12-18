@@ -18,6 +18,7 @@ export type UtilityPanelKey = 'workspace' | 'deliveries' | 'terminal' | 'activit
 const MORE_ROUTES: { route: Route; icon: typeof Sparkles; label: string }[] = [
   { route: 'soul', icon: Sparkles, label: ROUTE_LABELS.soul },
   { route: 'goals', icon: Target, label: ROUTE_LABELS.goals },
+  { route: 'projects', icon: FolderKanban, label: ROUTE_LABELS.projects },
   { route: 'sop', icon: Workflow, label: ROUTE_LABELS.sop },
   { route: 'aboutme', icon: UserRound, label: ROUTE_LABELS.aboutme },
   { route: 'grants', icon: ShieldCheck, label: ROUTE_LABELS.grants },

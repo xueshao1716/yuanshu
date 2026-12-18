@@ -115,9 +115,9 @@ test('更多菜单承载设置路由和辅助面板，并提供可访问状态',
   for (const route of ['board', 'workshop', 'models', 'apps', 'engine', 'themes', 'system']) {
     assert.ok(menu.includes(`route: '${route}'`), `更多菜单缺少 ${route} 路由`)
   }
-  // 2026-11-19：账号管理挪到标题栏；技能商店并入能力（页内分区）→ 15 个页面
-  // 2026-11-29：加目标、跟进、关于你 → 18 个页面
-  assert.equal((menu.match(/route: '/g) || []).length, 17, '目标与跟进共用入口，自动补丁并入灵魂培养')
+  // 2026-11-19：账号管理挪到标题栏；技能商店并入能力（页内分区）
+  // 2026-12-18：项目工作空间加入更多菜单 → 18 个页面
+  assert.equal((menu.match(/route: '/g) || []).length, 18, '目标与跟进共用入口，自动补丁并入灵魂培养，项目独立入口')
   assert.ok(!menu.includes("route: 'plugins'"), '技能商店已并入能力，不再单列')
   for (const route of ['canvas', 'soul', 'agents', 'sop']) assert.ok(menu.includes(`route: '${route}'`), `更多菜单缺少 ${route}`)
   assert.ok(menu.includes('aria-label="账号管理"'), '账号管理入口必须保留（在标题栏）')

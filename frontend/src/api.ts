@@ -1345,6 +1345,60 @@ export const GoalLoopApi = {
     api<{ ok: boolean; goal: LoopGoal; prompt: string }>(`${goalPath(id)}/insights/${encodeURIComponent(insightId)}`, { method: 'POST', body: { action, optionId } }),
 }
 
+// ── 项目工作空间：项目 ID 关联会话/目标/资产/版本/决定/下一步/反馈 ──
+export type ProjectFeedback = { id: string; at: string; text: string; versionId?: string; versionLabel?: string; versionExists?: boolean | null; timepoint?: string; author?: string }
+export type ProjectVersion = { id: string; label: string; at: string; assetPath?: string; note?: string; exists?: boolean; missing?: boolean; url?: string; isCurrent?: boolean; feedback?: ProjectFeedback[] }
+export type ProjectMissingAsset = { kind: 'version' | 'asset'; id: string; label: string; path: string }
+export type ProjectBrief = {
+  generatedAt?: string; daysSinceUpdate?: number; resumePrompt: string
+  currentVersion?: { id: string; label: string; assetPath: string; exists: boolean } | null
+  latestSession?: { id: string; name: string; updatedAt: string; preview: string } | null
+  latestFeedback?: ProjectFeedback | null
+  missingAssets: ProjectMissingAsset[]
+  missingRefs: { sessions: string[]; goals: string[] }
+  pendingDecisions: { id: string; text: string }[]
+  pendingGoalInsights: { goalId: string; goalTitle: string; insight: { id: string; at: string; problem: string } }[]
+  openNextSteps: { id: string; text: string }[]
+}
+export type ProjectDetail = {
+  id: string; name: string; description: string; status: 'active' | 'paused' | 'done'
+  createdAt: string; updatedAt: string; rev: number; currentVersionId: string
+  sessions: { id: string; addedAt?: string; exists: boolean; missing?: boolean; name?: string; updatedAt?: string; createdAt?: string; preview?: string }[]
+  goals: { id: string; addedAt?: string; exists: boolean; missing?: boolean; title?: string; status?: string; pendingInsights?: { id: string; at: string; problem: string }[]; pendingCount?: number }[]
+  assets: { id: string; path: string; name?: string; kind?: string; addedAt?: string; exists?: boolean; missing?: boolean; url?: string }[]
+  versions: ProjectVersion[]
+  decisions: { id: string; at: string; text: string; status: 'pending' | 'chosen' | 'skipped'; sourceGoalId?: string; sourceInsightId?: string }[]
+  nextSteps: { id: string; at: string; text: string; done: boolean; doneAt?: string }[]
+  feedback: ProjectFeedback[]
+  latestSession?: ProjectDetail['sessions'][number] | null
+  currentVersion?: ProjectVersion | null
+  latestFeedback?: ProjectFeedback | null
+  missingAssets: ProjectMissingAsset[]
+  missingRefs: { sessions: string[]; goals: string[] }
+  brief: ProjectBrief
+}
+export type ProjectSummary = {
+  id: string; name: string; description: string; status: 'active' | 'paused' | 'done'
+  createdAt: string; updatedAt: string; rev: number
+  currentVersion: { id: string; label: string; assetPath: string; exists?: boolean } | null
+  counts: { sessions: number; goals: number; assets: number; versions: number; decisions: number; nextSteps: number; feedback: number; openNextSteps: number; pendingDecisions: number }
+  latestFeedbackAt: string; latestFeedbackText: string
+}
+const projectPath = (id: string) => `/api/projects/${encodeURIComponent(id)}`
+export const ProjectsApi = {
+  list: () => api<{ projects: ProjectSummary[] }>('/api/projects'),
+  create: (body: { name: string; description?: string }) => api<{ project: ProjectDetail }>('/api/projects', { method: 'POST', body }),
+  get: (id: string) => api<{ project: ProjectDetail }>(projectPath(id)),
+  update: (id: string, patch: { name?: string; description?: string; status?: string; currentVersionId?: string; rev?: number }) =>
+    api<{ project: ProjectDetail }>(projectPath(id), { method: 'PATCH', body: patch }),
+  addItem: (id: string, type: string, body: Record<string, unknown> = {}) =>
+    api<{ project: ProjectDetail }>(`${projectPath(id)}/items`, { method: 'POST', body: { type, ...body } }),
+  updateItem: (id: string, type: string, itemId: string, body: Record<string, unknown> = {}) =>
+    api<{ project: ProjectDetail }>(`${projectPath(id)}/items/${encodeURIComponent(itemId)}`, { method: 'PATCH', body: { type, ...body } }),
+  removeItem: (id: string, type: string, itemId: string) =>
+    api<{ project: ProjectDetail }>(`${projectPath(id)}/items/${encodeURIComponent(itemId)}`, { method: 'DELETE', body: { type } }),
+}
+
 // ── 帮你跟进（2026-11-29）：用户自己说过要办的事 + 快用完的东西 ──
 export type FollowupItem = {
   id: string; kind: 'todo' | 'supply'; supply?: string; text: string; at: string; due: string

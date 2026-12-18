@@ -246,6 +246,7 @@ import { readPromptPlugins, savePromptPlugin, removePromptPlugin, promptPluginDe
 import { createAppReleaseRoutes } from "./engine/app-release.mjs";
 import { createAutoUpdater, checkWithImportance, runsIdle, applyViaHandler } from "./engine/auto-update.mjs";
 import { readLoopGoals, writeLoopGoals, createLoopGoal, updateLoopGoal, resolveInsight, executionPrompt, dueGoals, publicGoal, detailGoal, runLoopGoal, MAX_ACTIVE as GOAL_LOOP_MAX } from "./engine/goal-loop.mjs";
+import { createProjectRoutes } from "./engine/project-api.mjs";
 import { initWorkspaceApi, WS_ROOT, findWorkspaceFiles, wsSafePath, saveArtifact, saveArtifactFromFile, handleWsTree, handleWsFile, handleWsRead, handleWsPreview, handleWsWrite, handleWsArtifacts, wsNextVersion, handleWsDeliver, handleWsPackage, handleWsDeliveries, handleWsRename, handleWsDelete, handleWsSearch, handleWsProjectCreate, handleWsConvert } from "./engine/workspace-api.mjs";
 import { configureMarkdownImages } from "./engine/media/markdown-images.mjs";
 
@@ -8396,6 +8397,18 @@ const boardApi = createBoardApi({
       json(res, 200, { ok: true, goal: publicGoal(r.goal), prompt: r.option ? executionPrompt(r.goal, r.insight, r.option, { workspace: WS_ROOT, repo: __dirname }) : "" });
     } catch (e) { goalLoopErr(res, e) }
   }]);
+
+  // 2026-12-18（2.246.0）项目工作空间：项目 ID 关联会话/目标/资产/版本/决定/下一步/反馈。
+  API_ROUTES.push(...createProjectRoutes({
+    wsRoot: () => WS_ROOT, json, readBody,
+    sessionResolver: id => {
+      try {
+        const s = findSession(String(id || ""));
+        return s ? { id: s.id || String(id), name: s.name || "", updatedAt: s.updatedAt || s.createdAt || "", createdAt: s.createdAt || "", preview: s.preview || "" } : null;
+      } catch { return null; }
+    },
+    goalReader: () => readLoopGoals(WS_ROOT),
+  }));
 
   // 2026-11-29 帮你跟进（engine/followups.mjs）：用户自己说过要办的事 + 快用完的东西
   const followupErr = (res, e) => json(res, e?.status || 500, { error: String(e?.message || e).slice(0, 200) });
