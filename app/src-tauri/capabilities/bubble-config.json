@@ -1,0 +1,8 @@
+{
+  "identifier": "bubble-config",
+  "platforms": ["windows"],
+  "windows": ["main"],
+  "local": false,
+  "remote": { "urls": ["http://127.0.0.1:8787/*", "http://localhost:8787/*"] },
+  "permissions": ["allow-configure-bubble"]
+}

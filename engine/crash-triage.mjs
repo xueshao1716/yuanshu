@@ -10,7 +10,7 @@
 //
 // 输出两部分：`matchable`（能不能开工）+ `reply`（一段能直接发给对方的话）。
 // 回复里必须**承认看不到**，而不是含糊其辞——这比装作在查更诚实，也更有用。
-import { diagnosability, versionSupported, MIN_SUPPORTED_VERSION, frameCount } from "./crash-report-spec.mjs";
+import { diagnosability, versionSupported, MIN_SUPPORTED_VERSION } from "./crash-report-spec.mjs";
 
 const FRAME_RE = /^\s+at\s+(.+?)\s*\((.+?)\)\s*$/;
 
@@ -41,7 +41,9 @@ export function triageReport({ item = {}, self = {} } = {}) {
   const title = String(item.title || "");
   const detail = String(item.detail || "");
   const env = (item.env && typeof item.env === "object") ? item.env : {};
-  const stack = String(item.stack || env.stack || detail);
+  // 旧版把相同帧同时写入摘要和 stack，不能拿两份重复帧拼够定位门槛。
+  const section = detail.split(/^--- stack ---\r?$/m)[1]?.split(/^--- (?:env|context) ---\r?$/m)[0];
+  const stack = String(item.stack || env.stack || section || detail);
   const version = String(env.version || item.version || "");
   const commit = String(env.commit || item.commit || "");
   const platform = String(env.platform || item.platform || "");
@@ -51,12 +53,12 @@ export function triageReport({ item = {}, self = {} } = {}) {
   const reasons = [];
   let kind = "ok";
 
-  const hasBuild = /^[0-9a-f]{7,12}$/i.test(commit);
+  const hasBuild = /^[0-9a-f]{7,40}$/i.test(commit);
   const stale = version ? !versionSupported(version) : false;
   const ourFrame = frames.some((f) => looksLikeOurBuild(f));
   const foreignPath = frames.length > 0 && !ourFrame;
 
-  if (!hasBuild && frameCount(stack) < 3) { kind = "no_build"; reasons.push("报告里没有构建号（commit），栈也只有一行"); }
+  if (!hasBuild) { kind = "no_build"; reasons.push("报告里缺少有效构建号（commit）"); }
   else if (stale) { kind = "stale"; reasons.push(`版本 v${version} 低于支持窗口 ${MIN_SUPPORTED_VERSION}`); }
   else if (foreignPath) { kind = "foreign"; reasons.push(`栈里的路径不属于本仓库构建（${frames[0]?.loc?.slice(0, 60) || "?"}）`); }
 
@@ -91,8 +93,8 @@ function replyUnmatched({ kind, version, commit, frames, reasons, displayKind = 
   const ask = {
     no_build: [
       "麻烦做两件事：",
-      "1) 升级到最新版再复现一次（新版上报会自动带构建号和完整栈）；",
-      "2) 如果还崩，把安装目录下 `crash.log` 的最后 40 行贴回来。",
+      "1) 请确认安装版本和构建号，升级后再复现一次；",
+      "2) 如果还崩，请从 crash.log 摘取对应时间的异常和调用栈，先去掉密钥和个人信息。",
     ],
     stale: [
       `你现在跑的是 ${version || "旧版本"}，我这边只支持 ${MIN_SUPPORTED_VERSION} 以上——`,
@@ -130,8 +132,8 @@ export function resolutionReply({ item = {}, fix = {} } = {}) {
   const change = String(fix.change || "").trim();
   const verify = String(fix.verify || "").trim();
   const commit = String(fix.commit || "").slice(0, 12);
-  if (!version || !change) {
-    return { ok: false, error: "拿不出「哪个版本 + 改了什么」就别发第二封回信" };
+  if (!version || !change || !verify) {
+    return { ok: false, error: "请填写修复版本、修复内容和实际验证结果" };
   }
   const head = version ? `v${version}${commit ? `（${commit}）` : ""}` : "下一版";
   const lines = [
@@ -139,7 +141,7 @@ export function resolutionReply({ item = {}, fix = {} } = {}) {
     `修复版本：${head}`,
     `改了什么：${change}`,
   ];
-  if (verify) lines.push(`请你这样验证：${verify}`);
+  lines.push(`验证结果：${verify}`);
   lines.push("", "还复现的话直接回这条就行，我会接着查。谢谢你报回来——没有这条报告，这个坑我们不会这么快发现。");
   // 带上工单号，双方对得上（有就带，没有不加空行）
   const t = String(item.ticketId || "");

@@ -93,13 +93,14 @@ test("主工具表必须挂上 todo 和 delegate_task", () => {
 
 test("handleUnifiedChat Auto 必须走 routeForAuto，循环中段必须能压缩", () => {
   const src = readFileSync(join(ROOT, "engine", "unified-chat.mjs"), "utf8");
-  const start = src.indexOf("export async function handleUnifiedChat");
-  const fn = src.slice(start, start + 9000);
-  assert.ok(fn.includes("routeForAuto"), "元枢兑底不能只会 pickFallbackDefault");
-  const loop = src.slice(src.indexOf("export async function unifiedChat"), src.indexOf("export async function unifiedChat") + 16000);
-  assert.ok(loop.includes("needsMidLoopCompact") || loop.includes("maybeCompactHistory"), "中段要压上下文，不能等开场那一次");
-  assert.ok(loop.includes("compactKeepArchive"), "压缩必须留 archive，不能只换成摘要");
-  const handle = src.slice(src.indexOf("export async function handleUnifiedChat"), src.indexOf("export async function handleUnifiedChat") + 30000);
+  // 以顶层函数声明分段，避免增加注释后截断，或误匹配开场压缩。
+  const blocks = src.split(/^(?=(?:export )?(?:async )?function )/m);
+  const loop = blocks.find(s => s.startsWith("async function _unifiedChatCore("));
+  const handle = blocks.find(s => s.startsWith("export async function handleUnifiedChat("));
+  assert.ok(loop && handle, "必须能定位聊天主循环和会话入口");
+  assert.ok(handle.includes("routeForAuto("), "元枢兜底不能只会 pickFallbackDefault");
+  assert.ok(loop.includes("needsMidLoopCompact(") && loop.includes("await maybeCompactMidLoop("), "中段要压上下文，不能等开场那一次");
+  assert.ok(loop.includes("await compactKeepArchive("), "压缩必须留 archive，不能只换成摘要");
   assert.ok(handle.includes("assembleYuanshuSystem") || handle.includes("buildYuanshuSections"), "system 必须走命名区段");
   assert.ok(handle.includes("sandboxMode"), "规划只读要落到沙箱阶梯");
 });

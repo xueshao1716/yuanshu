@@ -23,7 +23,7 @@ test('tide and widget receive a single parent-owned behavior controller', () => 
   const panel = read('components/panels/MoodPanel.tsx');
   assert.ok(chat.includes('useCompanionContext()'));
   assert.ok(chat.includes('action={companion.action}'));
-  assert.ok(provider.includes('useCompanion(true)'));
+  assert.ok(provider.includes('useCompanion(enabled)'));
   assert.ok(provider.includes('<XiaoyuWidget companion={companion}'));
   assert.ok(provider.includes('<CompanionContext.Provider'));
   assert.ok(!widget.includes('useCompanion(!hidden)'));

@@ -25,7 +25,7 @@ export const sections = [
   ['voice','声音与形象','外貌、服装、声音与现有立绘'],
   ['autopatch','自动补丁','查看代码改动，决定是否合并。'],
   // 2026-11-18：公仔开关和形象从「声音与形象」拆出来单独一页
-  ['pet','桌面公仔','是否显示在桌面、展开方式、主动打扰与立绘'], ['history','审批与回退','修订、人工确认与安全撤回'],
+  ['pet','桌面公仔','显示开关、陪伴免打扰与形象库'], ['history','审批与回退','修订、人工确认与安全撤回'],
 ] as const
 export type Section = typeof sections[number][0]
 // 组内用子标签切换，草稿与确认逻辑按分区判断。
@@ -68,7 +68,7 @@ export default function Overview({open}: {open:(section:Section)=>void}) {
     <Block title="记忆 Wiki" hint="把记忆、经验库、知识库按主题摊开成你能读的页面。手写过的页不会被覆盖。">
       <WikiCard />
     </Block>
-    <Block title="收件箱" hint="自动上报的崩溃回执 + 你提交的反馈。分组看条数，可以标完成或忽略。">
+    <Block title="产品质量中心">
       <FeedbackCard />
     </Block>
     <Block title="语气从哪来" hint="灵魂主导：语气由人格定义、基因、情绪一起决定，没有「改一句话就换口吻」的开关。">

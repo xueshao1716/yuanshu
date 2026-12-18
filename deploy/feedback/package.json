@@ -1,0 +1,19 @@
+{
+  "name": "yuanshu-feedback-operator",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sync": "node sync.mjs",
+    "test": "node --test *.test.mjs",
+    "check": "wrangler deploy --dry-run"
+  },
+  "dependencies": {
+    "html-to-text": "10.0.1",
+    "imapflow": "2.15.0",
+    "mailparser": "3.15.5"
+  },
+  "devDependencies": {
+    "miniflare": "5.20261210.1",
+    "wrangler": "4.175.0"
+  }
+}

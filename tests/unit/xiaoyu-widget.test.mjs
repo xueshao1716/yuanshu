@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { clampFloatingPosition, clampPosition, collapsedPosition, panelPosition, normalizeSkin, normalizeMode, imageForSkin, movedEnough } from '../../frontend/src/components/xiaoyu/widget-state.mjs';
 
 test('mascot clamps saved and dragged positions after viewport shrinks', () => {
-  assert.deepEqual(clampPosition({ x: 1400, y: 800 }, { width: 320, height: 600 }), { x: 212, y: 388 });
+  assert.deepEqual(clampPosition({ x: 1400, y: 800 }, { width: 320, height: 600 }), { x: 236, y: 412 });
   assert.deepEqual(clampPosition({ x: NaN, y: -10 }, { width: 320, height: 600 }), { x: 12, y: 12 });
   const tiny = clampPosition({ x: 500, y: 500 }, { width: 80, height: 140 });
   assert.deepEqual(tiny, { x: 12, y: 12 });
@@ -43,4 +43,45 @@ test('collapsed companion stays above the mobile composer and inside the viewpor
   assert.ok(mobile.y >= 12 && mobile.y + 72 <= 844 - 104);
   const landscape = clampFloatingPosition({ x: 9999, y: 9999 }, { width: 844, height: 390 });
   assert.deepEqual(landscape, { x: 760, y: 290 });
+});
+test('tide closeups cover all six actions with distinct local art', async () => {
+  const { existsSync } = await import('node:fs');
+  const actions = ['working', 'reading', 'resting', 'listening', 'responding', 'daydreaming'];
+  const images = actions.map(a => imageForSkin('portrait-tide', a));
+  assert.equal(normalizeSkin('portrait-tide'), 'portrait-tide');
+  assert.equal(new Set(images).size, 6);
+  for (const src of images) assert.ok(existsSync(new URL('../../frontend/public' + src, import.meta.url)));
+  assert.equal(imageForSkin('portrait-tide', 'wave'), imageForSkin('portrait-tide'));
+});
+test('large and regular portraits use their actual dimensions at either edge', async () => {
+  const { widgetSize } = await import('../../frontend/src/components/xiaoyu/widget-state.mjs');
+  for (const view of [{width:390,height:844},{width:844,height:390}]) {
+    assert.deepEqual(widgetSize(view), {width:72,height:84});
+    assert.deepEqual(widgetSize(view,true), {width:100,height:120});
+  }
+  assert.deepEqual(widgetSize({width:1440,height:900}), {width:132,height:164});
+  for (const view of [{width: 1440,height: 900}, {width: 320,height: 568}, {width: 844,height: 390}]) {
+    assert.ok(widgetSize(view, true).width > widgetSize(view).width);
+    for (const large of [false, true]) {
+      const size = widgetSize(view, large);
+      const pos = clampPosition({x: 5000,y: 5000}, view, large);
+      assert.ok(pos.x + size.width <= view.width - 12);
+      assert.ok(pos.y + size.height <= view.height - (view.width <= 600 ? 104 : 28));
+      if (view.width > 600) assert.ok(panelPosition(pos, view, 460, large).left + 360 <= pos.x);
+    }
+  }
+});
+test('海盐插画 has a transparent WebP for every task and idle gesture', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { ACTION_LABELS } = await import('../../frontend/src/components/xiaoyu/companion-state.mjs');
+  const actions = Object.keys(ACTION_LABELS).filter(a => a !== 'neutral');
+  const images = actions.map(a => imageForSkin('portrait-salt', a));
+  assert.equal(normalizeSkin('portrait-salt'), 'portrait-salt');
+  assert.equal(new Set(images).size, actions.length);
+  for (const src of images) {
+    const bytes = readFileSync(new URL('../../frontend/public' + src, import.meta.url));
+    assert.equal(bytes.toString('ascii', 8, 16), 'WEBPVP8X');
+    assert.ok(bytes[20] & 16, 'transparent background');
+  }
+  assert.equal(imageForSkin('portrait-salt', 'unknown'), imageForSkin('portrait-salt', 'listening'));
 });

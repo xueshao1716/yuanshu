@@ -22,6 +22,8 @@ const SKIP = /node_modules|[\\/]dist[\\/]|\.worktrees|build[\\/]intermediates|\.
 
 function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    // 根目录 tmp/ 是 .gitignore 中的本地验证输出，可能含用户临时脚本。
+    if (dir === ROOT && entry.isDirectory() && entry.name === 'tmp') continue;
     const full = path.join(dir, entry.name);
     if (SKIP.test(path.sep + path.relative(ROOT, full) + path.sep)) continue;
     if (entry.isDirectory()) walk(full, out);
@@ -35,7 +37,9 @@ const nonAsciiCount = buf => buf.reduce((n, byte) => (byte > 127 ? n + 1 : n), 0
 
 test('含非 ASCII 的 .ps1 必须带 UTF-8 BOM，否则 powershell -File 会静默失败或解析报错', () => {
   const scripts = walk(ROOT);
-  assert.ok(scripts.length > 0, '至少要扫到几个 .ps1，否则说明路径写错了');
+  for (const file of ['launch-server.ps1', 'watchdog-server.ps1', 'restart-pi-web.ps1']) {
+    assert.ok(scripts.includes(path.join(ROOT, 'scripts', file)), file + ' 必须参与编码检查');
+  }
   const offenders = scripts
     .map(file => ({ file: path.relative(ROOT, file), buf: fs.readFileSync(file) }))
     .filter(({ buf }) => nonAsciiCount(buf) > 0 && !hasBom(buf))

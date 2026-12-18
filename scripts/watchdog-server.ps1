@@ -10,6 +10,12 @@ $logDir = 'D:\pi-workspace\记忆\运行时'
 $stateFile = Join-Path $logDir '服务自动重启.json'
 $logFile = Join-Path $logDir '服务自动重启.jsonl'
 
+# The optional feedback watcher must also recover when the web server is healthy.
+$recovery = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Yuanshu\Feedback\recover-workspace.txt'
+if (Test-Path -LiteralPath $recovery) {
+  try { & (Join-Path $repo 'deploy\feedback\windows.ps1') recover -Workspace 'D:\pi-workspace' | Out-Null }
+  catch { Write-Warning 'Feedback recovery unavailable.' }
+}
 $busy = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
 if ($busy) { exit 0 }
 

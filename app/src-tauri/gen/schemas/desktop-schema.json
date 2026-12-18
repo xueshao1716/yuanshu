@@ -345,6 +345,18 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Enables the bubble_ready command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-bubble-ready",
+          "markdownDescription": "Enables the bubble_ready command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the configure_bubble command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-configure-bubble",
+          "markdownDescription": "Enables the configure_bubble command without any pre-configured scope."
+        },
+        {
           "description": "Enables the ensure_local_service command without any pre-configured scope.",
           "type": "string",
           "const": "allow-ensure-local-service",
@@ -381,6 +393,24 @@
           "markdownDescription": "Enables the owner_confirmation_status command without any pre-configured scope."
         },
         {
+          "description": "Enables the restore_workspace command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-restore-workspace",
+          "markdownDescription": "Enables the restore_workspace command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the bubble_ready command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-bubble-ready",
+          "markdownDescription": "Denies the bubble_ready command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the configure_bubble command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-configure-bubble",
+          "markdownDescription": "Denies the configure_bubble command without any pre-configured scope."
+        },
+        {
           "description": "Denies the ensure_local_service command without any pre-configured scope.",
           "type": "string",
           "const": "deny-ensure-local-service",
@@ -409,6 +439,12 @@
           "type": "string",
           "const": "deny-owner-confirmation-status",
           "markdownDescription": "Denies the owner_confirmation_status command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the restore_workspace command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-restore-workspace",
+          "markdownDescription": "Denies the restore_workspace command without any pre-configured scope."
         },
         {
           "description": "Default core plugins set.\n#### This default permission set includes:\n\n- `core:path:default`\n- `core:event:default`\n- `core:window:default`\n- `core:webview:default`\n- `core:app:default`\n- `core:image:default`\n- `core:resources:default`\n- `core:menu:default`\n- `core:tray:default`",

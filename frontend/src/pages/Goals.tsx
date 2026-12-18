@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import useSWR from 'swr'
 import { Target, Check, Pause, Play, RefreshCw, Trash2 } from 'lucide-react'
 import { GoalLoopApi, type LoopGoalDetail, type GoalInsightFull } from '../api'
@@ -20,12 +20,22 @@ function when(iso: string) {
   return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
+// 2026-12-18：首页「待你决定」用 #/goals?goal=<id>&insight=<id> 深链到原目标并聚焦那一条洞察。
+function goalFocusFromHash() {
+  try {
+    const params = new URLSearchParams(window.location.hash.split('?')[1] || '')
+    return { goalId: params.get('goal') || '', insightId: params.get('insight') || '' }
+  } catch {
+    return { goalId: '', insightId: '' }
+  }
+}
+
 function InsightRow({ ins, busy, onChoose, onSkip }: {
   ins: GoalInsightFull; busy: boolean; onChoose: (optionId: string) => void; onSkip: () => void
 }) {
   const picked = ins.options.find((o) => o.id === ins.choice)
   return (
-    <li className={`decision-row space-y-2 ${ins.status === 'pending' ? '' : 'opacity-80'}`}>
+    <li className={`decision-row space-y-2 ${ins.status === 'pending' ? '' : 'opacity-80'}`} data-insight-id={ins.id} tabIndex={-1}>
       <div className="flex flex-wrap items-center gap-2 text-xs text-pi-dim">
         <span>{when(ins.at)}</span>
         <span className="px-1.5 py-0.5 rounded-pi-pill border border-pi-border">{INSIGHT_TEXT[ins.status] || ins.status}</span>
@@ -50,7 +60,7 @@ function InsightRow({ ins, busy, onChoose, onSkip }: {
   )
 }
 
-function GoalBlock({ g, onChanged }: { g: LoopGoalDetail; onChanged: () => void }) {
+function GoalBlock({ g, onChanged, focusInsightId = '' }: { g: LoopGoalDetail; onChanged: () => void; focusInsightId?: string }) {
   const [busy, setBusy] = useState('')
   const act = async (key: string, work: () => Promise<unknown>, okText?: string) => {
     setBusy(key)
@@ -66,8 +76,9 @@ function GoalBlock({ g, onChanged }: { g: LoopGoalDetail; onChanged: () => void 
   const pending = g.insights.filter(i => i.status === 'pending')
   const history = g.insights.filter(i => i.status !== 'pending')
   const live = g.status !== 'done'
+  const focusInHistory = !!focusInsightId && history.some(i => i.id === focusInsightId)
   return (
-    <section className="space-y-3" data-slot="goal-block">
+    <section className="space-y-3" data-slot="goal-block" data-goal-id={g.id} tabIndex={-1}>
       <SectionHeader title={g.title} />
       <p className="text-xs text-pi-dim">{STATUS_TEXT[g.status]} · {pending.length} 条待决定 · {g.lastRunAt ? '上次更新 ' + when(g.lastRunAt) : '创建于 ' + when(g.createdAt)}</p>
       {g.detail && <p className="text-sm text-pi-dim break-words">{g.detail}</p>}
@@ -86,7 +97,7 @@ function GoalBlock({ g, onChanged }: { g: LoopGoalDetail; onChanged: () => void 
       </div>
       </details>
       {(g.log.length > 0 || history.length > 0) && (
-        <details>
+        <details open={focusInHistory || undefined}>
           <summary className="text-sm text-pi-text cursor-pointer">历史记录（{g.log.length + history.length}）</summary>
           <ul className="mt-2 space-y-1 text-sm text-pi-dim">
             {g.log.map((l, i) => <li key={i} className="break-words">{when(l.at)} · {l.text}</li>)}
@@ -103,6 +114,23 @@ function GoalBlock({ g, onChanged }: { g: LoopGoalDetail; onChanged: () => void 
 
 export default function Goals() {
   const { data, error, mutate } = useSWR('goal-loop-history', GoalLoopApi.history, { revalidateOnFocus: true, shouldRetryOnError: false })
+  const [focus, setFocus] = useState(goalFocusFromHash)
+  useEffect(() => {
+    const onHash = () => setFocus(goalFocusFromHash())
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+  useEffect(() => {
+    if (!data || !focus.goalId) return
+    const goalEl = Array.from(document.querySelectorAll<HTMLElement>('[data-goal-id]')).find(el => el.dataset.goalId === focus.goalId)
+    if (!goalEl) return
+    const insightEl = focus.insightId
+      ? Array.from(goalEl.querySelectorAll<HTMLElement>('[data-insight-id]')).find(el => el.dataset.insightId === focus.insightId)
+      : null
+    const target = insightEl || goalEl
+    target.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    target.focus()
+  }, [data, focus.goalId, focus.insightId])
   const goals = data?.goals || []
   const open = goals.filter((g) => g.status !== 'done')
   const done = goals.filter((g) => g.status === 'done')
@@ -111,10 +139,10 @@ export default function Goals() {
       {!data && !error && <p role="status">读取中…</p>}
       {error && <p role="alert" className="text-sm text-pi-danger">读取失败，请刷新重试</p>}
       {data && goals.length === 0 && <EmptyState icon={Target} title="还没有长期目标" hint="在对话首页的「长期目标」卡里设一个，小语就会每天围绕它想一轮。" />}
-      {open.map((g) => <GoalBlock key={g.id} g={g} onChanged={() => void mutate()} />)}
+      {open.map((g) => <GoalBlock key={g.id} g={g} onChanged={() => void mutate()} focusInsightId={focus.insightId} />)}
       {done.length > 0 && <details>
         <summary>已完成（{done.length}）</summary>
-        {done.map((g) => <GoalBlock key={g.id} g={g} onChanged={() => void mutate()} />)}
+        {done.map((g) => <GoalBlock key={g.id} g={g} onChanged={() => void mutate()} focusInsightId={focus.insightId} />)}
       </details>}
     </div>
   )

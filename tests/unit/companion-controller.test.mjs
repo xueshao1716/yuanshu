@@ -22,7 +22,7 @@ test('companion invalidates stale interactions on stream disconnect and bounds b
   assert.ok(source.includes('const invalidate = () =>'));
   assert.ok(source.includes('abort.current?.abort()'));
   const widget = read('components/XiaoyuWidget.tsx');
-  assert.ok(widget.includes('style={panelPosition(motion.position, motion.view, 200)}'));
+  assert.ok(widget.includes('style={panelPosition(motion.position, motion.view, 200, large)}'));
 });
 
 test('companion facts preferences and context are scoped to the API server', () => {

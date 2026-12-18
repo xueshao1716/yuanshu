@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-configure-bubble"
+description = "Enables the configure_bubble command without any pre-configured scope."
+commands.allow = ["configure_bubble"]
+
+[[permission]]
+identifier = "deny-configure-bubble"
+description = "Denies the configure_bubble command without any pre-configured scope."
+commands.deny = ["configure_bubble"]

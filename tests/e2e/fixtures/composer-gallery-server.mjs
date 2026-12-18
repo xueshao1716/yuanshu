@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
 export async function setup(t, width = 1440) {
-  const dist = fileURLToPath(new URL('../../../tmp/verification-dist/', import.meta.url));
+  const dist = process.env.YUANSHU_TEST_DIST ? path.resolve(process.env.YUANSHU_TEST_DIST) : fileURLToPath(new URL('../../../tmp/verification-dist/', import.meta.url));
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname.startsWith('/api/sessions/') && url.pathname.endsWith('/stream')) {
@@ -22,7 +22,7 @@ export async function setup(t, width = 1440) {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.YUANSHU_CHROME_PATH || undefined });
   t.after(() => browser.close());
   const context = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: width < 900 });
   const page = await context.newPage(), errors = [], requests = [];

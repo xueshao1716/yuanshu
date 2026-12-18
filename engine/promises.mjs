@@ -342,13 +342,39 @@ export function promiseAge(p, now = new Date()) {
   return { ms, overdue, phrase: dayPhrase(ms) };
 }
 
-/** 待兑现清单（台前与提示词共用同一份排序：逾期在前，其次越久越前）。 */
+// 只合并明确标记的重复项。过期、缺失和循环引用保留一个可见代表。
+// 同组已有结论时不再派发副本，原始账本仍可用于复核。
+export function openPromises(list) {
+  const byId = new Map(list.filter(p => p.id).map(p => [p.id,p]));
+  function group(p) {
+    if (!p.dupeOf) return p.id || p;
+    const seen = new Set();
+    while (p.dupeOf) {
+      if (seen.has(p.id)) return [...seen].slice([...seen].indexOf(p.id)).sort()[0];
+      seen.add(p.id);
+      if (!byId.has(p.dupeOf)) return p.dupeOf;
+      p = byId.get(p.dupeOf);
+    }
+    return p.id;
+  }
+  const groups = new Map();
+  const settled = new Set();
+  for (const p of list) {
+    const key = group(p);
+    // 历史副本可能先于主单关闭，不能因此把未处理的主单一起隐藏。
+    if (["kept","dropped","missed"].includes(p.status) &&
+        (key === p.id || byId.get(key)?.status !== "pending")) settled.add(key);
+    if (p.status !== "pending") continue;
+    if (!groups.has(key) || p.id === key) groups.set(key,p);
+  }
+  return [...groups].filter(([key]) => !settled.has(key)).map(([,p]) => p);
+}
+
+/** 用户事项优先，同类中先看逾期和等待时间。 */
 export function pendingPromises(wsRoot, { now = new Date(), limit = 0, fsMod = fs } = {}) {
-  const list = loadPromises(wsRoot, fsMod)
-    .filter((p) => p.status === "pending")
+  const list = openPromises(loadPromises(wsRoot, fsMod))
     .map((p) => ({ ...p, age: promiseAge(p, now) }))
-    // fix 账置顶：系统判出来该改的，比随口答应的更不能沉底
-    .sort((a, b) => (Number(b.kind === "fix") - Number(a.kind === "fix")) || (Number(b.age.overdue) - Number(a.age.overdue)) || (b.age.ms - a.age.ms));
+    .sort((a, b) => (Number(a.kind === "fix") - Number(b.kind === "fix")) || (Number(b.age.overdue) - Number(a.age.overdue)) || (b.age.ms - a.age.ms));
   return limit > 0 ? list.slice(0, limit) : list;
 }
 
@@ -356,8 +382,10 @@ export function pendingPromises(wsRoot, { now = new Date(), limit = 0, fsMod = f
  * 注入提示词的文本。**不写"已完成"**，只陈述账上有什么，并要求主动交代。
  * 没有待兑现承诺时返回空串——不要为了显得尽责而占上下文。
  */
-export function pendingPromiseText(wsRoot, { now = new Date(), limit = 5, fsMod = fs } = {}) {
-  const list = pendingPromises(wsRoot, { now, limit, fsMod });
+export function pendingPromiseText(wsRoot, { now = new Date(), limit = 5, fsMod = fs, includeFixes = true } = {}) {
+  const pending = pendingPromises(wsRoot, { now, limit, fsMod });
+  const personal = pending.filter(p => p.kind !== "fix");
+  const list = personal.length || !includeFixes ? personal : pending.slice(0, 1);
   if (!list.length) return "";
   // 带 id：不给编号，模型没法调用 promise_close 销账（2026-10-18）
   const lines = list.map((p) => p.kind === "fix"

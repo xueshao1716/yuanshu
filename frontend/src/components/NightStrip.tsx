@@ -1,5 +1,6 @@
 import useSWR from 'swr'
 import { SoulApi } from '../soul/api'
+import { hasNightFollowup } from '../lib/board-home-state.mjs'
 
 /**
  * 昨夜摘要条（2026-10-24）
@@ -18,7 +19,7 @@ export default function NightStrip() {
   const blocked = /受阻\s*(\d+)/.exec(exec)?.[1]
   const promises = Number.isFinite(data?.commitments?.fresh) ? data.commitments.fresh : null
 
-  if (!data || (!task && !entry)) return null
+  if (!data || !hasNightFollowup({ entry, commitments: data.commitments, proposals: data.proposals, dream })) return null
 
   return (
     <div className="night-strip" aria-label="昨夜">

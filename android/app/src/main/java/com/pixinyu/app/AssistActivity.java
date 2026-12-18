@@ -184,6 +184,18 @@ public class AssistActivity extends Activity {
         if (voice && !busy) ui.postDelayed(() -> { if (!systemVoice()) builtInMic(); }, 150);
     }
 
+    @Override protected void onStart() {
+        super.onStart();
+        YuanshuAccess.task.assistant(true);
+        YuanshuAccess.syncBubble();
+    }
+
+    @Override protected void onStop() {
+        YuanshuAccess.task.assistant(false);
+        YuanshuAccess.syncBubble();
+        super.onStop();
+    }
+
     @Override
     protected void onDestroy() {
         recording = false;

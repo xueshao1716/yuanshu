@@ -1,14 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
-import { clampPosition, movedEnough, normalizeMode } from './widget-state.mjs'
-import * as widgetState from './widget-state.mjs'
+import { clampFloatingPosition, collapsedPosition, clampPosition, movedEnough, normalizeMode } from './widget-state.mjs'
 import type { Point } from './widget-state.mjs'
 import { lessMotion } from '../../lib/lite-mode.mjs'
-
-// The state module is JavaScript; keep the new compact bounds available to
-// TypeScript builds that only infer its legacy named exports.
-const clampFloatingPosition = (widgetState as any).clampFloatingPosition as (point: Point, view: { width: number; height: number }) => Point
-const collapsedPosition = (widgetState as any).collapsedPosition as (view: { width: number; height: number }) => Point
 
 export function readPreference(key: string) {
   try { return localStorage.getItem(key) } catch { return null }
@@ -17,18 +11,22 @@ export function savePreference(key: string, value: string) {
   try { localStorage.setItem(key, value) } catch { /* Storage can be unavailable in private WebViews. */ }
 }
 const viewport = () => ({ width: window.visualViewport?.width || window.innerWidth, height: window.visualViewport?.height || window.innerHeight })
-const home = () => clampPosition({ x: viewport().width - 108, y: viewport().height - 230 }, viewport())
 const floatingHome = () => collapsedPosition(viewport())
 
-export function useWidgetMotion(paused: boolean, compact = false) {
+export function useWidgetMotion(paused: boolean, compact = false, large = false) {
+  const home = () => {
+    const view = viewport()
+    return clampPosition({ x: view.width, y: view.height }, view, large)
+  }
   const positionKey = compact ? 'xiaoyu_float_pos' : 'xiaoyu_pos'
-  const bound = (point: Point, view: { width: number; height: number }) => compact ? clampFloatingPosition(point, view) : clampPosition(point, view)
+  const bound = (point: Point, view: { width: number; height: number }) => compact ? clampFloatingPosition(point, view) : clampPosition(point, view, large)
   const [view, setView] = useState(viewport)
   const [mode, setModeState] = useState(() => normalizeMode(readPreference('xiaoyu_mode')))
   const [reduced, setReduced] = useState(() => lessMotion())
-  const [position, setPosition] = useState(() => {
+  const restore = () => {
     try { const p = JSON.parse(readPreference(positionKey) || 'null'); return p ? bound(p, viewport()) : (compact ? floatingHome() : home()) } catch { return compact ? floatingHome() : home() }
-  })
+  }
+  const [position, setPosition] = useState(restore)
   const point = useRef(position)
   const [dragged, setDragged] = useState(false)
   const [walking, setWalking] = useState(false)
@@ -45,13 +43,9 @@ export function useWidgetMotion(paused: boolean, compact = false) {
     window.addEventListener('resize', resize)
     window.visualViewport?.addEventListener('resize', resize)
     return () => { mq.removeEventListener('change', change); window.removeEventListener('resize', resize); window.visualViewport?.removeEventListener('resize', resize) }
-  }, [compact])
+  }, [compact, large])
 
-  useEffect(() => {
-    const next = bound(point.current, viewport())
-    move(next)
-    savePreference(positionKey, JSON.stringify(next))
-  }, [compact])
+  useLayoutEffect(() => { move(restore()) }, [compact, large])
 
   useEffect(() => {
     setWalking(false)
@@ -77,7 +71,7 @@ export function useWidgetMotion(paused: boolean, compact = false) {
     }
     raf = requestAnimationFrame(step)
     return () => cancelAnimationFrame(raf)
-  }, [mode, paused, reduced, dragged, view.width, view.height])
+  }, [mode, paused, reduced, dragged, compact, large, view.width, view.height])
 
   const setMode = (next: 'corner' | 'roam') => {
     setModeState(next); savePreference('xiaoyu_mode', next)

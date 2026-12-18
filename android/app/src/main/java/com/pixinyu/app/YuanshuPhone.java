@@ -64,6 +64,24 @@ public class YuanshuPhone {
     }
 
     @JavascriptInterface
+    public void setPortrait(String data) {
+        if (data == null || data.length() > 150000) return;
+        android.graphics.Bitmap bitmap = null;
+        if (data.startsWith("data:image/png;base64,")) {
+            try {
+                byte[] bytes = android.util.Base64.decode(data.substring(22), android.util.Base64.DEFAULT);
+                android.graphics.BitmapFactory.Options opts = new android.graphics.BitmapFactory.Options();
+                opts.inJustDecodeBounds = true;
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+                if (opts.outWidth != 144 || opts.outHeight != 144) return;
+                bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+            } catch (IllegalArgumentException ignored) { return; }
+        }
+        YuanshuBubble.portrait = bitmap;
+        YuanshuAccess.syncBubble();
+    }
+
+    @JavascriptInterface
     public void setBubble(boolean on) {
         PhoneControl.prefs(activity).edit().putBoolean(YuanshuBubble.PREF_ON, on).apply();
         if (on && YuanshuAccess.instance == null) openAccessibility();

@@ -4,15 +4,17 @@ package com.pixinyu.app;
 final class PhoneTask {
     private volatile int generation;
     private volatile boolean open;
-    private boolean visible;
+    private boolean foreground, assistantVisible;
 
-    void start() { open = true; visible = true; }
-    void background() { visible = false; }
-    void exit() { open = false; visible = false; generation++; }
+    // 回到桌面不会结束任务。只有主任务退出才撤掉悬浮球并让旧授权失效。
+    void start() { open = true; foreground = true; }
+    void background() { foreground = false; }
+    void assistant(boolean visible) { assistantVisible = visible; }
+    void exit() { open = false; generation++; }
 
     int generation() { return generation; }
     boolean canGrant(int ticket) { return open && generation == ticket; }
     boolean showBubble(boolean controlling, boolean enabled) {
-        return open && (controlling || (visible && enabled));
+        return open && (controlling || (enabled && !foreground && !assistantVisible));
     }
 }

@@ -11,6 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { atomicWriteJson } from "./atomic-io.mjs";
 
 export const TICKET_FILE = path.join("记忆", "运行时", "反馈工单.json");
 
@@ -19,15 +20,16 @@ function fileOf(wsRoot) { return path.join(String(wsRoot || "."), TICKET_FILE); 
 function readState(wsRoot) {
   try {
     const raw = JSON.parse(fs.readFileSync(fileOf(wsRoot), "utf8"));
-    if (raw && typeof raw === "object") return raw;
-  } catch {}
-  return null;
+    if (typeof raw?.installId === "string" && raw.installId) return raw;
+  } catch (err) {
+    if (err.code === "ENOENT") return null;
+  }
+  throw new Error("无法读取原工单编号");
 }
 
 function writeState(wsRoot, state) {
   const file = fileOf(wsRoot);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(state, null, 2), "utf8");
+  atomicWriteJson(file, state);
   return state;
 }
 

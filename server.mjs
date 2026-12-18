@@ -15,6 +15,7 @@ import { monitorEventLoopDelay } from "node:perf_hooks";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { fileURLToPath } from "node:url";
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // ── 输出质量守卫（Output Guard）：模型不可靠是默认假设（借鉴 dsh repeat-tool-reminder）──
 import { bindOutputGuardDeps, classifyAnomaly, isRepeatReply, normReply, recordReply, sanitizeUndefined, lastAssistantReply } from "./engine/output-guard.mjs";
@@ -570,6 +571,8 @@ const mcpManager = createMcpManager({ wsRoot: () => WS_ROOT }); // 延迟求值�
 let shellVersion = CONFIG.version || "";
 if (!shellVersion) { try { shellVersion = JSON.parse(fs.readFileSync(path.join(__dirname, "version.json"), "utf8")).version || ""; } catch {} }
 const { createFeedbackStore } = await import("./engine/feedback.mjs");
+const { publicFeedbackInput } = await import("./engine/feedback-analysis.mjs");
+const { importIntake, intakeAlerts } = await import("./engine/feedback-intake.mjs");
 
 // 记忆库存储层（2026-10-13，Phase 1 地基）：中长期记忆（偏好/任务记录/事实），
 // 惰性打开（路径依赖运行时注入的 WS_ROOT）；增删改查全走 /api/memory，元枢后端直接读写
@@ -627,43 +630,26 @@ const feedbackStore = createFeedbackStore({
 // 自动问题上报（2026-10-13）：分发主机的元枢自动把 crash/重启/模型连败整理成报告发回开发者。
 // 开发机自己（D 盘工作空间）不发——开发者知道自己出了什么问题。
 import { defaultWorkspace } from "./engine/workspace-default.mjs";
-const { collectIncidents, reportIncidents, isEnabled, setEnabled } = await import("./engine/telemetry.mjs");
+const { collectIncidents, recordLocalIncidents, reportIncidents, isEnabled, setEnabled, telemetryHealth, feedbackBuild } = await import("./engine/telemetry.mjs");
+// 启动时固定构建号，让首次健康检查、研判和回信与上报使用同一个版本。
+process.env.YUANSHU_BUILD_COMMIT = feedbackBuild(__dirname, shellVersion);
+const devFeedbackHost = () => /^d:\/(pi-workspace|yuanshu-space)$/.test(String(WS_ROOT).split(path.sep).join("/").toLowerCase());
 const WATCHDOG_LOG = path.join(process.env.YUANSHU_CWD || defaultWorkspace(), "watchdog.log");
 async function telemetrySweep(manual = false) {
   try {
     if (!isEnabled(WS_ROOT)) return { sent: false, reason: "disabled" };
-        if (/^d:\/(pi-workspace|yuanshu-space)$/.test(String(WS_ROOT).split(path.sep).join("/").toLowerCase())) return { sent: false, reason: "dev_machine" };
-    let watchdogRestarts = 0, crashTail = "";
-    let restartRecent = 0;
-    try {
-      const tail = fs.readFileSync(WATCHDOG_LOG, "utf8").slice(-20000);
-      watchdogRestarts = (tail.match(/检测到 server 掉线/g) || []).length;
-      // 2026-10-28：累计值不能当事故——按行首时间只数最近 30 分钟
-      const nowMs = Date.now();
-      for (const line of tail.split(/\r?\n/)) {
-        if (!/检测到 server 掉线/.test(line)) continue;
-        // watchdog.log 的行首是 [2026/10/28 21:11:38]（斜杠），两种分隔都认
-        const m = line.match(/(\d{4})[-/](\d{2})[-/](\d{2})[ T](\d{2}:\d{2}:\d{2})/);
-        if (!m) continue;   // 没时间戳的旧行：宁可漏计，不要把历史一律算成近期
-        const t = Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}`);
-        if (Number.isFinite(t) && nowMs - t <= 30 * 60000) restartRecent += 1;
-      }
-    } catch {}
-    try { crashTail = fs.readFileSync(path.join(__dirname, "crash.log"), "utf8").slice(-4000); } catch {}
-    // 2026-10-26：崩溃报告必须带**构建号**——行号会随版本漂移，commit 才是唯一可靠锚点
-    // （真机收到的两条外地报告就因为缺这个，只能猜行号）。
-    try {
-      if (!process.env.YUANSHU_BUILD_COMMIT) {
-        const info = JSON.parse(fs.readFileSync(path.join(__dirname, ".yuanshu-build.json"), "utf8"));
-        if (/^[0-9a-f]{7,40}$/i.test(String(info?.commit || ""))) process.env.YUANSHU_BUILD_COMMIT = String(info.commit).slice(0, 12);
-      }
-    } catch {}
-    const incidents = collectIncidents({ crashTail, watchdogRestarts, restartRecent, modelFailStreak: 0, version: shellVersion });
-    if (!manual && !incidents.incidents.length) return { sent: false, reason: "nothing" };
+    const watchdogTail = detachedRun.readLogTail(WATCHDOG_LOG, { bytes: 256 * 1024 });
+    const crashTail = detachedRun.readLogTail(path.join(__dirname, "crash.log"), { bytes: 16 * 1024 });
+    const incidents = collectIncidents({ crashTail, watchdogTail, modelFailStreak: 0, version: shellVersion });
+    // 日志轮换后仍需检查已经脱敏、等待补发的工单。
+    if (!manual && !incidents.incidents.length && !process.env.YUANSHU_FEEDBACK_URL) return { sent:false, reason:"nothing" };
+    try { recordLocalIncidents(feedbackStore, incidents); }
+    catch (err) { console.warn("[质量中心] 本机异常记录失败", err.message); }
+    if (devFeedbackHost()) return { sent: false, reason: "dev_machine" };
     return await reportIncidents(WS_ROOT, incidents);
   } catch (e) { return { sent: false, reason: String(e.message || e).slice(0, 80) }; }
 }
-// 启动 5 分钟后首查，之后每小时一查；掉线计数按 watchdog.log 近 2 万字符窗口
+// 启动 5 分钟后首查，之后每小时一查；仅统计近期有退出和启动记录的异常重启。
 setTimeout(() => { void telemetrySweep(); }, 5 * 60000);
 setInterval(() => { void telemetrySweep(); }, 60 * 60000);
 const { buildSoulGraph, readMemoryFiles } = await import('./engine/soul-graph.mjs');
@@ -691,7 +677,6 @@ const { WORKSHOP_PAGES } = workshop;
 const novelStudio = await import("./engine/workshop-novel.mjs");
 const novelRun = await import("./engine/workshop-novel-run.mjs");
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, "public");
 
 // 时间引擎实例（启动时初始化；未初始化时相关 API 返回友好错误）
@@ -736,6 +721,12 @@ function encodeCwdDir(cwd) {
 const SESSIONS_DIR = path.join(getAgentDir(), "sessions", encodeCwdDir(CONFIG.cwd));
 initSessionFiles({ sessionsDir: SESSIONS_DIR, workspaceCwd: CONFIG.cwd }); // 会话文件层外部依赖注入
 initWorkspaceApi({ wsRoot: path.resolve(CONFIG.cwd) }); // 工作空间根注入
+function receiveQueuedFeedback() {
+  try { importIntake(WS_ROOT, feedbackStore); }
+  catch (err) { console.warn("[质量中心] 导入失败，队列已保留", err.code || "write_failed"); }
+}
+receiveQueuedFeedback();
+setInterval(receiveQueuedFeedback, 30000).unref();
 // 正文外链图归档缓存（记忆/运行时/外链图归档.json）也以工作区根定位：
 // 读历史时只查这份缓存，写消息时才下载并回写。
 configureMarkdownImages({ wsRoot: path.resolve(CONFIG.cwd) });
@@ -2340,8 +2331,8 @@ const writeDeliveryLedger = (items) => { try { fs.mkdirSync(path.dirname(DELIVER
 const checkDelivery = ({ runId = "", rows = null, changedFiles = [], verified = [], blockers = [] } = {}) => {
   const auditRows = rows || auditGate.tail(400);
   // 脑区 verification 权重决定严格度：高=声明已验证不算数，低=声明即算数
-  const result = judgeRun({ rows: auditRows, runId, changedFiles, verified, strictness: deliveryStrictness(brainWeights()) });
-  const item = { at: Date.now(), runId, verdict: result.verdict, uncovered: result.uncovered.slice(0, 20), reasons: result.reasons, conditions: [...result.conditions, ...blockers], summary: describeVerdict(result) };
+  const result = judgeRun({ rows: auditRows, runId, changedFiles, verified, blockers, strictness: deliveryStrictness(brainWeights()) });
+  const item = { at: Date.now(), runId, verdict: result.verdict, uncovered: result.uncovered.slice(0, 20), reasons: result.reasons, conditions: result.conditions, summary: describeVerdict(result) };
   if (runId) { const items = readDeliveryLedger().filter((x) => x.runId !== runId); items.push(item); writeDeliveryLedger(items) }
   // 2026-11-08：RED 日志不再只截 220 字（那会把"哪条命令失败"切掉）。结构化的前 3 条命令
   // 与未覆盖文件要能直接看，900 字足够覆盖；仍设上限避免异常长路径灌日志。
@@ -3428,7 +3419,7 @@ async function handleChat(req, res, body) {
     }
     // 待兑现承诺：模型自己许下但没结清的事，主动交代；账上为空时不占上下文
     try {
-      const owed = pendingPromiseText(CONFIG.cwd, { now: new Date(), limit: 5 });
+      const owed = pendingPromiseText(CONFIG.cwd, { now: new Date(), limit: 5, includeFixes: false });
       if (owed) {
         await entry.agent?.sendCustomMessage?.(
           { customType: "context", content: [{ type: "text", text: owed }] },
@@ -6154,10 +6145,12 @@ const API_ROUTES = [
     if (r.error) return json(res, 400, { error: r.error });
     json(res, 200, { ok: true, id: r.item.id });
   }],
-  ["GET", "/api/feedback", (res) => json(res, 200, { items: feedbackStore.list() })],
+  ["GET", "/api/feedback", (res) => json(res, 200, {
+    items: feedbackStore.list(), health:telemetryHealth(WS_ROOT,devFeedbackHost()), intakeAlerts:intakeAlerts(WS_ROOT),
+  })],
   ["PATCH", /^\/api\/feedback\/([^/]+)$/, async (res, req, url, m) => {
     const b = await readBody(req, 1);
-    const r = feedbackStore.mark(m[1], String(b?.status || ""));
+    const r = feedbackStore.mark(m[1], String(b?.status || ""), b);
     json(res, r.error ? (r.error === "not_found" ? 404 : 400) : 200, r.error ? { error: r.error } : { ok: true });
   }],
   // ── 记忆库 CRUD（2026-10-13）：中长期记忆（偏好/任务记录/事实），增删改查全 API ──
@@ -6238,7 +6231,9 @@ const API_ROUTES = [
       const body = await readBody(req, 2e4);
       const kind = body?.kind === 'resolved' ? 'resolved' : 'triage';
       let text = String(body?.text || '');
-      if (kind === 'resolved' && !text.trim()) {
+      if (kind === 'resolved') {
+        const check = feedbackStore.validateResolution(body);
+        if (check.error) return json(res, 400, {error:check.error});
         const { resolutionReply } = await import('./engine/crash-triage.mjs');
         const item = (() => { try { return feedbackStore.list().find((x) => x.id === id) } catch { return null } })();
         const ver = String((JSON.parse(fs.readFileSync(path.join(__dirname, 'version.json'), 'utf8')) || {}).version || '');
@@ -6253,7 +6248,7 @@ const API_ROUTES = [
         const { relayReply } = await import('./engine/feedback-relay.mjs');
         relay = await relayReply({ replyTo: target.replyTo, threadId: target.threadId, itemId: id }, { kind, text });
       }
-      const saved = feedbackStore.addReply(id, { text, kind, relayed: relay.ok, relayError: relay.ok ? '' : String(relay.error || '') });
+      const saved = feedbackStore.addReply(id, { text, kind, proof:body, relayed: relay.ok, relayError: relay.ok ? '' : String(relay.error || '') });
       if (saved.error) return json(res, 404, { error: saved.error });
       return json(res, 200, { ok: true, reply: saved.reply, relay });
     } catch (e) { return json(res, 500, { error: String(e?.message || e).slice(0, 200) }); }
@@ -6498,7 +6493,7 @@ const API_ROUTES = [
   }],
   ["GET", "/api/feedback/triage", (res) => {
     try {
-      const items = (() => { try { return feedbackStore.list() } catch { return [] } })();
+      const items = feedbackStore.list();
       const self = { platform: process.platform, version: String(APP_VERSION), commit: process.env.YUANSHU_BUILD_COMMIT || "" };
       const out = items.map((it) => {
         let v;
@@ -6513,14 +6508,15 @@ const API_ROUTES = [
   ["POST", "/api/telemetry", async (res, req) => {
     const b = await readBody(req, 1);
     if (b?.action === "sweep") return json(res, 200, await telemetrySweep(true));
-    json(res, 200, setEnabled(WS_ROOT, !!b?.enabled));
+    if (typeof b?.enabled !== "boolean") return json(res, 400, { error:"请选择是否开启上报" });
+    json(res, 200, setEnabled(WS_ROOT, b.enabled));
   }],
   // ── 回厂反馈通道（2026-10-13）：免令牌，给 GitHub 下载的陌生用户；IP 限频防滥用 ──
   ["POST", "/api/public/feedback", async (res, req) => {
     const b = await readBody(req, 8);
     const ip = String(req.headers["cf-connecting-ip"] || req.socket?.remoteAddress || "").replace(/^::ffff:/, "");
-    const r = feedbackStore.add({ type: b?.type, title: b?.title, detail: b?.detail, contact: b?.contact, withDiagnostics: !!b?.withDiagnostics, env: b?.env || null, source: "public", ip });
-    if (r.error) return json(res, r.error === "rate_limited" ? 429 : 400, { error: r.error === "rate_limited" ? "提交太频繁，请稍后再试" : r.error });
+    const r = feedbackStore.add(publicFeedbackInput(b, ip));
+    if (r.error) return json(res, r.error === "rate_limited" ? 429 : r.error.startsWith("收件箱已满") ? 503 : 400, { error: r.error === "rate_limited" ? "提交太频繁，请稍后再试" : r.error });
     json(res, 200, { ok: true, id: r.item.id });
   }],
   ["GET", "/api/mcp/config", (res) => json(res, 200, { servers: mcpManager.load() })],
@@ -9615,7 +9611,7 @@ ${rows.map((r) => `- [${r.status}${r.closed ? "/已结清" : ""}] ${r.text}\n  �
       agentBeat = createHeartbeat({ notifier, file: path.join(AGENT_DIR, "heartbeat.json"),
         intervalMs: (Number(process.env.YUANSHU_HEARTBEAT_MIN) || 30) * 60_000,
         sources: [
-          () => pendingPromises(WS_ROOT, { now: new Date() }).filter((p) => p.age?.overdue).map((p) => ({ key: `promise:${p.id}`, text: `答应过「${String(p.text).slice(0, 40)}」，已逾期（${p.age.phrase}）` })),
+          () => pendingPromises(WS_ROOT, { now: new Date() }).filter((p) => p.kind !== "fix" && p.age?.overdue).map((p) => ({ key: `promise:${p.id}`, text: `答应过「${String(p.text).slice(0, 40)}」，已逾期（${p.age.phrase}）` })),
           () => confirmRegistry.list().map((c) => ({ key: `confirm:${c.key}`, text: `有一项操作等你确认：${String(c.toolName || c.reason || "").slice(0, 40)}` })),
           async () => { const s = await knowledgeRuntime.admission.status(); return s.state === "held" && s.recoveryRequired ? [{ key: `slot:${s.id}`, text: "后台名额被卡住了，后台任务都在排队。授权中心 → 智能体培养 → 点「核对并申请恢复」。" }] : []; },
         ] });

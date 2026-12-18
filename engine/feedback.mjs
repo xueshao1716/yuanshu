@@ -3,6 +3,7 @@
 // 服务器落盘收件箱 → 开发者（服务器主人）在系统页查看、标记处理。
 // 设计原则：①诊断信息显式征得同意才附带 ②绝不含令牌/密钥 ③追加式存储防覆盖。
 
+import { analyze, describeReport, validateResolution } from "./feedback-analysis.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -16,13 +17,9 @@ const RATE_LIMIT_MS = 12 * 60 * 60 * 1000; // 同 IP 12 小时内最多 N 条（
 const RATE_MAX = 8;
 
 // 2026-10-13 自动分析：错误签名（规范化指纹）+ 粗分类，同机同错合并计数用
-function signatureOf(title, detail) {
-  const s = `${title} ${String(detail || "").slice(0, 200)}`.toLowerCase()
-    .replace(/\d+/g, "n").replace(/0xn|[a-f0-9]{8,}/g, "h")
-    .replace(/\s+/g, " ").trim();
-  return s.slice(0, 80);
-}
 function classifyOf(title, detail) {
+  const automatic = title.match(/^\[自动上报\]\s*(restart|model-fail|crash):/);
+  if (automatic) return automatic[1];
   const s = `${title} ${detail}`.toLowerCase();
   if (/crash|崩溃|打不开|无法启动|起不来|启动即|connection error|403|500|502/.test(s)) return "crash";
   if (/慢|卡|性能|超时|timeout|memory|内存/.test(s)) return "perf";
@@ -39,7 +36,13 @@ export function createFeedbackStore({ wsRoot, version = "", readCrashTail }) {
   const file = () => path.join(dir(), "inbox.json");
 
   function load() {
-    try { return JSON.parse(fs.readFileSync(file(), "utf8")); } catch { return { items: [] }; }
+    try {
+      const box = JSON.parse(fs.readFileSync(file(), "utf8"));
+      if (Array.isArray(box?.items)) return box;
+    } catch (err) {
+      if (err.code === "ENOENT") return { items: [] };
+    }
+    throw new Error("反馈收件箱读取失败，请检查文件权限和内容，原文件已保留");
   }
   function save(box) {
     fs.mkdirSync(dir(), { recursive: true });
@@ -68,15 +71,10 @@ export function createFeedbackStore({ wsRoot, version = "", readCrashTail }) {
     const cleanDetail = String(detail || "").trim().slice(0, MAX_DETAIL);
     if (!cleanTitle) return { error: "标题不能为空" };
     const box = load();
-    if (source === "public" && ip) {
-      const cutoff = Date.now() - RATE_LIMIT_MS;
-      const recent = box.items.filter(x => x.source === "public" && x.ip === ip && x.at >= cutoff).length;
-      if (recent >= RATE_MAX) return { error: "rate_limited" };
-    }
     const item = {
       id: randomUUID(), at: Date.now(), type: cleanType,
       title: cleanTitle, detail: cleanDetail, contact: String(contact || "").slice(0, 200),
-      signature: signatureOf(cleanTitle, cleanDetail), kind: classifyOf(cleanTitle, cleanDetail),
+      kind: classifyOf(cleanTitle, cleanDetail),
       status: "open", env: env || null,
       source, ip: source === "public" ? ip : "",
       replyTo: String(replyTo || "").slice(0, 300),
@@ -87,33 +85,63 @@ export function createFeedbackStore({ wsRoot, version = "", readCrashTail }) {
       replies: [],
       diagnostics: withDiagnostics ? collectDiagnostics() : null,
     };
+    item.signature = describeReport(item).signature;
+    const eventId = typeof env?.eventId === "string" && env.eventId;
+    if (item.installId && (eventId || item.ticketId)) {
+      const existing = box.items.find(x => x.installId === item.installId && x.source === source &&
+        (eventId ? x.env?.eventId === eventId : x.ticketId === item.ticketId) &&
+        describeReport(x).signature === item.signature);
+      if (existing) return {item:existing, duplicate:true};
+    }
+    // 回执丢失时，重试只确认原工单，不占用新的接收名额。
+    if (source === "public" && ip) {
+      const cutoff = Date.now() - RATE_LIMIT_MS;
+      const recent = box.items.filter(x => x.source === "public" && x.ip === ip && x.at >= cutoff).length;
+      if (recent >= RATE_MAX) return { error: "rate_limited" };
+    }
+    if (box.items.length >= MAX_ITEMS) {
+      const archived = box.items.findIndex(x => x.status === "done" || x.status === "wontfix");
+      if (archived < 0) return {error:"收件箱已满，请先处理或归档反馈"};
+      box.items.splice(archived,1);
+    }
     box.items.push(item);
-    box.items = box.items.slice(-MAX_ITEMS);
     save(box);
     return { item };
   }
 
-  function list() { return load().items.slice().reverse(); }
+  function list() { return analyze(load().items).reverse(); }
 
   // 聚合视图：同签名合并（同机同错刷多条只算一案），按最近出现排序
   function summary() {
     const groups = new Map();
-    for (const it of load().items) {
-      const g = groups.get(it.signature) || { signature: it.signature, kind: it.kind, type: it.type, count: 0, firstAt: it.at, lastAt: it.at, sampleId: it.id, title: it.title, status: it.status, sources: new Set() };
+    for (const it of analyze(load().items)) {
+      const g = groups.get(it.signature) || { signature: it.signature, kind: it.kind, type: it.type, count: 0, recurrences:0, firstAt: it.at, lastAt: it.at, sampleId: it.id, title: it.title, status: it.status, sources: new Set() };
+      g.category = it.category;
+      if (it.recurrenceOf) g.recurrences++;
       g.count++; g.lastAt = Math.max(g.lastAt, it.at); g.firstAt = Math.min(g.firstAt, it.at);
       if (it.status === "open") g.status = "open";
       g.sources.add(it.source || "workbench");
       groups.set(it.signature, g);
     }
-    return [...groups.values()].sort((a, b) => b.lastAt - a.lastAt);
+    return [...groups.values()].map(g=>({...g,sources:[...g.sources]})).sort((a, b) => b.lastAt - a.lastAt);
   }
 
-  function mark(id, status) {
+  function mark(id, status, proof) {
     if (!["open", "done", "wontfix"].includes(status)) return { error: "invalid_status" };
     const box = load();
     const it = box.items.find(x => x.id === id);
     if (!it) return { error: "not_found" };
-    it.status = status; it.handledAt = Date.now();
+    if (status === 'done') {
+      const checked = validateResolution(proof);
+      if (checked.error) return checked;
+      it.verification = checked.verification;
+    }
+    if (status === 'open' && typeof proof?.change === 'string') {
+      if (it.status !== 'open') return {error:'该反馈已经归档，请刷新收件箱'};
+      it.proposal = proof.change.trim().slice(0,1000);
+    }
+    if (status === 'open') delete it.verification;
+    it.status = status; it.handledAt = status === 'open' ? null : Date.now();
     save(box);
     return { item: it };
   }
@@ -122,10 +150,15 @@ export function createFeedbackStore({ wsRoot, version = "", readCrashTail }) {
    * 往某条反馈里追加一条回信（原路返回的内容也存一份，保证本地看得到"我说过什么"）。
    * kind: 'triage'（收到时的研判/要对方补什么）| 'resolved'（修好了，请升级验证）
    */
-  function addReply(id, { text = "", kind = "triage", by = "元枢", relayed = false, relayError = "" } = {}) {
+  function addReply(id, { text = "", kind = "triage", proof, by = "元枢", relayed = false, relayError = "" } = {}) {
     const box = load();
     const it = box.items.find((x) => x.id === id);
     if (!it) return { error: "not_found" };
+    if (kind === "resolved") {
+      const checked = validateResolution(proof);
+      if (checked.error) return checked;
+      it.verification = checked.verification;
+    }
     const reply = {
       id: randomUUID(), at: Date.now(), kind: kind === "resolved" ? "resolved" : "triage",
       text: String(text || "").slice(0, 4000), by: String(by || "元枢").slice(0, 60),
@@ -145,5 +178,5 @@ export function createFeedbackStore({ wsRoot, version = "", readCrashTail }) {
     return { id: it.id, threadId: it.threadId || "", replyTo: it.replyTo || "", source: it.source || "" };
   }
 
-  return { add, list, mark, summary, collectDiagnostics, addReply, replyAddress };
+  return { add, list, mark, validateResolution, summary, collectDiagnostics, addReply, replyAddress };
 }

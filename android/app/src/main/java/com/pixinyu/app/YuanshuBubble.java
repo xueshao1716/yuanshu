@@ -12,6 +12,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import org.json.JSONObject;
@@ -23,12 +24,15 @@ import org.json.JSONObject;
  * 可上下左右拖，松手贴最近的左/右边，位置记住。支付/银行/密码类应用里双击不读屏。
  */
 final class YuanshuBubble {
+    private static final int ICON_DP = 36, TARGET_DP = 44;
+    static volatile android.graphics.Bitmap portrait;
     static final String PREF_ON = "bubble", PREF_X = "bubbleX", PREF_Y = "bubbleY";
     private static final int DOUBLE_TAP_MS = 280;
 
     private final YuanshuAccess svc;
     private final Handler main = new Handler(Looper.getMainLooper());
     private View view;
+    private TextView face;
     private WindowManager.LayoutParams lp;
     private GradientDrawable background;
     private boolean active;
@@ -65,7 +69,10 @@ final class YuanshuBubble {
             WindowManager wm = (WindowManager) svc.getSystemService(Context.WINDOW_SERVICE);
             float dp = svc.getResources().getDisplayMetrics().density;
             int screenW = svc.getResources().getDisplayMetrics().widthPixels;
+            FrameLayout target = new FrameLayout(svc);
             TextView b = new TextView(svc);
+            b.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            target.addView(b, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
             b.setTextColor(Color.WHITE);
             b.setTextSize(15);
             b.setGravity(Gravity.CENTER);
@@ -74,7 +81,7 @@ final class YuanshuBubble {
             background = bg;
             b.setBackground(bg);
             b.setElevation(6 * dp);
-            int size = (int) (44 * dp);
+            int size = Math.round(TARGET_DP * dp);
             lp = new WindowManager.LayoutParams(size, size,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
@@ -83,11 +90,11 @@ final class YuanshuBubble {
             lp.x = PhoneControl.prefs(svc).getInt(PREF_X, screenW - size - (int) (6 * dp));
             lp.y = PhoneControl.prefs(svc).getInt(PREF_Y, svc.getResources().getDisplayMetrics().heightPixels / 2);
             int slop = (int) (8 * dp);
-            b.setOnClickListener(v -> {
+            target.setOnClickListener(v -> {
                 if (svc.controlling()) svc.revoke();
                 else if (!active) open(false, null);
             });
-            b.setOnTouchListener(new View.OnTouchListener() {
+            target.setOnTouchListener(new View.OnTouchListener() {
                 float downX, downY; int startX, startY; boolean moved, longFired; long lastUp;
                 final Runnable longPress = () -> { longFired = true; v().performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); open(true, null); };
                 final Runnable singleTap = () -> open(false, null);
@@ -127,8 +134,9 @@ final class YuanshuBubble {
                     return false;
                 }
             });
-            try { wm.addView(b, lp); } catch (Exception ignored) { background = null; return; }
-            view = b;
+            try { wm.addView(target, lp); } catch (Exception ignored) { background = null; return; }
+            view = target;
+            face = b;
             updateAppearance();
     }
 
@@ -139,15 +147,22 @@ final class YuanshuBubble {
             view.setVisibility(View.GONE);
             try { ((WindowManager) svc.getSystemService(Context.WINDOW_SERVICE)).removeViewImmediate(view); } catch (IllegalArgumentException ignored) { }
             view = null;
+            face = null;
             background = null;
     }
 
     private void updateAppearance() {
-        if (!(view instanceof TextView) || background == null) return;
-        TextView b = (TextView) view;
+        if (view == null || face == null || background == null) return;
+        TextView b = face;
         boolean on = active;
-        b.setText(on ? "停" : "语");
-        b.setContentDescription(on ? "元枢正在操作手机，点按停止" : "问小语：点一下提问，长按说话，双击带上当前屏幕");
+        float scale = on ? 1f : (float) ICON_DP / TARGET_DP;
+        b.setScaleX(scale);
+        b.setScaleY(scale);
+        android.graphics.Bitmap icon = portrait;
+        b.setClipToOutline(true);
+        b.setForeground(on ? null : icon == null ? null : new android.graphics.drawable.BitmapDrawable(svc.getResources(), icon));
+        b.setText(on ? "停" : icon == null ? "语" : "");
+        view.setContentDescription(on ? "元枢正在操作手机，点按停止" : "问小语：点一下提问，长按说话，双击带上当前屏幕");
         float dp = svc.getResources().getDisplayMetrics().density;
         background.setColor(on ? Color.rgb(232, 72, 48) : (accent() & 0x00FFFFFF) | 0xE0000000);
         background.setStroke((int) (on ? 3 * dp : 1.5f * dp), Color.WHITE);

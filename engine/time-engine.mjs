@@ -158,12 +158,18 @@ export function createTimeEngine(runner, opts = {}) {
     running.set(t.id, queueId);
     controllers.set(t.id, controller);
     stopRequested.delete(t.id);
+    const reports = tasks.filter(item => item.type === "daily" && item.label === "晚报");
+    const delivered = trigger === "schedule" && t.type === "daily" && t.label === "晚报补发兜底"
+      && reports.length === 1 && reports[0].history.some(row => row.trigger === "schedule"
+        && row.status === "ok" && row.delivery?.status === "sent"
+        && localYmd(new Date(row.startedAt)) === slotDay);
+    const notify = t.notify === true && !delivered;
     let status = "ok", result = "";
     try {
       const runOnce = () => (runner ? runner({ ...t, firedAt: new Date().toISOString(), queueId, trigger, internalRunId: round?.runId || "" }, controller.signal) : null);
       // round.enter 用 AsyncLocalStorage 把这一轮的 id/title 带进工具审计；
       // 没有内部轮次（未注入 rounds 或写盘失败）就跑原来的路径。
-      const out = round ? await round.enter(runOnce) : await runOnce();
+      const out = delivered ? "当天晚报已送达，跳过自动补发。" : round ? await round.enter(runOnce) : await runOnce();
       result = typeof out === "string" ? out : (out?.text ?? out?.result ?? "");
     } catch (e) {
       status = "error";
@@ -180,7 +186,7 @@ export function createTimeEngine(runner, opts = {}) {
       t.runs = (t.runs || 0) + 1;
       recordRun(t, queueId, startedAt, status, result, round?.runId || "", trigger);
       const historyRow = t.history[0];
-      const expectsNotice = !!onTaskFinished && (status === "error" || (status === "ok" && t.notify === true));
+      const expectsNotice = !!onTaskFinished && (status === "error" || (status === "ok" && notify));
       if (expectsNotice) historyRow.delivery = { status: "unconfirmed" };
       if (trigger === "schedule") {
         t.scheduledRun.status = status;
@@ -196,7 +202,7 @@ export function createTimeEngine(runner, opts = {}) {
       if (onTaskFinished && saved) {
         const finish = async () => {
           try {
-            const receipt = await onTaskFinished({ id: t.id, queueId, label: t.label || String(t.prompt || "").slice(0, 60), title: t.title || "", status, result: String(result || "").slice(0, 400), notify: t.notify === true, trigger });
+            const receipt = await onTaskFinished({ id: t.id, queueId, label: t.label || String(t.prompt || "").slice(0, 60), title: t.title || "", status, result: String(result || "").slice(0, 400), notify, trigger });
             if (!expectsNotice || !receipt) return;
             const channel = value => String(value || "skipped").split(":")[0];
             const wechat = channel(receipt.wechat), pushplus = channel(receipt.pushplus);

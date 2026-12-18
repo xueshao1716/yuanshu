@@ -4,7 +4,7 @@ import useSWR from 'swr'
 import {MessagesSquare, Clock4, Wallet, Activity as ActivityIcon, Package,
   Play, Pause, CheckCircle2, AlertTriangle, ArrowRight,
   LayoutDashboard, GitCompare, Users, Database } from 'lucide-react'
-import { api, SessionsApi, TasksApi, StatsApi, WsApi, SubagentApi, EmotionApi, RunApi, type TimeTask } from '../api'
+import { api, SessionsApi, TasksApi, StatsApi, WsApi, SubagentApi, EmotionApi, RunApi, GoalLoopApi, type TimeTask } from '../api'
 import { useApp } from '../store'
 import { useEmotionSummary } from '../lib/useEmotionSummary'
 import PageHeader from '../components/PageHeader'
@@ -22,7 +22,8 @@ import { TeamRunView } from '../components/views/TeamRunView'
 import SessionDb from './SessionDb'
 import BoardWelcome, { BoardShortcuts } from '../components/board/BoardWelcome'
 import BoardFocus from '../components/board/BoardFocus'
-import { chooseResumeSession } from '../lib/board-home-state.mjs'
+import BoardDecision from '../components/board/BoardDecision'
+import { chooseResumeSession, summarizePendingDecisions, uniqueActiveFocusItems, isNewAccountSnapshot } from '../lib/board-home-state.mjs'
 import '../components/board/board-home.css'
 
 // 概览优先呈现会话、真实执行状态和交付；详细记录与用量按需展开。
@@ -140,6 +141,8 @@ export default function Board({ initialView = 'overview' }: { initialView?: Boar
   const { data: dailyData, mutate: refreshDaily } = useSWR('board-daily', () => StatsApi.daily(), { refreshInterval: 120_000, fallbackData: bootFb((d: any) => d.daily), revalidateOnMount: false })
   const { data: saData, error: saError, mutate: refreshSubagent } = useSWR('board-subagent', () => SubagentApi.runs(), { refreshInterval: 20_000, fallbackData: bootFb((d: any) => d.subagent), revalidateOnMount: false })
   const { data: runData, error: runError, mutate: refreshRuns } = useSWR('board-run-overview', () => RunApi.overview(), { refreshInterval: 20_000, fallbackData: bootFb((d: any) => d.overview), revalidateOnMount: false })
+  // 2026-12-18：首页待决定项与目标页共用同一份 goal-loop-history 缓存；目标页选择后 SWR 缓存同步，首页不会继续弹已处理项。
+  const { data: goalData, error: goalError } = useSWR('goal-loop-history', GoalLoopApi.history, { refreshInterval: 60_000, shouldRetryOnError: false })
   const bootIncomplete = !!bootData && ['sessions', 'providers', 'deliveries', 'daily', 'subagent', 'overview'].some(k => !bootData[k] || bootData[k].__error || bootData[k].error)
   useEffect(() => {
     if (!bootError && !bootData) return
@@ -173,6 +176,11 @@ export default function Board({ initialView = 'overview' }: { initialView?: Boar
   }, [sessions, tasks, providers, deliveries, dailyDays, saRunning])
 
   const lastSession = useMemo(() => chooseResumeSession(sessions), [sessions])
+  const focusItems = useMemo(() => uniqueActiveFocusItems({ runs: activeRuns, tasks: stats.running, agents: saRunning }), [activeRuns, stats.running, saRunning])
+  const pendingDecisions = useMemo(() => summarizePendingDecisions(goalData?.goals || []), [goalData])
+  // 新账号只在所有分区都加载成功且确实为空时才收起：任一请求未完成或失败都不能误判成空白账号。
+  const homeReady = !!(sessData && taskData && delivData && runData && saData && Array.isArray(goalData?.goals)) && !sessError && !taskError && !delivError && !runError && !saError && !goalError && !bootError && !bootIncomplete
+  const newAccount = homeReady && isNewAccountSnapshot({ sessions, deliveries, tasks, runs: activeRuns, agents: saRunning, goals: goalData?.goals || [] })
 
   const paused = tasks.filter(t => t.state === 'paused')
   const goChat = () => { location.hash = '#/chat' }
@@ -214,14 +222,15 @@ export default function Board({ initialView = 'overview' }: { initialView?: Boar
         {view === 'sessions' && <SessionDb embedded />}
 
         {view === 'overview' && <>
-        <div className="board-home">
-          <BoardWelcome session={lastSession} loaded={!!sessData} error={sessError || sectionError('sessions', !!sessData)} onContinue={continueLast} onNew={() => { selectSession(null); goChat() }} />
-          <BoardFocus runs={activeRuns} tasks={stats.running} agents={saRunning} deliveries={deliveries}
+        <div className={`board-home${pendingDecisions.first ? ' has-decision' : ''}`}>
+          {pendingDecisions.first && <BoardDecision key={`${pendingDecisions.first.goalId}:${pendingDecisions.first.insight.id}`} decision={pendingDecisions.first} count={pendingDecisions.count} />}
+          <BoardWelcome session={lastSession} loaded={!!sessData} isNewAccount={newAccount} error={sessError || sectionError('sessions', !!sessData)} onContinue={continueLast} onNew={() => { selectSession(null); goChat() }} />
+          <BoardFocus runs={focusItems.runs} tasks={focusItems.tasks} agents={focusItems.agents} deliveries={deliveries}
             runLoaded={!!runData && !!taskData && !!saData} deliveryLoaded={!!delivData}
             runError={runError || taskError || saError || sectionError('overview', !!runData) || sectionError('subagent', !!saData)}
             deliveryError={delivError || sectionError('deliveries', !!delivData)}
             onSession={id => { selectSession(id); goChat() }} onTeam={() => setView('team')} />
-          <BoardShortcuts onTeam={() => setView('team')} />
+          <BoardShortcuts onTeam={() => setView('team')} isNewAccount={newAccount} />
           {/* 2026-10-24：昨夜块（复盘/自动执行/做梦）原先挂在没人引用的 pages/Overview 里，工作台看不到 */}
           <NightStrip />
         </div>

@@ -29,9 +29,11 @@ const JUMP_LIGHT = 10 // 急动判定：明度目标跳变
 export function MoodOrb({ state, size = 20, label }: { state?: any; size?: number; label?: string }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   // target 只在情绪快照变化时更新；渲染循环从 ref 读，避免每帧重建 effect
+  const repaint = useRef<(() => void) | null>(null)
   const targetRef = useRef<MoodVisual>(vadVisual(state))
   useEffect(() => {
     targetRef.current = vadVisual(state)
+    repaint.current?.()
   }, [state])
 
   useEffect(() => {
@@ -172,6 +174,27 @@ export function MoodOrb({ state, size = 20, label }: { state?: any; size?: numbe
         ctx.fill()
       }
 
+      // 双层潮线留出上方高光，窄屏也能辨认。
+      ctx.save()
+      ctx.beginPath()
+      ctx.arc(bx, c, r, 0, Math.PI * 2)
+      ctx.clip()
+      for (const layer of [0, 1]) {
+        const y = c + (layer ? .26 : .02) * r
+        const lift = r * (.32 + .21 * Math.sin(phase + layer * Math.PI))
+        ctx.beginPath()
+        ctx.moveTo(bx - r, y)
+        ctx.bezierCurveTo(bx - r * .25, y - lift, bx + r * .25, y + lift, bx + r, y)
+        ctx.strokeStyle = 'rgba(255,255,255,.8)'
+        ctx.lineWidth = .85 * dpr
+        ctx.stroke()
+        ctx.lineTo(bx + r, c + r)
+        ctx.lineTo(bx - r, c + r)
+        ctx.fillStyle = layer ? 'rgba(13,85,111,.6)' : 'rgba(54,174,184,.56)'
+        ctx.fill()
+      }
+      ctx.restore()
+
       // fresnel 细环：一条干净的边界，不是一圈粗环
       ctx.beginPath()
       ctx.arc(bx, c, r, 0, Math.PI * 2)
@@ -183,7 +206,7 @@ export function MoodOrb({ state, size = 20, label }: { state?: any; size?: numbe
     const frame = (now: number) => {
       if (!alive) return
       if (document.hidden) { raf = 0; return } // 隐藏页签暂停，恢复由 visibilitychange 接管
-      draw(now)
+      if (now - last >= 32) draw(now)
       raf = requestAnimationFrame(frame)
     }
     const onVis = () => {
@@ -193,11 +216,13 @@ export function MoodOrb({ state, size = 20, label }: { state?: any; size?: numbe
     document.addEventListener('visibilitychange', onVis)
 
     if (reduced) {
-      draw(performance.now()) // 静态化：只画一帧（色相/明度仍忠实反映当下情绪）
+      repaint.current = () => { cur = { ...targetRef.current }; draw(performance.now()) }
+      repaint.current()
     } else {
       raf = requestAnimationFrame(frame)
     }
     return () => {
+      repaint.current = null
       alive = false
       cancelAnimationFrame(raf)
       document.removeEventListener('visibilitychange', onVis)

@@ -1037,7 +1037,8 @@ export const SystemApi = {
     api<{ ok?: boolean; reply?: { id: string; at: number; kind: string; text: string; relayed: boolean }; relay?: { ok: boolean; error?: string } }>(
       `/api/feedback/${encodeURIComponent(id)}/reply`, { method: 'POST', body },
     ),
-  feedbackMark: (id: string, status: 'done' | 'wontfix') => api<{ ok?: boolean }>(`/api/feedback/${encodeURIComponent(id)}`, { method: 'PATCH', body: { status } }),
+  feedbackMark: (id: string, status: 'open' | 'done' | 'wontfix', proof?: {change:string; verify?:string}) =>
+    api<{ ok?: boolean }>(`/api/feedback/${encodeURIComponent(id)}`, { method: 'PATCH', body: { status, ...proof } }),
   // 2026-10-25：今日建议（自己找活）
   ideas: () => api<{ generatedAt: number; items: { id: string; text: string; reason: string; score: number; kind: string }[] }>('/api/ideas'),
   acceptIdea: (id: string) => api<{ ok: boolean; error?: string; steps?: string[] }>('/api/ideas/accept', { method: 'POST', body: { id } }),

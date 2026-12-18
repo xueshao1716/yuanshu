@@ -1,5 +1,6 @@
 import useSWR from 'swr'
 import { useState } from 'react'
+import FeedbackCard from '../soul/FeedbackCard'
 import { api } from '../api'
 import { PatchLink } from '../soul/usePatches'
 import PageHeader from '../components/PageHeader'
@@ -22,7 +23,6 @@ type Claim = { id: string; task: string; agent: string; scope: string[]; state: 
 type Msg = { id: string; at: number; from: string; to: string; kind: string; text: string }
 type Failure = { id: string; at: number; agent: string; area: string; attempt: string; why: string; source: string; files: string[] }
 type Job = { id: string; kind: string; title: string; status: string; queuedAt?: number; startedAt?: number; finishedAt?: number; durationMs?: number; resultPreview?: string; error?: string }
-type Feedback = { id: string; at: number; type: string; title: string; detail: string; status: string; contact?: string }
 type Evo = { id: string; kind?: string; analysis?: string; traces?: number; target?: { type?: string; name?: string }; createdAt?: number }
 
 const time = (ms: number) => (ms ? new Date(ms).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—')
@@ -57,15 +57,6 @@ const chip: React.CSSProperties = {
   border: '1px solid var(--pi-border-soft, #bfc4cb)', background: 'var(--pi-surface)', color: 'var(--pi-text)', fontSize: 12.5,
 }
 
-/** 收件箱归类：真实反馈 / 系统告警 / 自动上捞。 */
-function feedbackGroup(f: { title?: string; type?: string }): 'human' | 'alert' | 'harvest' {
-  const t = String(f?.title || "");
-  if (/自动上报|自动上捞/.test(t)) return "harvest";   // 真实前缀是「[自动上报]」；两种写法都认
-  if (/watchdog|crash|restart|重启|崩溃|内存|磁盘|泄漏|leak|OOM|error rate|失败率/i.test(t)) return "alert";
-  return "human";
-}
-
-const GROUP_LABEL: Record<string, string> = { human: '人工反馈', alert: '系统告警', harvest: '自动上报' };
 export default function Gateway() {
   const inb = useSWR('gateway-in', () => api<{ ok: boolean; items: InEvent[] }>('/api/inbound/events?limit=20'), { refreshInterval: 15000 })
   const out = useSWR('gateway-out', () => api<{ ok: boolean; items: Delivery[] }>('/api/outbound/deliveries?limit=20'), { refreshInterval: 15000 })
@@ -75,7 +66,6 @@ export default function Gateway() {
   const jobs = useSWR('gateway-jobs', () => api<{ running?: number; queued?: number; concurrency?: number; jobs?: Job[] }>('/api/jobs'), { refreshInterval: 5000 })
   const fps = useSWR('gateway-fingerprints', () => api<{ models?: { provider: string; requested: string; served: string; changes?: number }[]; history?: { requested: string; from: string; to: string; at: number }[]; line?: string }>('/api/model/fingerprints'), { refreshInterval: 60000 })
   const evo = useSWR('gateway-evo', () => api<{ proposals: Evo[] }>('/api/evolution/proposals'), { refreshInterval: 30000 })
-  const fb = useSWR('gateway-feedback', () => api<{ items: Feedback[] }>('/api/feedback'), { refreshInterval: 30000 })
   const ro = useSWR('guard-readonly', () => api<{ ok: boolean; on: boolean; source?: string }>('/api/guard/readonly'), { refreshInterval: 30000 })
   const mbox = useSWR('gateway-msg', () => api<{ ok: boolean; inbox: Msg[]; recent: Msg[] }>('/api/agent/msg?for=小语&unread=0&limit=12'), { refreshInterval: 15000 })
 
@@ -89,20 +79,11 @@ export default function Gateway() {
   const [msgTo, setMsgTo] = useState('')
   const [msgHint, setMsgHint] = useState('')
   const [roHint, setRoHint] = useState('')
-  // 收件箱分组：默认只展开人工反馈（自动上捞会把真东西淹了）
-  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({ human: true })
 
   const readonlyOn = ro.data?.on === true
   const jobList = (jobs.data?.jobs || [])
   const runningJobs = jobList.filter((j) => j.status === "running" || j.status === "queued")
   const recentJobs = jobList.filter((j) => j.status !== "running" && j.status !== "queued").slice(0, 3)
-  const feedback = fb.data?.items || []
-  const openFeedback = feedback.filter((f) => f.status === "open")
-  const groupedFeedback = (() => {
-    const g: Record<string, Feedback[]> = { human: [], alert: [], harvest: [] }
-    for (const f of openFeedback) g[feedbackGroup(f)].push(f)
-    return g
-  })()
   const rollbackPolicyTo = async (id: string) => {
     setPolicyMsg('')
     const out: any = await api('/api/policy/rollback', { method: 'POST', body: { id } }).catch((e: any) => ({ ok: false, error: e?.message }))
@@ -237,10 +218,6 @@ export default function Gateway() {
       setEvoMsg(`没成功：${e?.message || '接口报错'}`)
     }
     void evo.mutate()
-  }
-  const markFeedback = async (id: string, status: 'done' | 'wontfix') => {
-    await api(`/api/feedback/${encodeURIComponent(id)}`, { method: 'PATCH', body: { status } }).catch(() => null)
-    void fb.mutate()
   }
   const events = inb.data?.items || []
   const deliveries = out.data?.items || []
@@ -528,50 +505,9 @@ export default function Gateway() {
         ) : <p className="text-xs text-pi-dim2">还没有提案。</p>}
               {evoMsg && <p className="text-[11px] text-pi-dim2">{evoMsg}</p>}
       </section>
-      {/* 收件箱：反馈与建议 */}
       <section className="panel space-y-3">
-        <SectionHeader title="收件箱" description="反馈与建议：人工提的，加上系统自己上报的告警和收获。" actions={<span className="text-xs text-pi-dim2">待处理 {openFeedback.length} · 全部 {feedback.length}</span>} />
-        {openFeedback.length ? (
-          <div className="space-y-3">
-            {groupedFeedback.human.length === 0 ? (
-              <p className="text-[12px] text-pi-dim2">人工反馈：没有待处理的（下面都是系统自己上报的）。</p>
-            ) : null}
-            {(["human", "alert", "harvest"] as const).map((g) => {
-              const rows = groupedFeedback[g]
-              if (!rows.length) return null
-              const open = !!expandedGroups[g]
-              return (
-                <div key={g}>
-                  <button
-                    type="button"
-                    className="flex w-full items-center justify-between rounded-lg px-1 py-1 text-left"
-                    onClick={() => setExpandedGroups((prev) => ({ ...prev, [g]: !prev[g] }))}
-                  >
-                    <span className="text-[12.5px] font-medium text-pi-text">
-                      {GROUP_LABEL[g]} <span className="font-normal text-pi-dim2">{rows.length}</span>
-                    </span>
-                    <span className="text-xs text-pi-dim2">{open ? "收起" : "展开"}</span>
-                  </button>
-                  {open ? (
-                    <ul className="mt-1 space-y-2">
-                      {rows.slice(0, 8).map((f) => (
-                        <li key={f.id} className="text-[12.5px] leading-relaxed">
-                          <span className="text-pi-dim2">{time(f.at)} · {f.type === "bug" ? "问题" : "建议"}</span>
-                          <div className="text-pi-text">{f.title}</div>
-                          {f.detail ? <div className="text-pi-dim2">{String(f.detail).slice(0, 120)}</div> : null}
-                          <div className="flex gap-2 mt-1.5">
-                            <button type="button" style={{ ...pill(), minHeight: 24, fontSize: 11 }} onClick={() => void markFeedback(f.id, "done")}>已处理</button>
-                            <button type="button" style={{ ...pill(), minHeight: 24, fontSize: 11 }} onClick={() => void markFeedback(f.id, "wontfix")}>不修</button>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
-                </div>
-              )
-            })}
-          </div>
-        ) : <p className="text-xs text-pi-dim2">{feedback.length ? "待处理的都清了。" : "还没有反馈进来。"}</p>}
+        <SectionHeader title="产品质量中心" />
+        <FeedbackCard />
       </section>
       <section className="panel space-y-3">
         <SectionHeader title="走过的弯路" description="记下来，下次不再踩。补丁被门禁拦下时会自动记一条。" />

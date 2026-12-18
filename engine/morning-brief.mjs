@@ -5,7 +5,7 @@
 // 所以零成本、可重复、不会被模型编造。
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadPromises } from './promises.mjs';
+import { loadPromises, openPromises } from './promises.mjs';
 import { sealedSummary } from './sealed-window.mjs';
 
 export const BRIEF_DIR = '记忆/运行时';
@@ -49,7 +49,7 @@ export function duePromises(wsRoot, { now = new Date() } = {}) {
   let list = [];
   try { list = loadPromises(wsRoot) || [] } catch { return { pending: 0, overdue: [], recent: [] } }
   // 账本用 status 表达状态：pending 才算"还欠着"，expired/dropped/kept 都是已处置
-  const open = list.filter((p) => String(p?.status || '') === 'pending');
+  const open = openPromises(list);
   const overdue = open.filter((p) => {
     const due = Date.parse(p?.due || p?.dueAt || p?.deadline || '');
     return Number.isFinite(due) && due < now.getTime();

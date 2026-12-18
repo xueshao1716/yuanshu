@@ -25,7 +25,7 @@ function readInbox(wsRoot) {
 export function feedbackJob({ wsRoot, now = Date.now(), overdueMs = REPLY_OVERDUE_MS } = {}) {
   const items = readInbox(wsRoot);
   const open = items.filter((i) => i.status === "open");
-  const silent = open.filter((i) => !Array.isArray(i.replies) || i.replies.length === 0);
+  const silent = open.filter((i) => i.source !== "local" && !i.replies?.length);
   const oldest = (list) => list.reduce((min, i) => (min === null || i.at < min ? i.at : min), null);
   const oldestSilent = oldest(silent);
 
@@ -47,7 +47,7 @@ export function feedbackJob({ wsRoot, now = Date.now(), overdueMs = REPLY_OVERDU
   return {
     id: "feedback:inbox",
     kind: "feedback",
-    label: "反馈收件箱（外部报回来的）",
+    label: "产品质量中心",
     state,
     step,
     startedAt: oldest(items) || null,

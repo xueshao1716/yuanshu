@@ -4,24 +4,21 @@ import { readPreference, savePreference, useWidgetMotion } from './xiaoyu/useWid
 import { useWidgetStatus } from './xiaoyu/useWidgetStatus'
 import type { useCompanion } from './xiaoyu/useCompanion'
 import { ACTION_LABELS } from './xiaoyu/companion-state.mjs'
-import { panelPosition } from './xiaoyu/widget-state.mjs'
+import { panelPosition, widgetSize } from './xiaoyu/widget-state.mjs'
 import { PortraitState } from './xiaoyu/PortraitState'
 import { WidgetPanel } from './xiaoyu/WidgetPanel'
 import './xiaoyu/widget.css'
 import './xiaoyu/portrait.css'
 
-export default function XiaoyuWidget({ companion, hidden, setHidden, skin, chooseSkin }: {
-  companion: ReturnType<typeof useCompanion>; hidden: boolean; setHidden: (hidden: boolean) => void
-  skin: string; chooseSkin: (skin: string) => void
+export default function XiaoyuWidget({ companion, hide, skin }: {
+  companion: ReturnType<typeof useCompanion>; hide: () => void; skin: string
 }) {
   const [open, setOpen] = useState(false)
   const [large, setLarge] = useState(() => readPreference('yuanshu_companion_large') === 'true')
   const root = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   const status = useWidgetStatus()
-  // The first argument remains the always-on motion controller (same contract as useWidgetMotion(true)); hidden switches
-  // it into the compact floating bounds without creating a second controller.
-  const motion = useWidgetMotion(true, hidden)
+  const motion = useWidgetMotion(true, false, large)
   useEffect(() => {
     if (!open) return
     const outside = (e: PointerEvent) => { if (!root.current?.contains(e.target as Node)) setOpen(false) }
@@ -31,15 +28,8 @@ export default function XiaoyuWidget({ companion, hidden, setHidden, skin, choos
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape) }
   }, [open])
   const close = () => { setOpen(false); button.current?.focus() }
-  const hide = () => { setHidden(true); setOpen(false) }
   const resize = () => setLarge(v => { savePreference('yuanshu_companion_large', String(!v)); return !v })
-  if (hidden) return createPortal(<button ref={button} type="button" className="companion-restore" style={{ left: motion.position.x, top: motion.position.y }}
-    data-dragged={motion.dragged} data-reduced-motion={motion.reduced} aria-label="显示真人公仔" title="显示陪伴面板 · 拖动调整位置"
-    onClick={e => { if (motion.consumeDrag() && e.detail !== 0) return; setHidden(false) }} {...motion.handlers}>
-    <PortraitState action={companion.action} emotion={companion.emotion} compact skin={skin} />
-    <span className="companion-restore-label">显示陪伴</span>
-  </button>, document.body)
-  return createPortal(<div ref={root} className="xiaoyu-companion" style={{ left: motion.position.x, top: motion.position.y }}
+  return createPortal(<div ref={root} className="xiaoyu-companion" style={{ ...widgetSize(motion.view, large), left: motion.position.x, top: motion.position.y }}
     data-reduced-motion={motion.reduced} data-large={large}>
     <button ref={button} type="button" className="xiaoyu-widget" data-skin={skin} data-dragged={motion.dragged}
       aria-label={`${status.name} · ${companion.facts?.known ? ACTION_LABELS[companion.action] : '状态待同步'} · 打开陪伴面板`}
@@ -49,8 +39,8 @@ export default function XiaoyuWidget({ companion, hidden, setHidden, skin, choos
       <span className="xiaoyu-name">{companion.pending ? '正在回应…' : companion.facts?.known ? ACTION_LABELS[companion.action] : '状态待同步'}</span>
     </button>
     {!open && !companion.dnd && companion.decision?.shouldInterrupt && companion.decision.utterance &&
-      <aside className="companion-bubble" style={panelPosition(motion.position, motion.view, 200)} aria-live="polite"><p>{companion.decision.utterance}</p>
+      <aside className="companion-bubble" style={panelPosition(motion.position, motion.view, 200, large)} aria-live="polite"><p>{companion.decision.utterance}</p>
         <button type="button" onClick={companion.dismiss} aria-label="关闭互动气泡">关闭</button></aside>}
-    {open && <WidgetPanel motion={motion} status={status} companion={companion} close={close} hide={hide} resize={resize} large={large} skin={skin} chooseSkin={chooseSkin} />}
+    {open && <WidgetPanel motion={motion} status={status} companion={companion} close={close} hide={hide} resize={resize} large={large} skin={skin} />}
   </div>, document.body)
 }

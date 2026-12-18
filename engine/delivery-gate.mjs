@@ -42,6 +42,46 @@ export function dedupePaths(files = []) {
   return out;
 }
 
+function commandOf(preview) {
+  const token = preview.match(/"command"\s*:\s*("(?:\\.|[^"\\])*")/)?.[1];
+  try { return token ? JSON.parse(token).trim() : ""; } catch { return ""; }
+}
+
+function isVerification(tool, command, output) {
+  if (!["bash","pwsh","run_code"].includes(tool)) return false;
+  if (/^(?:rg|grep|echo|cat|type|Get-Content|Select-String|Write-Output)\s/i.test(command)) return false;
+  return VERIFY_CMD.test(command) || VERIFY_OUTPUT.test(output);
+}
+
+// 只对完整的定向命令缩小范围。相对路径之间不能仅凭同名互相覆盖。
+function covers(command, file) {
+  const match = command.match(/^node\s+--(check|test)(?:\s+(.*))?$/i);
+  if (!match) return true;
+  const norm = s => path.posix.normalize(s.replace(/\\/g, "/"));
+  const source = norm(file);
+  const targets = (match[2]?.match(/"[^"]*"|'[^']*'|\S+/g) || [])
+    .filter(s => !s.startsWith("-")).map(s => norm(s.replace(/^['"]|['"]$/g,"")));
+  if (!targets.length) return match[1] === "test";
+  return targets.some(target => {
+    if (target === source) return true;
+    const absolute = s => /^(?:[a-z]:)?\//i.test(s);
+    if (absolute(target) !== absolute(source) &&
+        (absolute(target) ? target.endsWith("/"+source) : source.endsWith("/"+target))) return true;
+    if (match[1] !== "test" || !/\.(test|spec)\.[cm]?[jt]sx?$/.test(target)) return false;
+    return path.posix.basename(target).replace(/\.(test|spec)\.[^.]+$/, "") === path.posix.parse(source).name;
+  });
+}
+
+function noMatches(f) {
+  return ["bash","pwsh"].includes(f.tool) && /^(?:rg|grep)\s+[^;&|<>\r\n$\x60]+$/.test(f.command) &&
+    /^\s*(?:(?:\(无输出\)\s*)?\[退出码 1\]|(?:command exited with code|exit(?: code)?) 1)\s*$/i.test(f.error || f.output)
+    && (!f.output || f.output === f.error || !f.error);
+}
+
+function unresolved(item, checks) {
+  return !item.retryKey || !checks.some(v => v.ok && v.at > item.at && v.retryKey === item.retryKey);
+}
+
 /** 审计行 → {changes, verifications, failures}。 */
 export function extractEvidence(rows = []) {
   const changes = new Map();   // file -> lastAt
@@ -65,11 +105,14 @@ export function extractEvidence(rows = []) {
       continue;
     }
     if (row?.phase !== "after") continue;
-    const before = (hash ? pending.get(hash) : null) || { tool, preview: lastByTool.get(tool) || "" };
-    const preview = String(before?.preview || row?.argsPreview || "");
-    const command = preview.match(/"command"\s*:\s*"([^"]*)"/)?.[1] || "";
+    const before = hash ? pending.get(hash) : null;
+    const preview = String(before?.preview || row.argsPreview || (!hash && lastByTool.get(tool)) || "");
+    const command = commandOf(preview);
+    const retryKey = command && isVerification(tool, command, "")
+      ? JSON.stringify([row.runId, row.session, tool, hash, command]) : "";
     if (row.ok === false) failures.push({
       at,
+      retryKey,
       tool: String(before?.tool || tool || ""),
       error: String(row.error || "").slice(0, 160),
       // 2026-11-08：RED 要说清"卡在哪条命令、报了什么"，所以把命令与输出摘要一起留下。
@@ -77,8 +120,8 @@ export function extractEvidence(rows = []) {
       output: String(row.resultPreview || row.error || "").slice(0, 240),
     });
     const output = String(row?.resultPreview || "");
-    const looksLikeVerify = VERIFY_CMD.test(command) || VERIFY_OUTPUT.test(output);
-    if (looksLikeVerify) verifications.push({ at, command: (command || output).slice(0, 120), ok: row.ok !== false, viaOutput: !VERIFY_CMD.test(command) });
+    const looksLikeVerify = isVerification(tool, command, output);
+    if (looksLikeVerify) verifications.push({ at, retryKey, command: command || output.slice(0, 120), ok: row.ok !== false, viaOutput: !VERIFY_CMD.test(command) });
   }
   return { changes, verifications, failures };
 }
@@ -123,13 +166,14 @@ export function judgeDelivery({ rows = [], changedFiles = [], blockers = [], ver
   const covered = [];
   const uncovered = [];
   for (const [file, changedAt] of changes) {
-    const ok = verifications.some((v) => v.ok && v.at > changedAt);
+    const ok = verifications.some((v) => v.ok && v.at > changedAt && covers(v.command, file));
     if (ok || (declareCounts && declared.has(file))) covered.push(file);
     else uncovered.push(file);
   }
 
-  const failedChecks = failures.filter((f) => f.tool === "bash" || f.tool === "run_code");
-  const failingVerify = verifications.filter((v) => !v.ok);
+  const failedChecks = failures.filter(f => ["bash","pwsh","run_code"].includes(f.tool)
+    && !noMatches(f) && unresolved(f, verifications));
+  const failingVerify = verifications.filter(v => !v.ok && unresolved(v, verifications));
   const uncoveredList = dedupePaths(uncovered);
   const structured = summarizeFailures({ failedChecks, uncovered: uncoveredList });
   const reasons = [];
@@ -191,9 +235,9 @@ export function describeVerdict(result) {
 }
 
 /** 最近一次判定（按 runId 过滤），供接口用。 */
-export function judgeRun({ rows = [], runId = "", changedFiles = [], verified = [] } = {}) {
+export function judgeRun({ rows = [], runId = "", changedFiles = [], verified = [], blockers = [], strictness = "normal" } = {}) {
   const scoped = runId ? rows.filter((r) => String(r.runId || "") === String(runId)) : rows;
-  return judgeDelivery({ rows: scoped, changedFiles, verified });
+  return judgeDelivery({ rows: scoped, changedFiles, verified, blockers, strictness });
 }
 
 // Completion uses successful tool receipts, not model prose or a declaration
@@ -201,9 +245,8 @@ export function judgeRun({ rows = [], runId = "", changedFiles = [], verified = 
 export function checkAuditedRunCompletion(rows, runId) {
   if (!runId) return { complete: true };
   const pending = new Map();
-  let latestWrite = -1;
-  let latestCheck = -1;
-  let checked = false;
+  const writes = new Map();
+  const checks = [];
   for (const [i, row] of rows.entries()) {
     if (row?.runId !== runId) continue;
     const key = `${row.tool}:${row.argsHash || ''}`;
@@ -214,12 +257,15 @@ export function checkAuditedRunCompletion(rows, runId) {
     if (row.phase !== 'after') continue;
     const before = pending.get(key);
     pending.delete(key);
-    if (CHANGE_TOOLS.has(row.tool) && row.ok === true) latestWrite = i;
-    const isShell = ['bash', 'pwsh', 'run_code'].includes(row.tool);
-    const isCheck = row.tool === 'verify_check' || (isShell && VERIFY_CMD.test(String(before?.argsPreview || '')));
-    if (isCheck) { latestCheck = i; checked = row.ok === true; }
+    if (CHANGE_TOOLS.has(row.tool) && row.ok === true) writes.set(pathOfRow(before || row), i);
+    const command = commandOf(String(before?.argsPreview || row.argsPreview || ""));
+    if (row.tool === 'verify_check' || isVerification(row.tool,command,row.resultPreview || "")) {
+      checks.push({ at:i, command, retryKey:JSON.stringify([key,command]), ok:row.ok === true });
+    }
   }
-  return latestWrite < 0 || (latestCheck > latestWrite && checked)
+  const complete = [...writes].every(([file, at]) => checks.some(v => v.ok && v.at > at && covers(v.command,file)))
+    && !checks.some(v => !v.ok && unresolved(v,checks));
+  return !writes.size || complete
     ? { complete: true }
     : { complete: false, message: '检测到文件改动，但最后一次改动后没有通过的验证。任务尚未完成。' };
 }

@@ -69,7 +69,7 @@ export default function PhoneControlPanel() {
             <input type="checkbox" className="mt-1" checked={!!native.bubble} onChange={e => { bridge()?.setBubble?.(e.target.checked); setTimeout(refresh, 300) }} />
             <span className="space-y-1">
               <span className="block text-pi-text">问小语悬浮球{native.bubble && !native.accessibility && <span className="text-pi-danger">（要先在无障碍设置里启用元枢）</span>}</span>
-              <span className="block text-pi-dim">轻点提问，长按说话，双击带上屏幕文字。拖动可换边，支付和银行应用不读屏。</span>
+              <span className="block text-pi-dim">切到后台时显示，返回元枢自动收起。轻点提问，长按说话，双击带上屏幕文字。</span>
             </span>
           </label>}
           {bridge()?.setMoneyOnly && <label className="flex items-start gap-3 text-sm min-h-11">

@@ -14,7 +14,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { keepRepoFile, BUILD_INFO } from '../engine/install-update.mjs';
+import { installerFiles, assertRuntimeFiles, BUILD_INFO, writeBuildInfo } from '../engine/install-update.mjs';
 
 if (process.platform !== 'linux') { console.error('请在 Linux（含 WSL）里运行：原生依赖按当前平台安装。'); process.exit(1); }
 
@@ -116,7 +116,7 @@ const STEPS = {
     const dst = path.join(STAGE, 'app');
     rm(dst); mk(dst);
     const gitList = (a) => execFileSync('git', ['-c', 'safe.directory=*', '-c', 'core.quotepath=off', 'ls-files', '-z', ...a], { cwd: REPO, encoding: 'utf8', maxBuffer: 64 << 20 }).split('\0').filter(Boolean);
-    const files = [...new Set([...gitList([]), ...gitList(['--others', '--exclude-standard', '--', 'frontend/dist'])])].filter(keepRepoFile);
+    const files = installerFiles(gitList, REPO);
     let n = 0;
     for (const f of files) {
       const s = path.join(REPO, f);
@@ -127,10 +127,12 @@ const STEPS = {
     }
     log('源码文件', n);
     assertFrontendVersion(dst);
+    assertRuntimeFiles(dst);
     const git = (a) => execFileSync('git', ['-c', 'safe.directory=*', ...a], { cwd: REPO, encoding: 'utf8' }).trim();
     const commit = git(['rev-parse', 'HEAD']);
     if (git(['status', '--porcelain', '--untracked-files=no'])) log('⚠ 工作区有未提交改动，包里的文件可能与提交', commit.slice(0, 7), '不一致');
-    fs.writeFileSync(path.join(dst, BUILD_INFO), JSON.stringify({ commit, builtAt: new Date().toISOString() }, null, 2));
+    const stamp = writeBuildInfo(dst, commit);
+    if (!stamp.ok) throw new Error('写入安装构建标记失败 ' + stamp.reason);
     fs.writeFileSync(path.join(CACHE, 'app-manifest.json'), JSON.stringify(files));
     if (!fs.existsSync(NODE_BIN)) throw new Error('先跑 node 步骤');
     const env = { ...process.env, PATH: `${path.dirname(NODE_BIN)}:${process.env.PATH}` };
@@ -182,6 +184,7 @@ function pack() {
   };
   scan('');
   if (stray) log('清理非源码文件', stray);
+  assertRuntimeFiles(appDir);
   if (!fs.existsSync(path.join(appDir, BUILD_INFO))) throw new Error(`stage/app 缺 ${BUILD_INFO}，先 --force=app`);
   fs.chmodSync(path.join(STAGE, 'install.sh'), 0o755);
   fs.chmodSync(path.join(STAGE, 'uninstall.sh'), 0o755);

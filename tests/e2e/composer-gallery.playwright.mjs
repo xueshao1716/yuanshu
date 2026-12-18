@@ -49,7 +49,7 @@ for (const width of [1440, 390]) {
     await input.dispatchEvent('keydown', { key: 'Enter', code: 'Enter', isComposing: true, keyCode: 229 });
     assert.equal(await input.inputValue(), '/', 'confirming IME must not create a session or erase draft');
   });
-  test(`all four portrait galleries agree across widget, panel and tide at ${width}`, async t => {
+  test(`all portrait galleries agree across widget, panel and tide at ${width}`, async t => {
     const { page, errors } = await setup(t, width);
     const widget = page.locator('.xiaoyu-widget');
     for (const gallery of GALLERIES) {

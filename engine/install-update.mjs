@@ -26,6 +26,24 @@ export function keepRepoFile(f) {
   return true;
 }
 
+// 尚未提交的运行时依赖按明确清单补齐，避免把 engine 内的本地草稿一起分发。
+const runtimeModules = [
+  'telemetry', 'feedback', 'feedback-analysis', 'feedback-intake', 'crash-event', 'crash-report-spec',
+  'feedback-ticket', 'atomic-io', 'install-update', 'companion-gallery', 'portrait-presets',
+].map(name => 'engine/' + name + '.mjs');
+
+export function assertRuntimeFiles(root) {
+  for (const file of runtimeModules) {
+    if (!fs.existsSync(path.join(root, file))) throw new Error('安装目录缺少运行模块 ' + file);
+  }
+}
+
+export function installerFiles(gitList, root) {
+  assertRuntimeFiles(root);
+  const dist = gitList(['--others', '--exclude-standard', '--', 'frontend/dist']);
+  return [...new Set([...gitList([]), ...dist, ...runtimeModules])].filter(keepRepoFile);
+}
+
 export function sparsePatterns() {
   const dirs = EXCLUDE_PREFIX.map((p) => (p.endsWith('/') ? `!/${p}` : `!/${p}*/`));
   return ['/*', ...dirs, ...EXCLUDE_ROOT_GLOBS.map((g) => `!/${g}`), '!/frontend/', '/frontend/dist/'].join('\n') + '\n';
@@ -42,7 +60,9 @@ export function writeBuildInfo(root, commit, at = new Date()) {
   const sha = String(commit || "").trim();
   if (!/^[0-9a-f]{40}$/.test(sha)) return { ok: false, reason: "bad_commit" };
   try {
-    fs.writeFileSync(path.join(root, BUILD_INFO), JSON.stringify({ commit: sha, builtAt: at.toISOString() }, null, 2), "utf8");
+    const versionFile = path.join(root, "version.json");
+    const version = fs.existsSync(versionFile) ? JSON.parse(fs.readFileSync(versionFile, "utf8")).version : undefined;
+    fs.writeFileSync(path.join(root, BUILD_INFO), JSON.stringify({ commit: sha, version, builtAt: at.toISOString() }, null, 2), "utf8");
     return { ok: true, commit: sha };
   } catch (e) { return { ok: false, reason: String(e?.message || e).slice(0, 80) }; }
 }

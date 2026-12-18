@@ -729,7 +729,7 @@ export function createWechatBridge({
         running: !!loop && !stopping,
         friends: Object.keys(sessions).length,
         login: { state: login.state, qrUrl: login.qrUrl, message: login.message },
-        stats: { ...stats },
+        stats: { ...stats, inflight: inflight.size },
     // 2026-10-28：熔断状态（面板/排查用）
     circuit: (() => { try { return sendCircuit.snapshot() } catch { return null } })(),
         // 2026-10-27：把「已登录但没反应」这种状态说清楚

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWriteJson } from './atomic-io.mjs';
+import { createGallery } from './companion-gallery.mjs';
 export function createCompanionStore({ root, now = Date.now }) {
   const file = path.join(root, '.yuanshu', 'companion.json');
   const load = () => {
@@ -9,6 +10,7 @@ export function createCompanionStore({ root, now = Date.now }) {
   };
   const prune = data => (Array.isArray(data.history) ? data.history : []).filter(item => item.at >= now() - 7 * 86400000).slice(-1000);
   return {
+    gallery: createGallery(root),
     preferences(patch) {
       const data = load();
       if (patch) {

@@ -7,15 +7,11 @@ export const SKINS = [
   { id: 'wardrobe-collar', label: '轻熟镂空', detail: '柔和光线 · 轻熟风' },
   { id: 'wardrobe-openai', label: '冷调人像', detail: '冷调棚拍 · 正式感' },
 ];
-export const GALLERIES = [
-  { id: 'portrait-gpt', label: '小语·日常组（新）', detail: '四状态同角色：静候 / 工作 / 阅读 / 休息' },
-  { id: 'portrait-studio', label: '冷调棚拍', detail: '柔和紫调 · 半身特写' },
-  { id: 'portrait', label: '元枢状态组', detail: '原有状态立绘 · 随任务与情绪切换' },
-  { id: 'portrait-life', label: '小语自绘组', detail: '真人学院制服 · 小语自选的六种状态（默认）' },
-  { id: 'portrait-uniform', label: '黑色制服组', detail: '黑色 JK / 学院制服 · 六种动作状态' },
-  { id: 'portrait-daily', label: '日常生活组', detail: '上一套日常服装 · 六种生活姿态' },
-  { id: 'portrait-v2', label: '小语·新形象（齐耳短发）', detail: '按人格定义重画 · 六种状态' },
-];
+import { GALLERIES, OFFICIAL, POSES } from '../../../../engine/portrait-presets.mjs';
+export { GALLERIES, OFFICIAL, POSES };
+export function galleryImage(id, images, action = 'neutral') {
+  return images?.[action] || images?.neutral || imageForSkin(id, action);
+}
 const SKIN_IMAGES = {
   'wardrobe-jk': '/assets/portraits/yuanshu-wardrobe-jk-v1.png',
   'wardrobe-skirt': '/assets/portraits/yuanshu-wardrobe-skirt-v1.png',
@@ -98,6 +94,14 @@ export function imageForSkin(skin, action = 'neutral') {
   // the gallery migration above.
   if (SKIN_IMAGES[skin]) return SKIN_IMAGES[skin];
   const normalized = normalizeSkin(skin);
+  if (normalized === 'portrait-salt') {
+    const pose = ['working', 'reading', 'resting', 'responding', 'daydreaming', 'wave', 'stretch', 'lookaround'].includes(action) ? action : 'listening';
+    return `/assets/portraits/yuanshu-salt-${pose}-v1.webp`;
+  }
+  if (normalized === 'portrait-tide') {
+    const pose = ['working', 'reading', 'resting', 'responding', 'daydreaming'].includes(action) ? action : 'listening';
+    return `/assets/portraits/yuanshu-tide-${pose}.webp`;
+  }
   if (normalized === 'portrait-studio') return STUDIO_IMAGES[action] || STUDIO_IMAGES.neutral;
   if (normalized === 'portrait-gpt') return GPT_STATE_IMAGES[action] || GPT_STATE_IMAGES.neutral;
   if (normalized === 'portrait-life') return AUTHOR_STATE_IMAGES[action] || AUTHOR_STATE_IMAGES.neutral;
@@ -106,10 +110,18 @@ export function imageForSkin(skin, action = 'neutral') {
   if (normalized === 'portrait-v2') return V2_STATE_IMAGES[action] || V2_STATE_IMAGES.neutral;
   return portraitFor(action).src;
 }
-export function clampPosition(point, viewport) {
+export function widgetSize(viewport, large = false) {
+  const mobile = viewport.width <= 600 || (viewport.width <= 960 && viewport.height <= 500);
+  const width = mobile ? (large ? 100 : 72) : (large ? 192 : 132);
+  const height = mobile ? (large ? 120 : 84) : (large ? 236 : 164);
+  return { width: Math.max(0, Math.min(width, viewport.width - 24)), height: Math.max(0, Math.min(height, viewport.height - (mobile ? 116 : 40))) };
+}
+export function clampPosition(point, viewport, large = false) {
+  const { width, height } = widgetSize(viewport, large);
+  const bottom = viewport.width <= 600 ? 104 : viewport.height >= 520 ? 112 : 28;
   return {
-    x: Math.max(12, Math.min(Math.max(12, viewport.width - 108), Number.isFinite(point.x) ? point.x : 12)),
-    y: Math.max(12, Math.min(Math.max(12, viewport.height - 212), Number.isFinite(point.y) ? point.y : 12)),
+    x: Math.max(12, Math.min(viewport.width - width - 12, Number.isFinite(point.x) ? point.x : 12)),
+    y: Math.max(12, Math.min(viewport.height - height - bottom, Number.isFinite(point.y) ? point.y : 12)),
   };
 }
 // Compact restore button bounds: keep it above the mobile composer/navigation
@@ -126,14 +138,16 @@ export function clampFloatingPosition(point, viewport) {
 export function collapsedPosition(viewport) {
   return clampFloatingPosition({ x: viewport.width - 84, y: viewport.height - 132 }, viewport);
 }
-export function panelPosition(point, viewport, height) {
-  const width = Math.min(296, viewport.width - 24);
+export function panelPosition(point, viewport, height, large = false) {
+  const size = widgetSize(viewport, large);
+  const width = Math.min(360, viewport.width - 24);
   const maxHeight = Math.min(height, viewport.height - 24);
-  const above = point.y - maxHeight - 12;
+  const before = point.x - width - 12;
+  const after = point.x + size.width + 12;
+  const left = before >= 12 ? before : after + width <= viewport.width - 12 ? after : (viewport.width - width) / 2;
   return {
-    width, maxHeight,
-    left: Math.max(12, Math.min(viewport.width - width - 12, point.x + 96 - width)),
-    top: Math.max(12, Math.min(viewport.height - maxHeight - 12, above >= 12 ? above : point.y + 112)),
+    width, maxHeight, left,
+    top: Math.max(12, Math.min(viewport.height - maxHeight - 12, point.y + size.height - maxHeight)),
   };
 }
 export const movedEnough = (start, now) => Math.hypot(start.x - now.x, start.y - now.y) > 6;

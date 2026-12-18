@@ -22,7 +22,7 @@ test("feedback：提交→列表→标记 全链路", () => {
   assert.equal(items[0].status, "open");
   assert.ok(items[0].diagnostics, "请求诊断则附带");
   assert.equal(items[0].diagnostics.version, "2.127.10");
-  const m = store.mark(items[0].id, "done");
+  const m = store.mark(items[0].id, "done", {change:"修复点击事件",verify:"复测设置页可打开"});
   assert.equal(m.item.status, "done");
   assert.ok(store.list()[0].handledAt);
   fs.rmSync(wsRoot, { recursive: true, force: true });

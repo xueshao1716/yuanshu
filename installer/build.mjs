@@ -15,7 +15,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { keepRepoFile, BUILD_INFO } from '../engine/install-update.mjs';
+import { installerFiles, assertRuntimeFiles, BUILD_INFO, writeBuildInfo } from '../engine/install-update.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..');
@@ -140,7 +140,7 @@ const STEPS = {
       .split('\0').filter(Boolean);
     // 前端产物常常是新 build 出来还没提交的：只拷已跟踪文件会把旧版 chunk 打进包（2.124 装出来显示 123 的根因）。
     // 所以 frontend/dist 下未跟踪（但未被 ignore）的产物也一并带上。
-    const files = [...new Set([...gitList([]), ...gitList(['--others', '--exclude-standard', '--', 'frontend/dist'])])].filter(keepRepoFile);
+    const files = installerFiles(gitList, REPO);
     let n = 0;
     for (const f of files) {
       const s = path.join(REPO, f);
@@ -151,11 +151,13 @@ const STEPS = {
     }
     log('源码文件', n);
     assertFrontendVersion(dst);
+    assertRuntimeFiles(dst);
     // 装机后的「检测更新」靠它知道自己是哪个提交；第一次在线更新时据此把 app/ 变成 git 仓库
     const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).trim();
     const dirty = execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], { cwd: REPO, encoding: 'utf8' }).trim();
     if (dirty) log('⚠ 工作区有未提交改动，包里的文件可能与提交', commit.slice(0, 7), '不一致');
-    fs.writeFileSync(path.join(dst, BUILD_INFO), JSON.stringify({ commit, builtAt: new Date().toISOString() }, null, 2));
+    const stamp = writeBuildInfo(dst, commit);
+    if (!stamp.ok) throw new Error('写入安装构建标记失败 ' + stamp.reason);
     fs.writeFileSync(path.join(CACHE, 'app-manifest.json'), JSON.stringify(files));
     if (!fs.existsSync(NODE)) throw new Error('先跑 node 步骤');
     run(NODE, [NPM_CLI, 'ci', '--omit=dev', '--no-audit', '--no-fund', `--registry=${NPM_REGISTRY}`], { cwd: dst });
@@ -331,6 +333,7 @@ const STEPS = {
     for (const r of stray) fs.rmSync(path.join(appDir, r), { force: true });
     if (stray.length) log('清理非源码文件', stray.length, stray.slice(0, 8).join(', '));
     // 没有它装好的元枢检测不到更新、也没法第一次在线更新
+    assertRuntimeFiles(appDir);
     if (!fs.existsSync(path.join(appDir, BUILD_INFO))) throw new Error(`stage/app 缺 ${BUILD_INFO}，先跑 --force=app`);
     // 安装目录前缀最长：C:\Users\ (9) + 用户名 (Windows 上限 20) + \AppData\Local\Programs\Yuanshu\ (32) = 61；
     // 相对路径 ≤ 195 → 全路径 ≤ 256 < MAX_PATH 260。自选更深的安装目录可能超限（README 已注明）

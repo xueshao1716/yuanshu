@@ -187,9 +187,11 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onStop() {
         PushService.visible = false;
-        YuanshuAccess.task.background();
         if (isFinishing()) YuanshuAccess.exitTask();
-        else YuanshuAccess.syncBubble();
+        else if (!isChangingConfigurations()) {
+            YuanshuAccess.task.background();
+            YuanshuAccess.syncBubble();
+        }
         super.onStop();
     }
 

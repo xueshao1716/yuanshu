@@ -35,11 +35,13 @@ test('supporting sections summarize shared data and link to the real owning page
   assert.ok(voice.includes('href="#/soul?s=pet"'), '声音与形象页指向桌面公仔页');
   // 2026-11-18：公仔开关与立绘拆到「桌面公仔」单独一页，并有总开关（关掉连收起按钮都不留）
   const pet = source('soul/DesktopPet.tsx');
-  assert.ok(pet.includes('GALLERIES.map'));
+  assert.ok(pet.includes('c.groups.filter'));
   assert.ok(pet.includes('c.chooseSkin(g.id)'));
-  assert.ok(pet.includes('imageForSkin(g.id)'));
+  assert.ok(pet.includes('galleryImage(g.id,data)'));
   assert.ok(pet.includes('c.setEnabled(e.target.checked)'));
-  assert.ok(pet.includes('c.setHidden(e.target.checked)'));
+  assert.ok(!pet.includes('c.setHidden'));
+  assert.ok(!source('components/XiaoyuWidget.tsx').includes('companion-restore'));
+  assert.ok(pet.includes('!g.official'));
   assert.ok(!pet.includes('localStorage'), 'use the existing shared stores, not another settings copy');
   const provider = source('components/xiaoyu/CompanionProvider.tsx');
   assert.match(provider, /\{enabled && <XiaoyuWidget/, '总开关关闭时不渲染公仔');

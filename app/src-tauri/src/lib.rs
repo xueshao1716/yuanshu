@@ -5,6 +5,7 @@ use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
 mod startup;
 mod owner;
+mod bubble;
 
 #[tauri::command]
 fn open_download_folder(app: tauri::AppHandle) -> Result<(), String> {
@@ -58,7 +59,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![open_download_folder, startup::ensure_local_service, startup::enter_local_workspace,
-            owner::owner_confirmation_status, owner::owner_confirmation_pair, owner::owner_confirmation_sign])
+            owner::owner_confirmation_status, owner::owner_confirmation_pair, owner::owner_confirmation_sign,
+            bubble::configure_bubble, bubble::restore_workspace, bubble::bubble_ready])
         .setup(|app| {
             #[cfg(desktop)]
             {
@@ -93,6 +95,10 @@ pub fn run() {
                 })
                 .shadow(true)
                 .build()?;
+                #[cfg(windows)]
+                if let Err(error) = bubble::attach(&win) {
+                    eprintln!("悬浮球不可用: {error}");
+                }
                 let _ = win;
             }
             #[cfg(mobile)]

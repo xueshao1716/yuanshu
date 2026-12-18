@@ -1,0 +1,7 @@
+{
+  "identifier": "bubble",
+  "platforms": ["windows"],
+  "windows": ["bubble"],
+  "local": true,
+  "permissions": ["allow-restore-workspace", "allow-bubble-ready", "core:window:allow-start-dragging"]
+}

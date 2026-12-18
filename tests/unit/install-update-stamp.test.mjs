@@ -57,3 +57,17 @@ test('reset 失败时不改标记（不能把没升成功的版本标成新的�
 test('标记文件名保持约定', () => {
   assert.equal(BUILD_INFO, '.yuanshu-build.json')
 })
+
+test('装机和在线更新共用版本标记，升级后不再沿用旧版的构建号', t => {
+  const root = tmpRoot()
+  t.after(() => fs.rmSync(root, { recursive:true, force:true }))
+  for (const version of ['2.244.10', '2.244.11']) {
+    fs.writeFileSync(path.join(root, 'version.json'), JSON.stringify({version}))
+    assert.equal(writeBuildInfo(root, SHA).ok, true)
+    assert.equal(readBuildInfo(root).version, version)
+  }
+  for (const file of ['build.mjs', 'build-linux.mjs']) {
+    const src = fs.readFileSync(new URL('../../installer/' + file, import.meta.url), 'utf8')
+    assert.ok(src.includes('writeBuildInfo(dst, commit)'), file)
+  }
+})

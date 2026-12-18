@@ -8,7 +8,7 @@
 //
 // 红线：**失败要说**。跑挂了也要推一条「这件事没做成，原因是…」，绝不静默。
 import fs from "node:fs";
-import { loadPromises, closePromise, promisePaths } from "./promises.mjs";
+import { loadPromises, openPromises, closePromise, promisePaths } from "./promises.mjs";
 import { atomicWriteJson } from "./atomic-io.mjs";
 import path from "node:path";
 
@@ -23,7 +23,7 @@ const activeSweeps = new Set();
 export function duePromises({ wsRoot, now = new Date(), limit = 3 } = {}) {
   const t = now instanceof Date ? now.getTime() : Number(now);
   // 2026-10-28：loadPromises 返回的是**数组**（老账本可能是对象，它内部已归一）
-  return loadPromises(wsRoot)
+  return openPromises(loadPromises(wsRoot))
     .filter((p) => p.status === "pending" && p.kind !== "ask" && p.due && !p.firedAt && !p.firedPhase)
     .filter((p) => {
       const d = Date.parse(p.due);
@@ -123,7 +123,7 @@ async function runDueBatch({ wsRoot, run, send, now = new Date(), limit = 3, log
       log(`[承诺] 未能锁定 ${p.id}，跳过执行`);
       continue;
     }
-    const stillPending = () => loadPromises(wsRoot).some(item => item.id === p.id && item.status === "pending");
+    const stillPending = () => openPromises(loadPromises(wsRoot)).some(item => item.id === p.id);
     try {
       // 2026-11-03 real-machine: the race timeout timer was never cleared, so it
       // held the process open for the full 150s (unit test killed by SIGTERM).

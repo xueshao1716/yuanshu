@@ -19,6 +19,19 @@ export function createCompanionRoutes({ exists, facts, store, decisions, json, r
     : ['GET', '/api/companion/facts', factsHandler];
   return [
     factsRoute,
+    ['GET', '/api/companion/gallery', (res, _req, url) => {
+      const id = url.searchParams.get('id')
+      try { return json(res, 200, id ? store.gallery.images(id) : store.gallery.list()) }
+      catch { return json(res, 404, {error:'形象组读取失败'}) }
+    }],
+    ['POST', '/api/companion/gallery', async (res, req) => {
+      const body = await readBody(req, 6)
+      try { return json(res, 200, store.gallery.change(body)) }
+      catch (err) {
+        if (err instanceof RangeError) return json(res, 400, {error:err.message})
+        return json(res, 500, {error:'图库保存失败'})
+      }
+    }],
     // 手动触发一次"久不互动"推送（force=1 时无视冷却，便于验证通道）
     ['POST', '/api/companion/nudge', async (res, req) => {
       const body = await readBody(req, 0.016).catch(() => ({}));

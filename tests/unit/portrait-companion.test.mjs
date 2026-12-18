@@ -69,8 +69,8 @@ test('alternate portrait gallery keeps action-driven state while changing outfit
     assert.ok(src.startsWith('/assets/portraits/yuanshu-life-'));
   }
   const panel = fs.readFileSync(new URL('../../frontend/src/components/xiaoyu/WidgetPanel.tsx', import.meta.url), 'utf8');
-  assert.ok(panel.includes('切换状态图库'));
-  assert.ok(panel.includes('完整立绘组'));
+  assert.ok(panel.includes('href="#/soul?s=pet"'));
+  assert.ok(!panel.includes('GALLERIES.map'));
 });
 test('old skins migrate to non-roaming portrait', () => {
   assert.equal(typeof skin.canRoam, 'function');
@@ -79,7 +79,7 @@ test('old skins migrate to non-roaming portrait', () => {
 });
 test('portrait motion and preview have explicit isolated wiring', () => {
   const read = p => fs.readFileSync(new URL('../../frontend/src/components/' + p, import.meta.url), 'utf8');
-  assert.ok(read('XiaoyuWidget.tsx').includes('useWidgetMotion(true)'));
+  assert.ok(read('XiaoyuWidget.tsx').includes('useWidgetMotion(true, false, large)'));
   assert.ok(!read('XiaoyuWidget.tsx').includes('motion.face'));
   assert.ok(read('XiaoyuWidget.tsx').includes('useCompanion'));
   assert.ok(read('xiaoyu/WidgetPanel.tsx').includes('PortraitState'));

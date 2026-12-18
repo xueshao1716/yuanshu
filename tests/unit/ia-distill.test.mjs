@@ -58,11 +58,13 @@ test('⌘K 能打开工作台、创作、主题、灵感、能力、会话库、
   }
 })
 
-test('工作台突出最近会话，保留四个快捷入口和空交付指引', () => {
+test('工作台突出最近会话，快捷入口与已有导航去重，空交付指向创作', () => {
   const board = read('pages', 'Board.tsx') + read('components', 'board', 'BoardWelcome.tsx') + read('components', 'board', 'BoardFocus.tsx')
   assert.ok(board.includes('data-slot="board-next"'), '工作台必须有下一步区块')
   const shortcuts = board.slice(board.indexOf('export function BoardShortcuts'), board.indexOf('</nav>', board.indexOf('export function BoardShortcuts')))
-  for (const action of ['#/workshop', '#/tasks', 'onClick={onTeam}', '#/models']) assert.ok(shortcuts.includes(action))
+  // 2026-12-18（2.245.0）：模型配置归设置，不再作为首页快捷入口；留创作/任务/天团三个直达。
+  for (const action of ['#/workshop', '#/tasks', 'onClick={onTeam}']) assert.ok(shortcuts.includes(action))
+  assert.ok(!shortcuts.includes('#/models'), '模型配置不属于首页快捷入口')
   assert.ok(!shortcuts.includes('<small>'))
   assert.ok(board.split('\n').some(line => line.includes('id="board-welcome-title"') && line.includes('sessionTitle(session)')))
   assert.ok(!board.includes('交付/ 目录还是空的'), '空态不得再暴露目录名')

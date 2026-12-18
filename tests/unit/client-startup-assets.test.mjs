@@ -16,7 +16,7 @@ test('frontend sync restores canonical offline startup assets after cleaning sta
     await syncFrontend({ sourceDir: source, targets: [target], startupTarget: target });
     assert.equal(await fs.readFile(path.join(target, 'index.html'), 'utf8'), '<h1>Web</h1>');
     assert.equal(await fs.stat(path.join(target, 'obsolete.js')).catch(() => null), null);
-    for (const name of ['startup.html', 'startup.css', 'startup.mjs']) {
+    for (const name of ['startup.html', 'startup.css', 'startup.mjs', 'bubble.html', 'bubble.js']) {
       assert.equal(await fs.readFile(path.join(target, name), 'utf8'),
         await fs.readFile(new URL(`../../app/startup/${name}`, import.meta.url), 'utf8'));
     }

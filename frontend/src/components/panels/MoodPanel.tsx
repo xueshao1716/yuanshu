@@ -1,6 +1,8 @@
 // The header orb's shared emotion snapshot and on-demand speech preferences.
 import { useEffect, useId, useRef, useState } from 'react'
 import { X, Waves, Volume2 } from 'lucide-react'
+import { TideScene, tideStyle } from '../xiaoyu/TideScene'
+import { ACTION_LABELS } from '../xiaoyu/companion-state.mjs'
 import { PortraitState } from '../xiaoyu/PortraitState'
 import { SpeechSettings } from '../voice/SpeechSettings'
 import { refreshSpeechOptions } from '../../lib/speech'
@@ -29,11 +31,8 @@ export function MoodPanel({ open, onClose, emotion, action, known, skin }: {
     document.body.style.overflow = 'hidden'
     return () => { el.close(); document.body.style.overflow = overflow; previous?.focus({ preventScroll: true }) }
   }, [open])
-  const { state, meta, status, snapshot } = emotion
-  const source = status === 'stale' ? '连接已过期，保留上次观测'
-    : status === 'historical' ? '历史情绪，非实时观测'
-    : status === 'unavailable' ? '暂无情绪观测' : '全局最近一次对话情绪'
-  const rows = [['愉悦度', state?.valence], ['唤醒度', state?.arousal], ['掌控度', state?.dominance], ['强度', state?.intensity]]
+  const { state, snapshot } = emotion
+  const rows = [['愉悦度', state?.valence], ['唤醒度', state?.arousal], ['掌控度', state?.dominance], ['强度', state?.intensity]] as const
   return <dialog ref={dialog} className="companion-mood" aria-label="情绪潮汐与真人形象"
     onCancel={e => { e.preventDefault(); onClose() }} onClick={e => {
       if (e.target !== e.currentTarget) return
@@ -54,14 +53,21 @@ export function MoodPanel({ open, onClose, emotion, action, known, skin }: {
         </div>
       </header>
       <section role="tabpanel" id={`${id}-mood`} aria-labelledby={`${id}-mood-tab`} hidden={tab !== 'mood'}>
-      <div className="mood-overview">
-      <PortraitState action={action} emotion={emotion} skin={skin} />
-      <div className="mood-observation"><strong className="mood-current">{meta.label}</strong>
-      <p>{source} · 与公仔共用同一份情绪快照</p>
-      {snapshot?.observedAt != null && <time dateTime={new Date(snapshot.observedAt).toISOString()}>观测于 {new Date(snapshot.observedAt).toLocaleString()}</time>}
-      </div></div>
-      <dl>{rows.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{measurement(value)}</dd></div>)}</dl>
-      <footer>{known ? '动作与公仔同步，依据当前会话运行状态和有效互动决定；全局情绪不覆盖任务事实。' : '任务状态待同步，当前立绘不代表空闲或正在工作。'}</footer>
+        <TideScene emotion={emotion} observedAt={snapshot?.observedAt} caption={known ? ACTION_LABELS[action] : '状态待同步'}>
+          <PortraitState action={action} emotion={emotion} skin={skin} />
+        </TideScene>
+        <dl style={tideStyle(emotion)}>{rows.map(([name, value]) => {
+          const bipolar = name !== '强度'
+          const zero = bipolar ? 50 : 0
+          const amount = typeof value === 'number' && Number.isFinite(value)
+            ? Math.max(bipolar ? -1 : 0, Math.min(1, value)) * (bipolar ? 50 : 100) : null
+          return <div key={name}><dt>{name}</dt><dd>
+            <span className="tide-track" data-bipolar={bipolar} aria-hidden="true">
+              {amount != null && <i style={{ left: `${zero + Math.min(0, amount)}%`, width: `${Math.abs(amount)}%` }} />}
+            </span>
+            {measurement(value)}
+          </dd></div>
+        })}</dl>
       </section>
       <section role="tabpanel" id={`${id}-sound`} aria-labelledby={`${id}-sound-tab`} hidden={tab !== 'sound'}>
         {tab === 'sound' && <SpeechSettings />}
