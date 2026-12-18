@@ -29,6 +29,7 @@ export const ROUTE_LABELS = {
   agents: '协作 agent',
   goals: '目标与跟进',
   projects: '项目',
+  relay: '多端接力',
   sop: '流程与时间线',
   followups: '跟进',
   aboutme: '关于你',
@@ -46,7 +47,7 @@ export const RAIL_PRIMARY = ['chat', 'board', 'workshop', 'assets', 'tasks', 'en
 //   沙箱 / 超维模式只在授权中心（本会话执行权限）；系统页不再重复放一份。
 // 2026-11-19：协作 agent（派活给本机 Claude Code / Codex）独立成页，放在更多里
 // 2026-11-19：技能商店并入能力（页内分区），#/plugins 留作深链别名
-export const RAIL_MORE = ['soul', 'projects', 'goals', 'sop', 'aboutme', 'grants', 'tv', 'apps', 'agents', 'health', 'system'] as const
+export const RAIL_MORE = ['soul', 'projects', 'relay', 'goals', 'sop', 'aboutme', 'grants', 'tv', 'apps', 'agents', 'health', 'system'] as const
 
 // 别名路由 → 它所属的导航板块；导航高亮、手机「更多」激活态都按板块算。
 export const RAIL_OWNER: Record<string, string> = {
@@ -62,7 +63,7 @@ export const railOwner = (route: string): string => RAIL_OWNER[route] ?? route
 
 const MORE_GROUPS = [
   { label: '工作与创作', routes: ['projects', 'board', 'workshop', 'canvas', 'apps', 'tv'] },
-  { label: '计划与协作', routes: ['goals', 'sop', 'agents', 'gateway'] },
+  { label: '计划与协作', routes: ['relay', 'goals', 'sop', 'agents', 'gateway'] },
   { label: '个人与偏好', routes: ['soul', 'aboutme', 'themes'] },
   { label: '能力与系统', routes: ['models', 'engine', 'grants', 'health', 'system'] },
 ]

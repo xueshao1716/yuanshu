@@ -1445,6 +1445,40 @@ export const CreativeQualityApi = {
     api<{ report: QualityAutoFixReport }>('/api/creative-quality/autofix', { method: 'POST', body: { kind, target, ...(opts || {}) }, timeoutMs: 300_000 }),
 }
 
+// ── 多端接力：授权设备能力清单 + 任务进度/暂停/停止/预览（停止需执行端回执）──
+export type RelayCapability = 'view' | 'initiate' | 'receive' | 'control' | 'preview'
+export type RelaySelf = { kind: 'host' | 'device'; id: string; name: string; capabilities: RelayCapability[] }
+export type RelayDevice = { id: string; name: string; capabilities: RelayCapability[]; createdAt?: string; lastSeenAt?: string | null; ua?: string; online?: boolean }
+export type RelayPendingControl = { action: 'pause' | 'resume' | 'stop'; requestedAt: string; requestedBy: { kind: 'host' | 'device'; id: string; name: string } }
+export type RelayJob = {
+  id: string; title: string; prompt: string
+  initiator: { kind: 'host' | 'device'; id: string; name: string }
+  executor: string; executorName: string
+  status: 'queued' | 'running' | 'paused' | 'completed' | 'failed' | 'stopped' | 'cancelled'
+  displayStatus: 'queued' | 'running' | 'paused' | 'completed' | 'failed' | 'stopped' | 'cancelled' | 'stopping' | 'pausing' | 'resuming'
+  pendingControl: RelayPendingControl | null
+  executorOnline: boolean
+  progress: { percent: number; message: string; updatedAt?: string }
+  preview?: { text?: string; url?: string; at?: string } | null
+  sessionId: string; runId: string; runIds?: string[]
+  createdAt: string; updatedAt: string; startedAt?: string; pausedAt?: string; resumedAt?: string; finishedAt?: string; stopAckAt?: string
+  error: string; revokedReason?: string; clientRequestId?: string
+  events?: { at: string; type: string; text: string }[]
+}
+const relayJobPath = (id: string) => `/api/relay/jobs/${encodeURIComponent(id)}`
+export const RelayApi = {
+  devices: () => api<{ self: RelaySelf; items: RelayDevice[]; capabilities: RelayCapability[] }>('/api/relay/devices'),
+  setCapabilities: (id: string, capabilities: RelayCapability[]) =>
+    api<{ ok: boolean; device: RelayDevice }>(`/api/relay/devices/${encodeURIComponent(id)}/capabilities`, { method: 'PATCH', body: { capabilities } }),
+  revokeDevice: (id: string) => api<{ ok: boolean; id: string }>(`/api/relay/devices/${encodeURIComponent(id)}/revoke`, { method: 'POST' }),
+  jobs: () => api<{ items: RelayJob[]; self: RelaySelf }>('/api/relay/jobs'),
+  get: (id: string) => api<{ job: RelayJob }>(relayJobPath(id)),
+  create: (body: { title: string; prompt: string; executor?: string; clientRequestId: string }) =>
+    api<{ job: RelayJob }>('/api/relay/jobs', { method: 'POST', body }),
+  control: (id: string, action: 'pause' | 'resume' | 'stop') =>
+    api<{ job: RelayJob }>(`${relayJobPath(id)}/control`, { method: 'POST', body: { action } }),
+}
+
 // ── 帮你跟进（2026-11-29）：用户自己说过要办的事 + 快用完的东西 ──
 export type FollowupItem = {
   id: string; kind: 'todo' | 'supply'; supply?: string; text: string; at: string; due: string

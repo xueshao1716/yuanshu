@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+## [2.249.0] - 2026-12-18
+
+### 多端接力
+
+- 设备能力清单（engine/pairing.mjs）：每台已配对设备可单独授权 `view / initiate / receive / control / preview`；新设备默认有查看、发起、控制、预览，不含「接收执行」；旧设备无该字段时按默认处理；主机可调整能力并可撤权，撤权立即清令牌缓存，接力链路每次操作都按最新设备记录校验；`/api/pair/devices` 也带出 capabilities
+- 接力状态机与 API（engine/device-relay.mjs / device-relay-api.mjs）：
+  · 手机（有 initiate 的设备）发起任务，执行端默认这台电脑（host），也可选有 receive 能力的设备；
+  · `clientRequestId` 幂等：重连/重复提交返回同一任务；重复 tick / 重连只同步，不重复建会话或 run；
+  · 进度（0–100% + 文案）、最新预览（文本/可选文件 URL）随任务落盘；手机轮询每 1.5s 同步；
+  · 暂停/继续/停止先写 pendingControl，`displayStatus = pausing/stopping/resuming`，界面显示「待确认」；只有执行端 ack 才落实 stopped/paused/running；执行端离线时永远保持待确认，不显示已停止；
+  · 排队中停止也需 ack 且不创建 run；暂停后再继续用同一会话、新的 run + 续跑提示词，不重开会话；
+  · 撤权：发起/控制/接单前实时校验设备仍存在且保有对应能力；排队任务取消、运行中 host 任务先停 run 再取消；已运行任务不自动重放
+- host worker（服务进程内，每 1.5s tick）：queued → claim（落盘 running + startReceipt）→ 创建会话 + runManager run → 关联 runId → 同步进度/预览 → completed/failed；暂停/停止调用 manager.stop 并在 run 终态后回执；重启后 running 且有 runId 只同步不重放；claim 后未 attach 的超时按失败落盘，避免重复启动
+- 前端新增「多端接力」页（#/relay，桌面上栏「更多 → 多端接力」，手机更多菜单同步）：显示当前身份与设备能力清单（主机可逐个开关能力、撤权；设备只读）；发起任务（标题/内容/执行端，请求编号重试复用）；任务列表显示进度条、最新预览、待确认/离线状态、暂停/继续/停止按钮；会话/run 定位
+- 路由：新增 relay 路由标签（服务端 route-labels 与 nav.ts 同步）；导航/移动菜单测试更新；「多端接力」入口同时出现在桌面与手机更多菜单
+- 测试：新增 device-relay 7 条（设备能力/撤权、幂等与能力校验、host 执行进度/预览/不重复启动、暂停/继续/停止待确认与回执、离线执行端保持待确认、队列停止、撤权取消、契约）；pairing/安全/路由/导航回归通过
+
 ## [2.248.0] - 2026-12-18
 
 ### 创作质量

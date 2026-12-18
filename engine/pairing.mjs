@@ -17,6 +17,17 @@ import crypto from 'node:crypto';
 
 export const DEVICE_FILE = '记忆/运行时/设备令牌.json';
 export const PAIR_LOG_FILE = '记忆/运行时/配对日志.log';
+// 2026-12-19（2.249.0）：每台已授权设备可被单独授予的能力清单；撤权或取消能力立即生效。
+export const DEVICE_CAPABILITIES = Object.freeze(['view', 'initiate', 'receive', 'control', 'preview']);
+export const DEFAULT_DEVICE_CAPABILITIES = Object.freeze(['view', 'initiate', 'control', 'preview']);
+export function normalizeCapabilities(caps) {
+  const set = new Set((Array.isArray(caps) ? caps : []).filter(c => DEVICE_CAPABILITIES.includes(c)));
+  return DEVICE_CAPABILITIES.filter(c => set.has(c));
+}
+/** 旧设备记录没有 capabilities 字段时按默认（可看/可发起/可控制/可预览；不含接收执行）处理。 */
+export function deviceCapabilities(device) {
+  return Array.isArray(device?.capabilities) ? normalizeCapabilities(device.capabilities) : [...DEFAULT_DEVICE_CAPABILITIES];
+}
 const CODE_TTL_MS = 120_000;
 const sessions = new Map(); // code -> { code, createdAt, expiresAt, status, deviceName, ip, claimHash, deviceId, token }
 
@@ -131,6 +142,7 @@ export function approvePairing(wsRoot, code, { ua = '' } = {}) {
     createdAt: new Date().toISOString(),
     lastSeenAt: null,
     ua: String(ua || '').slice(0, 200),
+    capabilities: [...DEFAULT_DEVICE_CAPABILITIES],
   };
   devices.push(device);
   writeDevices(wsRoot, devices);
@@ -157,7 +169,7 @@ export function verifyDeviceToken(wsRoot, token) {
       writeDevices(wsRoot, devices);
     }
   } catch {}
-  return { id: hit.id, name: hit.name, createdAt: hit.createdAt, lastSeenAt: hit.lastSeenAt };
+  return { id: hit.id, name: hit.name, createdAt: hit.createdAt, lastSeenAt: hit.lastSeenAt, capabilities: deviceCapabilities(hit) };
 }
 
 /** 手机端取令牌：凭 claimToken 认领身份（IP 只记日志，不再拦），取一次即失效 */
@@ -191,7 +203,26 @@ export function listDevices(wsRoot) {
   // 新的在前：界面上最近加入的设备应当排第一
   return readDevices(wsRoot).slice().reverse().map((d) => ({
     id: d.id, name: d.name, createdAt: d.createdAt, lastSeenAt: d.lastSeenAt, ua: d.ua,
+    capabilities: deviceCapabilities(d),
   }));
+}
+
+/** 单台设备（不含令牌哈希），供多端接力等授权链路现查；已撤权返回 null。 */
+export function getDeviceRecord(wsRoot, id) {
+  const d = readDevices(wsRoot).find((x) => x.id === String(id || '').trim());
+  if (!d) return null;
+  return { id: d.id, name: d.name, createdAt: d.createdAt, lastSeenAt: d.lastSeenAt || null, ua: d.ua || '', capabilities: deviceCapabilities(d) };
+}
+
+/** 主机调整某台设备的能力清单（只允许合法能力名；空数组表示保留登录但取消接力能力）。 */
+export function setDeviceCapabilities(wsRoot, id, capabilities) {
+  const devices = readDevices(wsRoot);
+  const d = devices.find((x) => x.id === String(id || '').trim());
+  if (!d) return { ok: false, reason: 'not-found' };
+  if (!Array.isArray(capabilities)) return { ok: false, reason: 'bad-capabilities' };
+  d.capabilities = normalizeCapabilities(capabilities);
+  writeDevices(wsRoot, devices);
+  return { ok: true, device: { id: d.id, name: d.name, createdAt: d.createdAt, lastSeenAt: d.lastSeenAt || null, ua: d.ua || '', capabilities: d.capabilities } };
 }
 
 export function revokeDevice(wsRoot, id) {

@@ -56,7 +56,7 @@ import { MUSIC_TOOL_SCHEMA, musicExtraExecutors } from "./engine/music.mjs";
 import { requestToolExec } from "./engine/tool-unlock.mjs";
 import { DELEGATE_EXTERNAL_TOOL, createDelegateExternal, runExternalAgent, externalStatus, saveExternalConfig, detectExternalAgents } from "./engine/external-agent.mjs";
 import { musicLoginView, resetMusicLogin } from "./engine/music-login.mjs";
-import { createPairing, getPairing, claimPairing, approvePairing, takePairingToken, verifyDeviceToken, listDevices, revokeDevice, routeProof } from "./engine/pairing.mjs";
+import { createPairing, getPairing, claimPairing, approvePairing, takePairingToken, verifyDeviceToken, listDevices, revokeDevice, routeProof, getDeviceRecord } from "./engine/pairing.mjs";
 import { renderPairPage, PAIR_JS } from "./engine/pair-page.mjs";
 import { renderMusicLoginPage } from "./engine/music-login-page.mjs";
 import { handleMusicStream } from "./engine/music-stream.mjs";
@@ -249,6 +249,8 @@ import { readLoopGoals, writeLoopGoals, createLoopGoal, updateLoopGoal, resolveI
 import { createProjectRoutes } from "./engine/project-api.mjs";
 import { createHerViewRoutes } from "./engine/her-view-api.mjs";
 import { createCreativeQualityRoutes } from "./engine/creative-quality-api.mjs";
+import { createDeviceRelayStore, createHostRelayRunner } from "./engine/device-relay.mjs";
+import { createDeviceRelayRoutes } from "./engine/device-relay-api.mjs";
 import { initWorkspaceApi, WS_ROOT, findWorkspaceFiles, wsSafePath, saveArtifact, saveArtifactFromFile, handleWsTree, handleWsFile, handleWsRead, handleWsPreview, handleWsWrite, handleWsArtifacts, wsNextVersion, handleWsDeliver, handleWsPackage, handleWsDeliveries, handleWsRename, handleWsDelete, handleWsSearch, handleWsProjectCreate, handleWsConvert } from "./engine/workspace-api.mjs";
 import { configureMarkdownImages } from "./engine/media/markdown-images.mjs";
 
@@ -1409,6 +1411,18 @@ function verifyDeviceTokenCached(token) {
   _deviceTokenCache.set(token, { device, at: now });
   if (_deviceTokenCache.size > 200) _deviceTokenCache.clear();
   return device;
+}
+
+// 2026-12-19（2.249.0）：多端接力的操作者身份——主机（主令牌）或已配对设备（设备令牌）。
+// 能力与撤权仍由 device-relay 用最新设备记录现查，不走这个 5 秒缓存的旧能力。
+function requestActor(req) {
+  const h = req.headers.authorization || "";
+  if (h === `Bearer ${CONFIG.token}`) return { kind: "host", id: "host", name: "这台电脑" };
+  if (h.startsWith("Bearer ")) {
+    const d = verifyDeviceTokenCached(h.slice(7).trim());
+    if (d) return { kind: "device", id: d.id, name: d.name || "设备" };
+  }
+  return null;
 }
 
 // ── AUTH-003（2026-11-13）：URL 凭据收敛为"短时票据" ──────────────────
@@ -8566,6 +8580,22 @@ const boardApi = createBoardApi({
     if (r.ok) _deviceTokenCache.clear();
     return json(res, r.ok ? 200 : 404, r);
   }]);
+
+  // 2026-12-19（2.249.0）多端接力：授权设备能力清单 + 手机发起/电脑执行/手机暂停停止预览。
+  // host worker 直接在服务进程里用 runManager 执行；运行/暂停/停止的每次请求都有回执与幂等保护。
+  const relayStore = createDeviceRelayStore({ wsRoot: () => WS_ROOT, deviceGetter: id => getDeviceRecord(WS_ROOT, id) });
+  const relayRunner = createHostRelayRunner({
+    store: relayStore, manager: runManager,
+    createSession: (name, opts) => createSession(name, opts || { group: "workspace" }),
+    getModel: () => defaultModel,
+  });
+  const kickRelay = () => { Promise.resolve(relayRunner.tick()).catch(() => {}); };
+  const relayTimer = setInterval(kickRelay, 1500); relayTimer.unref?.();
+  const relayKickTimer = setTimeout(kickRelay, 800); relayKickTimer.unref?.();
+  API_ROUTES.push(...createDeviceRelayRoutes({
+    wsRoot: () => WS_ROOT, store: relayStore, json, readBody, actorOf: requestActor,
+    kick: kickRelay, onRevoked: () => { _deviceTokenCache.clear(); },
+  }));
 
   API_ROUTES.push(["GET", "/api/logs/tail", async (res, _req, url) => {
     try {
