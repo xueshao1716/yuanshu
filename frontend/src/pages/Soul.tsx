@@ -8,6 +8,7 @@ import History from '../soul/History'
 import VoiceAppearance from '../soul/VoiceAppearance'
 import DesktopPet from '../soul/DesktopPet'
 import Memory from '../soul/Memory'
+import HerView from '../soul/HerView'
 import Cultivation from '../soul/cultivation/Panel'
 import Overview, { groupOf, groups, sections, type Section } from '../soul/Overview'
 import Growth from '../soul/Growth'
@@ -101,7 +102,7 @@ export default function Soul() {
           {(visited.includes('identity') || visited.includes('voice')) && <div hidden={!(section === 'identity' || section === 'voice')}><PersonaEditor {...props} designMode={section === 'voice'} onDirtyChange={setDirty}/></div>}
           {visited.filter(id => id === section || draftSections.includes(id)).map(id=><div key={id} hidden={id!==section}>
             {id==='autopatch'?<AutoPatchCard patches={patches}/>:
-             id==='overview'?<Overview open={open}/>:id==='growth'?<Growth/>:id==='identity'?null:id==='genes'?<Genes {...props}/>:id==='rhythm'?<Rhythm sessionId={sessionId}/>:id==='memory'?<Memory/>:id==='learning'?<Learning/>:id==='mother'?<Mother/>:id==='team'?<Team/>:id==='voice'?<VoiceAppearance/>:id==='pet'?<DesktopPet/>:id==='cultivation'?<Cultivation sessionId={sessionId}/>:<History {...props}/>}
+             id==='overview'?<Overview open={open}/>:id==='growth'?<Growth/>:id==='identity'?null:id==='genes'?<Genes {...props}/>:id==='rhythm'?<Rhythm sessionId={sessionId}/>:id==='memory'?<Memory/>:id==='herview'?<HerView/>:id==='learning'?<Learning/>:id==='mother'?<Mother/>:id==='team'?<Team/>:id==='voice'?<VoiceAppearance/>:id==='pet'?<DesktopPet/>:id==='cultivation'?<Cultivation sessionId={sessionId}/>:<History {...props}/>}
           </div>)}
         </main>
       </div>

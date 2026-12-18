@@ -247,6 +247,7 @@ import { createAppReleaseRoutes } from "./engine/app-release.mjs";
 import { createAutoUpdater, checkWithImportance, runsIdle, applyViaHandler } from "./engine/auto-update.mjs";
 import { readLoopGoals, writeLoopGoals, createLoopGoal, updateLoopGoal, resolveInsight, executionPrompt, dueGoals, publicGoal, detailGoal, runLoopGoal, MAX_ACTIVE as GOAL_LOOP_MAX } from "./engine/goal-loop.mjs";
 import { createProjectRoutes } from "./engine/project-api.mjs";
+import { createHerViewRoutes } from "./engine/her-view-api.mjs";
 import { initWorkspaceApi, WS_ROOT, findWorkspaceFiles, wsSafePath, saveArtifact, saveArtifactFromFile, handleWsTree, handleWsFile, handleWsRead, handleWsPreview, handleWsWrite, handleWsArtifacts, wsNextVersion, handleWsDeliver, handleWsPackage, handleWsDeliveries, handleWsRename, handleWsDelete, handleWsSearch, handleWsProjectCreate, handleWsConvert } from "./engine/workspace-api.mjs";
 import { configureMarkdownImages } from "./engine/media/markdown-images.mjs";
 
@@ -8409,6 +8410,9 @@ const boardApi = createBoardApi({
     },
     goalReader: () => readLoopGoals(WS_ROOT),
   }));
+
+  // 2026-12-18（2.247.0）「她眼中的你」：长期偏好可查来源/纠正/停用/删除，删除留 tombstone 不被旧摘要恢复。
+  API_ROUTES.push(...createHerViewRoutes({ wsRoot: () => WS_ROOT, json, readBody }));
 
   // 2026-11-29 帮你跟进（engine/followups.mjs）：用户自己说过要办的事 + 快用完的东西
   const followupErr = (res, e) => json(res, e?.status || 500, { error: String(e?.message || e).slice(0, 200) });

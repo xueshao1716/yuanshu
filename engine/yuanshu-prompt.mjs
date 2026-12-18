@@ -290,6 +290,7 @@ export function buildYuanshuSections({
   runtime = "",
   taste = "",
   goldFacts = "",
+  herView = "",
 } = {}) {
   const sections = {};
   if (persona) sections.persona = persona;
@@ -325,6 +326,9 @@ export function buildYuanshuSections({
   const memNoteParts = [];
   const gold = String(goldFacts || "").trim();
   if (gold) memParts.push(gold);
+  // 2026-12-18（2.247.0）：她眼中的你——长期偏好放稳定记忆；优先级低于本轮明确指令（文案里写明）。
+  const her = String(herView || "").trim();
+  if (her) memParts.push(her);
   memParts.push(WORK_PROTOCOL);
   if (shouldInjectFullMemory(message)) {
     if (Array.isArray(experience)) memNoteParts.push(...experience.filter(Boolean));

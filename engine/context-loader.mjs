@@ -6,6 +6,7 @@ import os from "node:os";
 import * as memoryApi from "./memory.mjs"; // 命名空间导入（server.mjs 动态 import 同款语义）
 import { extractEntities, routeMemoryRows, MEMORY_TOP_K } from "./yuanshu-memroute.mjs";
 import { memoryId, recallWeights, recordRecall } from "./recall-journal.mjs";
+import { herViewSection, suppressedHerViewTexts } from "./her-view.mjs";
 import { getSkillCache } from "./skill-cache.mjs";
 import { runtimeIdentity } from "./runtime-identity.mjs";
 
@@ -327,6 +328,8 @@ export const WORK_PROTOCOL = `【工作协议】
 let memoryCache = null, memoryMtime = 0, memoryLogCache = null, memoryLogMtime = 0;
 export function loadMemory() {
   const out = [WORK_PROTOCOL];
+  // 2026-12-18（2.247.0）：她眼中的你——每轮带上启用的长期偏好（本轮明确要求优先写在该段内）。
+  try { const her = herViewSection(_cwd); if (her) out.push(her); } catch {}
   try {
     const query = _lastUserQuery || "";
     const schemas = memoryHeadings(_cwd);
@@ -334,11 +337,19 @@ export function loadMemory() {
     const logs = memoryApi.searchMemoryLog(_cwd, query, 20);
     const corrections = memoryApi.loadCorrections(_cwd, 20);
     const relations = memoryApi.loadRelations(_cwd, 20);
+    // 停用或删除的偏好：旧摘要（关系记忆/纠正记忆/记忆日志）里同样的文字不再注入，也不从旧摘要恢复。
+    let suppressed = [];
+    try { suppressed = suppressedHerViewTexts(_cwd); } catch { suppressed = []; }
+    const isSuppressed = (text) => {
+      const n = String(text || "").replace(/\s+/g, " ").trim().toLowerCase();
+      if (!n) return false;
+      return suppressed.some((s) => n === s || (s.length >= 4 && n.includes(s)) || (n.length >= 4 && s.includes(n)));
+    };
     const candidates = [
       ...(logs || []).map((text) => ({ source: "log", text })),
       ...(corrections || []).map((text) => ({ source: "correction", text })),
       ...(relations || []).map((text) => ({ source: "relation", text })),
-    ].map((c) => ({ ...c, id: memoryId(c.source, c.text) }));
+    ].filter((c) => !isSuppressed(c.text)).map((c) => ({ ...c, id: memoryId(c.source, c.text) }));
     // 召回台账：打分带提权/沉底，并记下这轮到底注入了哪几条（结算在回复落地后）
     const weights = recallWeights(_cwd);
     const rows = routeMemoryRows({ query, candidates, entities, k: MEMORY_TOP_K, weights });

@@ -17,7 +17,7 @@ import ExpressionCard from './ExpressionCard'
 export const sections = [
   ['overview','培养总览','从真实记录开始，找到下一步'], ['identity','身份与表达','身份、价值观、关系与边界'],
   ['genes','性格基因','长期基线、互动表现与提案'], ['rhythm','情绪与节律','情绪观测、主动陪伴与免打扰'],
-  ['memory','记忆与关系','回忆检索、来源与记忆快照'], ['learning','学习与技能','学习接收、经验与技能目录'],
+  ['memory','记忆与关系','回忆检索、来源与记忆快照'], ['herview','她眼中的你','长期偏好：查来源、纠正、停用与删除；单次指令优先'], ['learning','学习与技能','学习接收、经验与技能目录'],
   ['mother','aibody 母体','宿主、生命层与表达层的实况'], ['team','天团协作','角色分工、任务与交付记录'],
   ['cultivation','智能体培养','小语的设计、个体、运行与学习证据'],
   // 2026-11-10：关系 / 五维成长与世代 / 正向账本 / 教训复习——后台早就有只读接口，前端一直没出口。
@@ -31,7 +31,7 @@ export type Section = typeof sections[number][0]
 // 组内用子标签切换，草稿与确认逻辑按分区判断。
 export const groups = [
   ['overview','总览',['overview']], ['self','身份与形象',['identity','voice']], ['pet','桌面公仔',['pet']],
-  ['nature','性格与情绪',['genes','rhythm']], ['mind','记忆与学习',['memory','learning']],
+  ['nature','性格与情绪',['genes','rhythm']], ['mind','记忆与学习',['memory','herview','learning']],
   ['growth','成长与自省',['growth']],
   ['cultivation','智能体培养',['cultivation']], ['records','记录与协作',['history','autopatch','team','mother']],
 ] as const satisfies readonly (readonly [string,string,readonly Section[]])[]

@@ -1399,6 +1399,23 @@ export const ProjectsApi = {
     api<{ project: ProjectDetail }>(`${projectPath(id)}/items/${encodeURIComponent(itemId)}`, { method: 'DELETE', body: { type } }),
 }
 
+// ── 她眼中的你：长期偏好（查来源、纠正、停用、删除；删除后不再注入/不被旧摘要恢复） ──
+export type HerViewSource = { type?: string; label?: string; quote?: string; sessionId?: string; sessionName?: string; file?: string; at?: string }
+export type HerViewItem = {
+  id: string; text: string; category: string; source: HerViewSource | null; enabled: boolean
+  createdAt: string; updatedAt: string; correctedAt?: string
+  corrections?: { at: string; from: string; to: string }[]
+}
+export const HerViewApi = {
+  list: () => api<{ items: HerViewItem[]; enabledCount: number; disabledCount: number; deletedCount: number }>('/api/you-in-my-eyes'),
+  add: (body: { text: string; category?: string; source?: string | Record<string, unknown> }) =>
+    api<{ ok: boolean; item: HerViewItem }>('/api/you-in-my-eyes', { method: 'POST', body }),
+  update: (id: string, patch: { text?: string; category?: string; enabled?: boolean }) =>
+    api<{ ok: boolean; item: HerViewItem }>(`/api/you-in-my-eyes/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch }),
+  remove: (id: string) => api<{ ok: boolean }>(`/api/you-in-my-eyes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  importLegacy: () => api<{ ok: boolean; added: number; skipped: { tombstoned: number; suppressed: number; duplicate: number; invalid: number } }>('/api/you-in-my-eyes/import-legacy', { method: 'POST' }),
+}
+
 // ── 帮你跟进（2026-11-29）：用户自己说过要办的事 + 快用完的东西 ──
 export type FollowupItem = {
   id: string; kind: 'todo' | 'supply'; supply?: string; text: string; at: string; due: string

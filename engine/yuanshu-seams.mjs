@@ -7,6 +7,7 @@ import { resolvePersona, personaMeta } from "./persona-resolve.mjs";
 import { systemPrompt, guardrailsText } from "./harness-components.mjs";
 import { writeSelfFile } from "./self-model.mjs";
 import { goldSection } from "./gold-facts.mjs";
+import { herViewSection } from "./her-view.mjs";
 import { workspaceFromEnv } from "./workspace-default.mjs";
 
 export const SEAM_PROMPT = "prompt-section";
@@ -169,6 +170,12 @@ export function assembleYuanshuSystem(baseOpts = {}, registry = null, ctx = {}) 
     const goldRoot = ctx.wsRoot || workspaceFromEnv() || process.cwd();
     const gold = goldSection(goldRoot);
     if (gold) baseOpts = { ...baseOpts, goldFacts: gold };
+  } catch {}
+  // 2026-12-18（2.247.0）：她眼中的你（长期偏好，只含启用条目；本轮明确要求优先的说明在该段里）。
+  try {
+    const herRoot = ctx.wsRoot || workspaceFromEnv() || process.cwd();
+    const her = herViewSection(herRoot);
+    if (her && !String(baseOpts.herView || "").trim()) baseOpts = { ...baseOpts, herView: her };
   } catch {}
   // 2026-11-13（任务 B）：插件贡献的 skills/memory 也按"稳定/易变"分流。
   // 待兑现承诺（yuanshu:prompt:promises）自带「N 天前/已逾期」这类随时间变的措辞，
