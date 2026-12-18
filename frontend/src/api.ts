@@ -1416,6 +1416,35 @@ export const HerViewApi = {
   importLegacy: () => api<{ ok: boolean; added: number; skipped: { tombstoned: number; suppressed: number; duplicate: number; invalid: number } }>('/api/you-in-my-eyes/import-legacy', { method: 'POST' }),
 }
 
+// ── 创作质检：视频黑帧/重复/字幕/声音、演示稿溢出、图片、代码；缺陷可定位到时间点/页码/文件 ──
+export type QualityIssue = {
+  code: string; severity: 'error' | 'warn' | 'info'; message: string
+  file?: string; page?: number; line?: number; title?: string; selector?: string; reason?: string
+  timepoint?: string; timeStart?: number; timeEnd?: number; durationSec?: number
+}
+export type QualityReport = {
+  id?: string; ok: boolean; status?: string; kind: 'video' | 'deck' | 'image' | 'code'; target: string
+  at?: string; pages?: number; issues: QualityIssue[]; summary?: Record<string, any>
+}
+export type QualityFixRound = {
+  round: number; at?: string; beforeIssues: number; afterIssues: number | null
+  changed?: boolean | null; fixSummary?: string; error?: string; remainingMs?: number
+}
+export type QualityAutoFixReport = {
+  id?: string; kind: string; target: string; ok: boolean; status?: string; stoppedReason?: string
+  maxRounds: number; budgetMs: number; elapsedMs?: number; rounds: QualityFixRound[]
+  originalPath?: string; finalPath?: string
+  before?: { ok?: boolean; issues: QualityIssue[] }; after?: { ok?: boolean; issues: QualityIssue[] }
+  comparison?: { original?: string; current?: string; beforeCount: number; afterCount: number; beforeIssues: QualityIssue[]; afterIssues: QualityIssue[]; rounds: QualityFixRound[] }
+}
+export const CreativeQualityApi = {
+  check: (kind: string, target: string) =>
+    api<{ report: QualityReport }>('/api/creative-quality/check', { method: 'POST', body: { kind, target }, timeoutMs: 240_000 }),
+  reports: () => api<{ reports: QualityReport[] }>('/api/creative-quality/reports'),
+  autofix: (kind: string, target: string, opts?: { maxRounds?: number; budgetMs?: number }) =>
+    api<{ report: QualityAutoFixReport }>('/api/creative-quality/autofix', { method: 'POST', body: { kind, target, ...(opts || {}) }, timeoutMs: 300_000 }),
+}
+
 // ── 帮你跟进（2026-11-29）：用户自己说过要办的事 + 快用完的东西 ──
 export type FollowupItem = {
   id: string; kind: 'todo' | 'supply'; supply?: string; text: string; at: string; due: string

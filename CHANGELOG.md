@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [2.248.0] - 2026-12-18
+
+### 创作质量
+
+- 创作页新增「质检」标签（frontend/src/components/views/QualityPanel.tsx），支持视频、演示稿、图片、代码四类检查
+- 视频：`blackdetect` 查黑帧、`freezedetect` 查画面冻结/重复帧、`silencedetect` 查静音段、音频轨缺失；字幕查内嵌字幕轨或同名 .srt/.vtt/.ass 文件（缺失/为空明确提示）；黑帧/冻结/静音带起止时间与 `00:00.0` 时间点
+- 演示稿：Chromium 实测 1280×720 溢出（页面滚动、元素裁切、文字越界），定位到页码 + 文件 + 选择器；复用现有 slides-lint（字号/对比度/要点过载/外链等）；浏览器不可用时退回静态密度估算并明确标注
+- 图片：分辨率偏低、纯色/空镜（复用 ffmpeg 32×32 灰度统计）、可疑小文件；缺陷定位到文件
+- 代码：JS/MJS/CJS 用 `node --check`，JSON 解析，Python compile；语法错误定位到文件与行号
+- 自动修正硬护栏（engine/creative-quality.mjs → runAutoFix）：最多 2 轮（传入更大也会截到 2）；任何修正前把目标完整备份到 `记忆/运行时/创作质检/原件/`；预算内才开下一轮，超预算立即停止（stoppedReason=budget）；报告保存 before/after 问题列表、轮次日志、原版路径与当前版路径；演示稿溢出内置保守修正器（只对溢出页逐轮 zoom ×0.88），视频/图片/代码只检查不改
+- API：POST `/api/creative-quality/check`、GET `/api/creative-quality/reports`、POST `/api/creative-quality/autofix`（仅演示稿内置修正）；报告落盘 `记忆/运行时/创作质检/`（保留最近 50 份）
+- 测试：新增 creative-quality 8 条（纯解析、代码/演示稿/图片/视频定位、自动修正轮数/预算/原版备份/对比、API 路由、接线契约）；相关 workshop/UI/安全回归通过
+
 ## [2.247.0] - 2026-12-18
 
 ### 个人化成长：她眼中的你

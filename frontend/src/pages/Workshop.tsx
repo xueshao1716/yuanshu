@@ -1,5 +1,5 @@
 import { useState, useRef, useLayoutEffect } from 'react'
-import { ImagePlus, Presentation, BookOpen, Smartphone, Film, Clapperboard, Workflow, Box } from 'lucide-react'
+import { ImagePlus, Presentation, BookOpen, Smartphone, Film, Clapperboard, Workflow, Box, ShieldCheck } from 'lucide-react'
 import PageHeader from '../components/PageHeader'
 import GeneratePanel from '../components/panels/GeneratePanel'
 import VideoGeneratePanel from '../components/panels/VideoGeneratePanel'
@@ -11,10 +11,11 @@ import WorkshopUiBoard from '../components/WorkshopUiBoard'
 import { StoryPanel } from './StoryWorkbench'
 import Canvas from './Canvas'
 import Scene3DTab from '../components/views/Scene3DTab'
+import QualityPanel from '../components/views/QualityPanel'
 
 // ── 专项工作台：出图 / 视频 / PPT / 小说 / 界面工坊 / 连续创作 / 无限画布 ──
 
-type Tab = 'image' | 'video' | 'ppt' | 'novel' | 'ui' | 'story' | 'canvas' | 'scene3d'
+type Tab = 'image' | 'video' | 'ppt' | 'novel' | 'ui' | 'story' | 'canvas' | 'scene3d' | 'quality'
 const TABS: [Tab, typeof ImagePlus | typeof Film, string][] = [
   ['image', ImagePlus, 'AI 绘画'],
   ['video', Film, '视频工坊'],
@@ -24,6 +25,7 @@ const TABS: [Tab, typeof ImagePlus | typeof Film, string][] = [
   ['ui', Smartphone, '界面工坊'],
   ['canvas', Workflow, '对比台'],
   ['scene3d', Box, '3D 空间'],
+  ['quality', ShieldCheck, '质检'],
 ]
 
 export default function Workshop({ initialTab }: { initialTab?: Tab } = {}) {
@@ -104,6 +106,7 @@ export default function Workshop({ initialTab }: { initialTab?: Tab } = {}) {
         {tab === 'novel' && <NovelStudioView />}
         {tab === 'story' && <StoryPanel />}
         {tab === 'ui' && <WorkshopUiBoard />}
+        {tab === 'quality' && <QualityPanel />}
       </div>
     </div>
   )
