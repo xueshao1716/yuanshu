@@ -1479,6 +1479,58 @@ export const RelayApi = {
     api<{ job: RelayJob }>(`${relayJobPath(id)}/control`, { method: 'POST', body: { action } }),
 }
 
+// ── 数据保障：本地加密增量备份、可选网盘镜像、存储用量、迁移演练 ──
+export type DataGuardCategoryUsage = { key: string; label: string; files: number; bytes: number }
+export type DataGuardSnapshot = {
+  id: string; createdAt: string; label?: string; labelText?: string; fileCount: number; bytes: number
+  newObjects?: number; reusedObjects?: number; bytesAdded?: number; categories?: Record<string, number>
+}
+export type DataGuardDrillChecks = {
+  credentialsCopied?: boolean; deviceAuthorizationCopied?: boolean; fingerprintCopied?: boolean
+  verifiedAbsent?: string[]; skippedForbidden?: number; zeroForbidden?: boolean
+  noCredentialCopied?: boolean; noDeviceAuthCopied?: boolean; noFingerprintCopied?: boolean; note?: string
+}
+export type DataGuardDrill = {
+  id?: string; at?: string; ok: boolean; snapshotId?: string; label?: string; snapshotCreatedAt?: string
+  expectedCategories?: string[]; missingCategories?: string[]; categories?: Record<string, number>; manifestCounts?: Record<string, number>
+  restoredFiles?: number; restoredBytes?: number; verifiedHashes?: number
+  countsMatch?: boolean; integrityOk?: boolean; tempCleaned?: boolean; checks?: DataGuardDrillChecks
+}
+export type DataGuardStatus = {
+  at: string; paths: { workspace: string; sessions: string; agent: string; backupRoot: string; keyFile: string }
+  repo: { exists: boolean; algorithm?: string; kdf?: string; kdfParams?: Record<string, number>; createdAt?: string }
+  keyFile: { exists: boolean; path: string }
+  settings: { mirrorDir: string }
+  snapshots: DataGuardSnapshot[]
+  usage: {
+    at?: string; categories: DataGuardCategoryUsage[]; source: { files: number; bytes: number }
+    backup: { files: number; bytes: number; snapshots: number }; excludedForbiddenSeen?: number
+  }
+  lastDrill?: DataGuardDrill | { id?: string; at?: string; snapshotId?: string; ok?: boolean; restoredFiles?: number; summary?: DataGuardDrill } | null
+  categories: { key: string; label: string }[]
+  excluded: string[]
+  encryption: { algorithm: string; kdf: string; keyLocation: string }
+}
+export type DataGuardBackupResult = {
+  ok: boolean
+  backup: {
+    id: string; createdAt: string; label: string; fileCount: number; totalBytes: number
+    newObjects: number; reusedObjects: number; bytesAdded: number; skippedLarge?: number; forbiddenSkipped?: number
+    categories: Record<string, { count: number; bytes: number }>; manifest?: string; backupRoot?: string
+  }
+  mirror?: { ok: boolean; dir?: string; copiedObjects?: number; copiedSnapshots?: number; error?: string } | null
+  warnings?: string[]
+}
+export const DataGuardApi = {
+  status: () => api<DataGuardStatus>('/api/data-guard/status', { timeoutMs: 180_000 }),
+  backup: (body: { label?: string; passphrase?: string; categories?: string[] }) =>
+    api<DataGuardBackupResult>('/api/data-guard/backup', { method: 'POST', body, timeoutMs: 600_000 }),
+  drill: (body: { passphrase?: string; snapshotId?: string }) =>
+    api<{ drill: DataGuardDrill }>('/api/data-guard/drill', { method: 'POST', body, timeoutMs: 600_000 }),
+  settings: (mirrorDir: string) =>
+    api<{ ok: boolean; settings: { mirrorDir: string } }>('/api/data-guard/settings', { method: 'POST', body: { mirrorDir } }),
+}
+
 // ── 帮你跟进（2026-11-29）：用户自己说过要办的事 + 快用完的东西 ──
 export type FollowupItem = {
   id: string; kind: 'todo' | 'supply'; supply?: string; text: string; at: string; due: string

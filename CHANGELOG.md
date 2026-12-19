@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+## [2.250.0] - 2026-12-19
+
+### 数据保障
+
+- 新增 engine/data-guard.mjs：本地加密增量备份 + 可选网盘镜像 + 存储用量 + 迁移演练/恢复
+  · 备份范围七类：项目（记忆/项目.json、项目/**）、记忆（记忆.md + 记忆/**，排除运行时/快照/归档/备份）、会话（sessions/**/*.jsonl）、偏好（她眼中的你/人格定义/外观/黄金事实/宪法等）、技能（技能/**、skills/**）、公仔（.yuanshu/companion.json + .yuanshu/portraits/**）、任务（承诺兑现/跟进/长期目标/流程/** + agent/time-tasks.json）
+  · 明确不备份也不恢复：.token、设备令牌、配对日志、auth/models 凭据、指纹/设备标识、记忆/运行时（黄金事实白名单除外）；目标目录里同样检查不得出现这些路径
+  · 加密：AES-256-GCM + scrypt(N=16384,r=8,p=1)；密钥来自口令/环境变量或本机密钥文件（默认 ~/.yuanshu/backup.key，0700/0600，永不进备份或网盘镜像）；错误口令/密钥明确拒绝
+  · 增量：内容寻址对象 objects/<sha前2>/<sha>.bin，相同内容复用不重写；manifest 加密存 snapshots/<id>.enc；index.json 仅存非敏感元数据；支持 retain 与未引用对象回收
+  · 可选网盘：设置 mirrorDir（OneDrive/坚果云等同步文件夹）后，每次备份把缺失的密文对象、快照、index/repo 补到镜像；不复制密钥
+  · 恢复：默认只写空目录（非空返回 409 防覆盖），逐对象解密 + sha256 校验 + 路径安全检查；恢复后返回迁移检查（凭据/设备授权/指纹均未复制）
+  · 迁移演练：恢复到全新临时目录，核对七类计数、文件数/哈希完整性、凭据/设备授权/指纹不照搬，清理临时目录并保留最近 20 份演练报告与 lastDrill
+  · 存储用量：按七类统计源文件数/字节，备份仓库对象/快照占用，排除的敏感文件计数
+- API（engine/data-guard-api.mjs）：GET /api/data-guard/status、POST /api/data-guard/backup、POST /api/data-guard/drill、POST /api/data-guard/settings；仅主机（主令牌）可操作，设备令牌 403；server 默认仓库 ~/.yuanshu/backups、密钥 ~/.yuanshu/backup.key，可用 YUANSHU_BACKUP_DIR / YUANSHU_BACKUP_KEY_FILE 覆盖
+- CLI（scripts/data-guard.mjs）：status / backup / drill / restore（restore 需 --target-workspace/--target-sessions/--target-agent，目标须为空除非 --overwrite；支持 --passphrase/--snapshot/--categories）
+- 前端新增「数据保障」页（#/guard，更多 → 数据保障）：仓库/加密/密钥/源数据概览、口令/备注 + 立即增量备份、迁移演练（恢复到空目录）、存储用量表、可选网盘镜像目录保存、最近演练结果（七类计数、完整性、凭据/设备授权/指纹未照搬）、备份快照列表、备份范围与排除说明；api.ts 增加 DataGuardApi；nav/route-labels 同步 guard
+- 测试：新增 data-guard 6 条（七类备份+排除+加密+增量、可选网盘镜像、清空恢复+错误口令+非空拒绝、迁移演练+状态/用量、API 主机鉴权、接线契约）；相关 UI/nav/security/relay 回归通过
+
 ## [2.249.0] - 2026-12-18
 
 ### 多端接力

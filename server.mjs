@@ -251,6 +251,7 @@ import { createHerViewRoutes } from "./engine/her-view-api.mjs";
 import { createCreativeQualityRoutes } from "./engine/creative-quality-api.mjs";
 import { createDeviceRelayStore, createHostRelayRunner } from "./engine/device-relay.mjs";
 import { createDeviceRelayRoutes } from "./engine/device-relay-api.mjs";
+import { createDataGuardRoutes } from "./engine/data-guard-api.mjs";
 import { initWorkspaceApi, WS_ROOT, findWorkspaceFiles, wsSafePath, saveArtifact, saveArtifactFromFile, handleWsTree, handleWsFile, handleWsRead, handleWsPreview, handleWsWrite, handleWsArtifacts, wsNextVersion, handleWsDeliver, handleWsPackage, handleWsDeliveries, handleWsRename, handleWsDelete, handleWsSearch, handleWsProjectCreate, handleWsConvert } from "./engine/workspace-api.mjs";
 import { configureMarkdownImages } from "./engine/media/markdown-images.mjs";
 
@@ -8595,6 +8596,15 @@ const boardApi = createBoardApi({
   API_ROUTES.push(...createDeviceRelayRoutes({
     wsRoot: () => WS_ROOT, store: relayStore, json, readBody, actorOf: requestActor,
     kick: kickRelay, onRevoked: () => { _deviceTokenCache.clear(); },
+  }));
+
+  // 2026-12-20（2.250.0）数据保障：本地加密增量备份 + 可选网盘镜像 + 存储用量 + 迁移演练。
+  // 仅主机可操作；备份仓库/密钥默认在用户目录 ~/.yuanshu 下，不随工作区清空而丢失，也绝不进备份。
+  API_ROUTES.push(...createDataGuardRoutes({
+    wsRoot: () => WS_ROOT, sessionsDir: SESSIONS_DIR, agentDir: AGENT_DIR,
+    backupRoot: process.env.YUANSHU_BACKUP_DIR || path.join(os.homedir(), ".yuanshu", "backups"),
+    keyFile: process.env.YUANSHU_BACKUP_KEY_FILE || path.join(os.homedir(), ".yuanshu", "backup.key"),
+    json, readBody, actorOf: requestActor,
   }));
 
   API_ROUTES.push(["GET", "/api/logs/tail", async (res, _req, url) => {

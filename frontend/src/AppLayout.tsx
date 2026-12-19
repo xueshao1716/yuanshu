@@ -47,6 +47,7 @@ const GrantsPage = lazy(() => import('./pages/Grants'))
 const GoalsPage = lazy(() => import('./pages/Planning'))
 const ProjectsPage = lazy(() => import('./pages/Projects'))
 const RelayPage = lazy(() => import('./pages/Relay'))
+const GuardPage = lazy(() => import('./pages/Guard'))
 function FollowupsPage() { return <GoalsPage followups /> }
 const AboutMePage = lazy(() => import('./pages/AboutMe'))
 const TvPage = lazy(() => import('./pages/Tv'))
@@ -106,6 +107,7 @@ const PAGE_ROUTES: PageRoute[] = [
   { route: 'goals', icon: Target, label: ROUTE_LABELS.goals, Page: GoalsPage },
   { route: 'projects', icon: FolderKanban, label: ROUTE_LABELS.projects, Page: ProjectsPage },
   { route: 'relay', icon: RefreshCw, label: ROUTE_LABELS.relay, Page: RelayPage },
+  { route: 'guard', icon: Database, label: ROUTE_LABELS.guard, Page: GuardPage },
   { route: 'sop', icon: Workflow, label: ROUTE_LABELS.sop, Page: SopFlowsPage },
   { route: 'followups', icon: ListTodo, label: ROUTE_LABELS.followups, Page: FollowupsPage, nav: false },
   { route: 'aboutme', icon: UserRound, label: ROUTE_LABELS.aboutme, Page: AboutMePage },

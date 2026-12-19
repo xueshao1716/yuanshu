@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   Activity, Bot, Film, BrainCircuit, ClipboardCheck, Cpu, Factory, FolderKanban,
   LayoutDashboard, LayoutGrid, UserRound, MonitorCog, PackageCheck, Layers, Palette, PanelRight, ShieldCheck, Sparkles, Workflow,
-  TerminalSquare, X, Download, Target, RefreshCw,
+  TerminalSquare, X, Download, Target, RefreshCw, Database,
 } from 'lucide-react'
 import ProfileManager from '../onboarding/ProfileManager'
 import { PatchBadge } from '../../soul/usePatches'
@@ -20,6 +20,7 @@ const MORE_ROUTES: { route: Route; icon: typeof Sparkles; label: string }[] = [
   { route: 'goals', icon: Target, label: ROUTE_LABELS.goals },
   { route: 'projects', icon: FolderKanban, label: ROUTE_LABELS.projects },
   { route: 'relay', icon: RefreshCw, label: ROUTE_LABELS.relay },
+  { route: 'guard', icon: Database, label: ROUTE_LABELS.guard },
   { route: 'sop', icon: Workflow, label: ROUTE_LABELS.sop },
   { route: 'aboutme', icon: UserRound, label: ROUTE_LABELS.aboutme },
   { route: 'grants', icon: ShieldCheck, label: ROUTE_LABELS.grants },
