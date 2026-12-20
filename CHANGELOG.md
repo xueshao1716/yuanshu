@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-20
+
+### 例行任务中心升级（Hermes 1.0 启发的呈现）
+
+- 任务中心按状态分组：需要处理 / 已计划 / 已暂停 / 已结束；最近一次运行失败（error / missed / interrupted）或结果通知失败/未确认的任务置顶到「需要处理」；出现更新的成功运行后自动回到原状态分组；执行中不误报
+- 失败卡片直接显示失败原因/时间与「立即重试」；展开运行历史后，失败条目也可单独重试
+- 运行历史里带 runId 的条目提供「继续聊」：打开原运行所在会话并切到对话继续追问（RunsApi.get → selectSession → #/chat）
+- 统一待办收件箱 /api/inbox/pending 新增「例行任务需要处理」组：把失败/通知未送达的例行任务汇总到 Gateway「待你处理」，点「去处理」直达任务中心
+- 判定逻辑纯函数化：engine/task-center.mjs（服务端收件箱）与 frontend/src/lib/task-center.mjs（任务中心 UI）共用同一套 latestTaskRun / taskAttention / taskGroup / groupTasks / routineInboxItems
+- 测试：新增 task-center 5 条（最新运行判定、失败置顶/新成功覆盖/运行中不误报、状态分组、收件箱条目、接线契约）；task / inbox / time-engine / UI / naming 相关回归通过
+
 ## [3.0.0] - 2026-12-20
 
 ### 有边界的自主工作

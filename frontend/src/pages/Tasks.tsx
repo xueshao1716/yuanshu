@@ -2,8 +2,10 @@ import ThemedSelect from '../components/ThemedSelect'
 import { useRef, useState } from 'react'
 import { Trash2, Play, Pause, RotateCcw, Archive, ChevronDown, ChevronRight, Loader2, Square, CalendarClock, Clock3, AlertTriangle, Plus, CheckCircle2, CircleX, Timer, ChevronUp } from 'lucide-react'
 import useSWR from 'swr'
-import { TasksApi } from '../api'
+import { TasksApi, RunsApi } from '../api'
 import type { TimeTask } from '../api'
+import { useApp } from '../store'
+import { groupTasks, taskAttention } from '../lib/task-center.mjs'
 import EmptyState from '../components/EmptyState'
 import PageHeader from '../components/PageHeader'
 import SectionHeader from '../components/SectionHeader'
@@ -85,9 +87,30 @@ function runTimestamp(startedAt: string) {
   return Number.isFinite(value) ? value : 0
 }
 
-function RunHistory({ id }: { id: string }) {
+function RunHistory({ id, onRetry }: { id: string; onRetry?: () => Promise<void> | void }) {
   const { data, error, isLoading } = useSWR(`task-history-${id}`, () => TasksApi.history(id), { dedupingInterval: 5000, refreshInterval: 15000 })
   const [expandedResults, setExpandedResults] = useState<Set<string>>(new Set())
+  const [openingRun, setOpeningRun] = useState('')
+  const [retrying, setRetrying] = useState(false)
+  const [runActionError, setRunActionError] = useState('')
+  const { selectSession } = useApp()
+  const openRunChat = async (runId?: string) => {
+    if (!runId || openingRun) return
+    setOpeningRun(runId); setRunActionError('')
+    try {
+      const run = await RunsApi.get(runId)
+      if (!run?.sessionId) { setRunActionError('这次运行没有可打开的会话'); return }
+      selectSession(run.sessionId)
+      location.hash = '#/chat'
+    } catch (e: any) { setRunActionError(e?.message || '打开会话失败') }
+    finally { setOpeningRun('') }
+  }
+  const retry = async () => {
+    if (retrying || !onRetry) return
+    setRetrying(true); setRunActionError('')
+    try { await onRetry() } catch (e: any) { setRunActionError(e?.message || '重试失败') }
+    finally { setRetrying(false) }
+  }
   if (isLoading) return <div className="text-[11px] text-pi-dim2 py-2">加载历史…</div>
   const hist = data?.history || []
   if (!hist.length && error) return <div role="status" className="text-[11px] text-pi-danger py-2">运行记录加载失败</div>
@@ -133,6 +156,7 @@ function RunHistory({ id }: { id: string }) {
       </div>
 
       <div className="mt-3 space-y-4">
+        {runActionError && <p role="alert" className="text-[11px] text-pi-danger">{runActionError}</p>}
         {groups.map(group => (
           <section key={group.key} aria-label={`${group.label}运行记录`}>
             <div className="mb-1.5 flex items-center gap-2 px-0.5">
@@ -161,6 +185,16 @@ function RunHistory({ id }: { id: string }) {
                           <time className="text-[11px] font-medium tabular-nums text-pi-text" dateTime={h.startedAt}>{formatRunTime(h.startedAt)}</time>
                           {h.trigger && <span className="text-[10px] text-pi-dim2">{h.trigger === 'manual' ? '手动' : '定时'}</span>}
                           {h.status !== 'missed' && h.status !== 'interrupted' && <span className="ml-auto inline-flex items-center gap-1 text-[10px] text-pi-dim2"><Timer className="h-3 w-3" />{formatRunDuration(h.durationMs)}</span>}
+                          {h.status === 'error' && onRetry && (
+                            <button type="button" disabled={retrying} onClick={() => void retry()} className="inline-flex items-center gap-0.5 rounded-pi-pill border border-pi-danger/30 px-1.5 py-0.5 text-[10px] text-pi-danger hover:bg-pi-danger/10 disabled:opacity-50">
+                              <RotateCcw className="h-3 w-3" aria-hidden="true" />{retrying ? '重试中…' : '重试'}
+                            </button>
+                          )}
+                          {h.runId && (
+                            <button type="button" disabled={openingRun === h.runId} onClick={() => void openRunChat(h.runId)} className="inline-flex items-center gap-0.5 rounded-pi-pill border border-pi-border-soft px-1.5 py-0.5 text-[10px] text-pi-accent hover:bg-pi-accent/10 disabled:opacity-50" title="打开这次运行所在的会话，接着聊">
+                              {openingRun === h.runId ? '打开中…' : '继续聊'}
+                            </button>
+                          )}
                         </div>
                         {h.delivery && <div className="mt-1 text-[11px] text-pi-dim2">通知 · {DELIVERY_LABEL[h.delivery.status]}</div>}
                         <div className="task-run-result mt-1.5 flex items-start gap-2">
@@ -230,6 +264,8 @@ export default function Tasks() {
 
   const activeCount = tasks.filter(t => t.state === 'active').length
   const runningCount = tasks.filter(t => t.running).length
+  const groups = groupTasks(tasks)
+  const attentionCount = groups.find(g => g.key === 'attention')?.items.length || 0
 
   return (
     <div className="flex-1 overflow-y-auto relative z-10">
@@ -238,6 +274,7 @@ export default function Tasks() {
           title="任务中心"
           meta={(activeCount > 0 || runningCount > 0) ? (
             <div className="flex items-center gap-3 text-[11px]">
+              {attentionCount > 0 && <span className="text-pi-danger">{attentionCount} 个需要处理</span>}
               {activeCount > 0 && <span className="text-pi-accent">{activeCount} 个调度中</span>}
               {runningCount > 0 && <span className="text-pi-success">{runningCount} 个执行中</span>}
             </div>
@@ -257,15 +294,23 @@ export default function Tasks() {
               action={{ label: '创建第一个任务', onClick: focusCreateForm }}
             />
           )}
-          {tasks.map(t => {
+          {groups.filter(g => g.items.length > 0).map(g => (
+            <section key={g.key} aria-label={`任务分组：${g.label}`} className="space-y-2.5">
+              <div className="flex items-center gap-2 pt-1">
+                <h3 className={`text-xs font-semibold ${g.key === 'attention' ? 'text-pi-danger' : 'text-pi-dim'}`}>{g.label} <span className="ml-0.5 text-[10px] font-normal text-pi-dim2">{g.items.length}</span></h3>
+                {g.key === 'attention' && <span className="text-[10px] text-pi-dim2">最近一次失败或结果通知未送达；重试成功后自动回到原分组</span>}
+                <span className="h-px flex-1 bg-pi-border-soft" aria-hidden="true" />
+              </div>
+          {g.items.map(t => {
             const isExpanded = expanded.has(t.id)
+            const attention = taskAttention(t)
             const canRun = t.state === 'active' && !t.running
             const canPause = t.state === 'active'
             const canResume = t.state === 'paused'
             const canArchive = t.state !== 'archived'
 
             return (
-              <div key={t.id} className={`task-card panel !p-3.5 card-hover group/task group ${t.running ? 'ring-1 ring-pi-accent/30' : ''}`}>
+              <div key={t.id} className={`task-card panel !p-3.5 card-hover group/task group ${t.running ? 'ring-1 ring-pi-accent/30' : attention ? 'ring-1 ring-pi-danger/30' : ''}`}>
                 <div className="task-card__body flex items-start gap-3">
                   <div className="w-11 h-11 rounded-pi-md bg-pi-accent/12 border border-pi-accent/25 flex flex-col items-center justify-center flex-shrink-0"
                     style={{ boxShadow: 'inset 0 1px 0 rgba(255,255,255,.06)' }}>
@@ -340,15 +385,28 @@ export default function Tasks() {
                     </button>
                   </div>
                 </div>
+                {attention && (
+                  <div className="mt-2 ml-14 rounded-pi-md border border-pi-danger/30 bg-pi-danger/5 px-2.5 py-2 text-[11px] text-pi-text flex flex-wrap items-center gap-2">
+                    <AlertTriangle className="w-3.5 h-3.5 text-pi-danger flex-shrink-0" aria-hidden="true" />
+                    <span className="font-medium text-pi-danger">{attention.kind === 'run' ? (attention.status === 'error' ? '上次运行失败' : attention.status === 'missed' ? '上次到点未执行' : '上次执行被中断') : attention.message}</span>
+                    {attention.kind === 'run' && <span className="min-w-0 flex-1 break-words text-pi-dim">{attention.message}</span>}
+                    {attention.run?.startedAt && <span className="text-pi-dim2">{formatRunTime(attention.run.startedAt)}</span>}
+                    <button type="button" disabled={actionBusy === t.id || t.running} onClick={() => doAction(t.id, () => TasksApi.runNow(t.id))} className="btn-ghost !min-h-8 !px-2 text-xs text-pi-danger ml-auto inline-flex items-center gap-1 disabled:opacity-50">
+                      <RotateCcw className="w-3 h-3" aria-hidden="true" />立即重试
+                    </button>
+                  </div>
+                )}
                 {/* 运行历史（展开时加载） */}
                 {isExpanded && t.history?.length > 0 && (
                   <div className="task-history-shell ml-14 mt-2 pl-3 border-l border-pi-border-soft">
-                    <RunHistory id={t.id} />
+                    <RunHistory id={t.id} onRetry={() => doAction(t.id, () => TasksApi.runNow(t.id))} />
                   </div>
                 )}
               </div>
             )
           })}
+            </section>
+          ))}
           </div>
         </section>
 

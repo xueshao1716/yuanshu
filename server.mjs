@@ -254,6 +254,7 @@ import { createDeviceRelayRoutes } from "./engine/device-relay-api.mjs";
 import { createDataGuardRoutes } from "./engine/data-guard-api.mjs";
 import { createAutonomyStore, createAutonomyHostRunner } from "./engine/bounded-autonomy.mjs";
 import { createBoundedAutonomyRoutes } from "./engine/bounded-autonomy-api.mjs";
+import { routineInboxItems } from "./engine/task-center.mjs";
 import { initWorkspaceApi, WS_ROOT, findWorkspaceFiles, wsSafePath, saveArtifact, saveArtifactFromFile, handleWsTree, handleWsFile, handleWsRead, handleWsPreview, handleWsWrite, handleWsArtifacts, wsNextVersion, handleWsDeliver, handleWsPackage, handleWsDeliveries, handleWsRename, handleWsDelete, handleWsSearch, handleWsProjectCreate, handleWsConvert } from "./engine/workspace-api.mjs";
 import { configureMarkdownImages } from "./engine/media/markdown-images.mjs";
 
@@ -5434,6 +5435,11 @@ const API_ROUTES = [
     try {
       const asks = (typeof listAsks === "function" ? listAsks() : []) || [];
       push("asks", "等你拍板", asks.map((a) => ({ id: a.id, title: String(a.question || a.text || "一件事").slice(0, 60), at: a.at })), "#/gateway");
+    } catch {}
+    try {
+      // 2026-12-20（3.1.0）：例行任务上次失败/结果通知未确认 → 进「待你处理」收件箱，点去处理直达任务中心
+      const routine = routineInboxItems(timeEngine ? timeEngine.list() : []);
+      push("routine", "例行任务需要处理", routine, "#/tasks");
     } catch {}
     try {
       const props = (readEvoProposals(SELF_CHANGE_ROOT) || []).filter((x) => x.status === "PROPOSED" || x.status === "AWAITING_APPROVAL");

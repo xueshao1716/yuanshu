@@ -1206,8 +1206,9 @@ export const SubagentApi = {
 // ── 定时任务（时间引擎）──
 export interface TimeTaskRun {
   queueId: string; startedAt: string; durationMs: number; status: string; result: string
+  runId?: string
   trigger?: 'manual' | 'schedule'
-  delivery?: { status: 'sent' | 'failed' | 'paused' | 'in-app' | 'unconfirmed'; wechat?: string; pushplus?: string }
+  delivery?: { status: 'sent' | 'failed' | 'paused' | 'in-app' | 'unconfirmed'; wechat?: string; pushplus?: string; eventId?: string | null }
 }
 export interface TimeTask { id: string; type: 'daily' | 'weekly' | 'once'; at: string; day?: number | null; date?: string | null; prompt: string; label: string; created: string; lastRun?: string | null; runs?: number; state?: string; running?: boolean; history?: TimeTaskRun[] }
 export const TasksApi = {
