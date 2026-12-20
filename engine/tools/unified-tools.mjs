@@ -18,6 +18,7 @@ import { withFileLock, FileLockTimeoutError } from "../file-lock.mjs";
 import { lockedSkillDirOf, commandTouchesLockedSkill } from "../learning/skill-lock.mjs";
 import { DOC_EXTS, extractDocText } from "../doc-extract.mjs";
 import { readSlice } from "../read-slice.mjs";
+import { buildAuditDigest } from "../audit-digest.mjs";
 
 /** 命令里是否出现受保护文件。返回命中片段，没命中返回空串。 */
 export function protectedHit(cmd) {
@@ -93,6 +94,8 @@ export const BASE_TOOL_SCHEMAS = [
   // git-bash 的路径/引号/编码语义和 Windows 不是一套，真机上会把工具调用次数翻倍。
   { type: "function", function: { name: "pwsh", get description() { return pwshToolDescription(); }, parameters: { type: "object", properties: { command: { type: "string", description: "要运行的 PowerShell 命令（脚本级也行，可多行）" } }, required: ["command"] } } },
   { type: "function", function: { name: "read", description: "读取文件内容（工作空间内相对路径，或磁盘上的绝对路径）。Word/Excel/PPT/PDF（.docx .xlsx .xls .pptx .pdf）会自动转成文本和表格，不用自己写脚本。默认最多返回前 50000 字符，超过一定带「已截断」提示；大 JSONL/日志要看最新记录时用 tail 只读末尾若干行（例：{path, tail: 40}），或按行号用 offset/limit，不要整文件读后凭开头判断", parameters: { type: "object", properties: { path: { type: "string", description: "文件路径" }, offset: { type: "integer", minimum: 1, description: "可选：从第几行开始（1 起始）" }, limit: { type: "integer", minimum: 1, description: "可选：最多读多少行" }, tail: { type: "integer", minimum: 1, description: "可选：只读最后 N 行（看大日志/JSONL 最新记录用）" } }, required: ["path"] } } },
+  // 2026-12-20：动作审计 10MB+，不再直接喂原始 JSONL；按天压成小摘要（工具返回 + 写 记忆/运行时/动作审计/YYYY-MM-DD.md）
+  { type: "function", function: { name: "audit_digest", description: "查看动作审计的按天压缩摘要（当日成功/失败/工具计数、涉及 run/session 数、最近 N 条完成动作、文件最新时间），并写入 记忆/运行时/动作审计/YYYY-MM-DD.md。动作审计.jsonl 很大（10MB+），不要直接 read 全文或大段 tail；晚报/早报/日报需要知道今天或最近做了什么，优先用这个工具。参数都可选：day=YYYY-MM-DD（默认今天），limit=最近动作条数（默认 20，最多 50）。", parameters: { type: "object", properties: { day: { type: "string", description: "可选：YYYY-MM-DD，默认今天" }, limit: { type: "integer", minimum: 1, maximum: 50, description: "可选：最近完成动作条数，默认 20" } } } } },
   { type: "function", function: { name: "write", description: "写入文件（自动创建目录）。文件很大时**必须分块**：第一块不带 append，后面的块带 append:true 追加（一次写太大的文件会被单次输出上限截断，整轮白费）", parameters: { type: "object", properties: { path: { type: "string", description: "文件路径（相对工作空间）" }, content: { type: "string", description: "文件内容（分块时是这一块的内容）" }, append: { type: "boolean", description: "true = 追加到文件末尾（分块写后续块用）；不传 = 覆盖写" } }, required: ["path", "content"] } } },
   { type: "function", function: { name: "edit", description: "用精确文本替换修改文件（先 read 再 edit）", parameters: { type: "object", properties: { path: { type: "string" }, oldText: { type: "string" }, newText: { type: "string" } }, required: ["path", "oldText", "newText"] } } },
   // 2026-11-05：读网页正文（公众号这类正文在 HTML 里的直接抓；需要 JS 的用 headless 渲染）
@@ -765,6 +768,20 @@ export function createUnifiedToolExecutor(deps = {}) {
             return { text: `⏱ PowerShell 超过 ${Math.round(psTimeoutMs / 1000)} 秒被终止（已杀进程树）。不要原样重试：缩小范围、或改成脚本文件跑、或改用 bash。`, isError: true };
           }
           return { text: `PowerShell 执行失败: ${msg.slice(0, 200)}`, isError: true };
+        }
+      }
+      if (name === "audit_digest") {
+        try {
+          const r = await buildAuditDigest(getCwd(), {
+            day: args?.day ? String(args.day) : undefined,
+            limit: args?.limit,
+            now: Date.now(),
+            write: true,
+          });
+          if (!r.ok) return { text: `动作审计摘要读取失败：${r.error}`, isError: true };
+          return { text: r.text, isError: false };
+        } catch (e) {
+          return { text: `动作审计摘要读取失败：${String(e?.message || e).slice(0, 160)}`, isError: true };
         }
       }
       if (name === "read") {

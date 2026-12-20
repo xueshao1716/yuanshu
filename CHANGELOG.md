@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-20
+
+### 动作审计按天拆分摘要（不再把 10MB+ 原始审计喂进上下文）
+
+- 事故复盘后续：3.3.1 让 read 不再静默截断并支持 tail，但动作审计.jsonl 已 10–11MB / 2.8 万行——
+  这么大的数据本身就不该直接喂给模型，「只读末尾 40 行原始 JSONL」也只是权宜；现在按天拆成小摘要
+- 新增 engine/audit-digest.mjs（readline 流式读，不把整文件载入模型/内存）：
+  · 按本地日期过滤，统计当日记录行、完成动作数、成功/失败、工具计数、涉及 run/session 数、当天最早/最晚、文件最新一条时间
+  · before/after 按 argsHash 配对取参数，最近 N 条完成动作（新的在前），参数/错误各压到 100/80 字符
+  · 输出紧凑 Markdown 摘要（上限 7000 字符），同时写 记忆/运行时/动作审计/YYYY-MM-DD.md（小文件）；原始 动作审计.jsonl 作为冷数据不改写
+- 新增 scripts/audit-digest.mjs CLI：--day YYYY-MM-DD / --limit 20 / --ws D:/pi-workspace / --no-write；默认打印摘要并写当日 md
+- 新增元枢工具 audit_digest（BASE_TOOL_SCHEMAS + 执行分支）：参数 day（默认今天）/ limit（默认 20，最多 50）；
+  返回摘要并自动写当日 动作审计/YYYY-MM-DD.md；描述明确告诉模型动作审计很大、不要直接 read 全文或大段 tail，需要今天/最近做了什么时优先用它
+- 晚报任务提示词（用户数据 ~/.pi/agent/time-tasks.json，备份 .bak-20261220-pre-read-fix）改为先调用 audit_digest（limit: 20）；
+  只有工具不可用时才回退 node scripts/audit-digest.mjs --day 今天 --limit 20；仍保留先列目录、缺文件不猜、工作记忆旧日期注明旧
+- 真实数据实测：动作审计.jsonl 当前 11.34MB / 28,095 行；生成 2026-12-20.md 为 3,491 字节
+  （摘要：完成 106 次，成功 92 / 失败 14；8 个 run、6 个 session；bash×68、read×30 等；最近 20 条动作）
+- 测试：新增 audit-digest 5 条（按天过滤/配对/统计/最近动作、render 紧凑与空天、args 文本提取、
+  流式 build 写日报且不改原始文件、接线契约）；read-slice / watchdog / naming 回归通过
+- 版本 3.4.0，前端同步 public/app/dist；工作记忆.md（停在 10-28）与 文档/动手记录（仅 12-14 一份）是内容旧账，没有自动生成口，本次未编造内容
+
 ## [3.3.1] - 2026-12-20
 
 ### 修复 read 静默截断与看门狗缺文件误报
