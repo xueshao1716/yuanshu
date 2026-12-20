@@ -103,7 +103,7 @@ export default function UpdateNotice() {
 
   const apply = async () => {
     if (busy) return
-    if (!window.confirm('更新会拉取代码并重启服务，当前流式任务会中断。确定立即更新吗？')) return
+    if (!window.confirm('更新会拉取代码并重启服务；如果有任务正在执行，会先拦住等它们跑完再更新。确定继续吗？')) return
     setBusy(true); setPhase('applying'); setMessage('正在拉取更新并准备重启…')
     try {
       const result = await SystemApi.applyUpdate()

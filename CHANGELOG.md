@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-20
+
+### 更新/重启前先等正在执行的任务跑完（Hermes 1.0 启发的可靠性）
+
+- engine/auto-update.mjs 新增 activeWorkReasons：更新/重启前检查真正「正在执行」的工作
+  · 对话/任务轮次（runManager 非终态）
+  · 多端接力任务（running）
+  · 自主工作项目（running）
+  · 例行任务（running）
+  · 后台作业（jobPool running）
+- 排队中、等伙伴、离线被拦住、等待通知等已落盘的状态不阻止更新：重启后按原逻辑恢复或继续等待；不会为了更新硬中断正在跑的任务
+- server.mjs：updateBusySnapshot 汇总上述实时状态；自动更新 isIdle = 对话空闲（10 分钟无动静）且 updateBusySnapshot 为空；apply 前再查一次防竞态
+- 手动更新 POST /api/update/apply：有正在执行的任务时返回 409 + 可读 error + busy 列表，不记录更新锚点、不拉代码、不重启
+- 前端更新确认文案同步（UpdateNotice、系统页）：说明有任务正在执行时会先拦住等它们跑完；409 错误会直接显示在更新提示里
+- 测试：新增 update-guard 4 条（无活动任务、五类正在执行计数/标签、等待/排队不拦、接线契约）；auto-update/task-center 回归通过
+
 ## [3.1.0] - 2026-12-20
 
 ### 例行任务中心升级（Hermes 1.0 启发的呈现）

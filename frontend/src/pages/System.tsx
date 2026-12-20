@@ -84,7 +84,7 @@ export default function System() {
   }
   const applyUpdate = async () => {
     if (applying || !update?.ok || update.upToDate) return
-    if (!window.confirm('将拉取远端代码并重启服务，当前流式任务会中断。确定继续吗？')) return
+    if (!window.confirm('将拉取远端代码并重启服务；如果有任务正在执行，会先拦住等它们跑完再更新。确定继续吗？')) return
     setApplying(true); setApplyMsg('正在拉取更新…')
     try {
       const r = await SystemApi.applyUpdate()

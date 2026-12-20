@@ -244,7 +244,7 @@ import { initEnginePair, loadEnginePair, saveEnginePair, swapEnginePair, resolve
 import { decorateEngineStatus, isCorePlugin } from "./engine/engine-panel.mjs";
 import { readPromptPlugins, savePromptPlugin, removePromptPlugin, promptPluginDef } from "./engine/prompt-plugins.mjs";
 import { createAppReleaseRoutes } from "./engine/app-release.mjs";
-import { createAutoUpdater, checkWithImportance, runsIdle, applyViaHandler } from "./engine/auto-update.mjs";
+import { createAutoUpdater, checkWithImportance, runsIdle, applyViaHandler, activeWorkReasons } from "./engine/auto-update.mjs";
 import { readLoopGoals, writeLoopGoals, createLoopGoal, updateLoopGoal, resolveInsight, executionPrompt, dueGoals, publicGoal, detailGoal, runLoopGoal, MAX_ACTIVE as GOAL_LOOP_MAX } from "./engine/goal-loop.mjs";
 import { createProjectRoutes } from "./engine/project-api.mjs";
 import { createHerViewRoutes } from "./engine/her-view-api.mjs";
@@ -690,6 +690,7 @@ const PUBLIC_DIR = path.join(__dirname, "public");
 
 // 时间引擎实例（启动时初始化；未初始化时相关 API 返回友好错误）
 let timeEngine = null;
+let updateBusySnapshot = () => [];
 // 值班程序实例（启动时初始化；工具与 /api/watches 都通过它读写）
 let watchDuty = null;
 
@@ -7554,6 +7555,12 @@ const API_ROUTES = [
     } catch { json(res, 200, frontendVersionPayload({ appVersion: APP_VERSION })); }
   }],
   ["POST", "/api/update/apply", async (res, req) => {
+      // 2026-12-20（3.2.0）：有任何正在执行的对话/接力/自主工作/例行任务/后台作业时，不更新、不重启；
+      // 先等它们跑完（或用户停掉它们）再点更新。等伙伴/离线拦住/排队的任务状态已落盘，不阻止更新。
+      try {
+        const busy = updateBusySnapshot();
+        if (busy.length) return json(res, 409, { error: `还有任务正在执行，先等它们跑完再更新重启：${busy.map(b => b.label).join("、")}`, busy });
+      } catch {}
       // 动代码前先记"上一个好版本"，给 /api/update/rollback 留锚点（记录失败不拦更新）
       try { recordPreUpdate(__dirname) } catch {}
       return handleUpdateApply(res, await readBody(req));
@@ -8627,6 +8634,18 @@ const boardApi = createBoardApi({
   const autonomyTimer = setInterval(kickAutonomy, 1500); autonomyTimer.unref?.();
   const autonomyKickTimer = setTimeout(kickAutonomy, 900); autonomyKickTimer.unref?.();
   API_ROUTES.push(...createBoundedAutonomyRoutes({ store: autonomyStore, json, readBody, actorOf: requestActor, kick: kickAutonomy }));
+
+  // 2026-12-20（3.2.0）：更新/重启前的“正在执行”快照（对话 + 多端接力 + 自主工作 + 例行任务 + 后台作业）
+  updateBusySnapshot = () => {
+    const pick = fn => { try { return fn(); } catch { return []; } };
+    return activeWorkReasons({
+      runs: pick(() => runManager.list()),
+      relayJobs: pick(() => relayStore.listJobs({ kind: "host", id: "host", name: "这台电脑" }, { limit: 100 })),
+      autonomyRuns: pick(() => autonomyStore.listRuns({ limit: 100 })),
+      timeTasks: pick(() => (timeEngine ? timeEngine.list() : [])),
+      backgroundRunning: (() => { try { return Number(jobPool?.summary?.().running) || 0; } catch { return 0; } })(),
+    });
+  };
 
   API_ROUTES.push(["GET", "/api/logs/tail", async (res, _req, url) => {
     try {
@@ -9894,10 +9913,12 @@ try {
   const autoUpdater = createAutoUpdater({
     check: () => checkWithImportance(() => checkUpdate(__dirname), APP_VERSION),
     apply: async () => {
+      const busy = updateBusySnapshot();
+      if (busy.length) return { ok: false, error: `还有任务正在执行：${busy.map(b => b.label).join("、")}` };
       try { recordPreUpdate(__dirname) } catch {}
       return applyViaHandler(handleUpdateApply, {});
     },
-    isIdle: () => runsIdle(typeof runManager?.list === "function" ? runManager.list() : []),
+    isIdle: () => runsIdle(typeof runManager?.list === "function" ? runManager.list() : []) && updateBusySnapshot().length === 0,
     dirty: async () => {
       try { return execFileSync("git", ["status", "--porcelain", "-uno"], { cwd: __dirname, timeout: 5000, windowsHide: true }).toString().trim() !== "" }
       catch { return false }

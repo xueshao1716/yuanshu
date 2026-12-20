@@ -103,3 +103,23 @@ export function runsIdle(runs, { now = Date.now(), idleMs = 10 * 60_000 } = {}) 
   }
   return true;
 }
+
+/**
+ * 更新/重启前还“在跑”的任务（2026-12-20，3.2.0）：
+ * 除对话轮次外，多端接力、自主工作、例行任务、后台作业也必须等它们跑完再重启。
+ * 只拦真正 executing/running 的；排队/等伙伴/离线拦住的任务不阻止更新（状态已落盘，重启后按原逻辑恢复或等待）。
+ */
+export function activeWorkReasons({ runs = [], relayJobs = [], autonomyRuns = [], timeTasks = [], backgroundRunning = 0 } = {}) {
+  const reasons = [];
+  const liveRuns = (Array.isArray(runs) ? runs : []).filter(r => r && !["completed", "failed", "stopped", "interrupted"].includes(String(r.status || "")));
+  if (liveRuns.length) reasons.push({ kind: "runs", count: liveRuns.length, label: `${liveRuns.length} 个对话/任务轮次` });
+  const relayRunning = (Array.isArray(relayJobs) ? relayJobs : []).filter(j => j && String(j.status || "") === "running");
+  if (relayRunning.length) reasons.push({ kind: "relay", count: relayRunning.length, label: `${relayRunning.length} 个多端接力任务` });
+  const autonomyRunning = (Array.isArray(autonomyRuns) ? autonomyRuns : []).filter(r => r && String(r.status || "") === "running");
+  if (autonomyRunning.length) reasons.push({ kind: "autonomy", count: autonomyRunning.length, label: `${autonomyRunning.length} 个自主工作项目` });
+  const routineRunning = (Array.isArray(timeTasks) ? timeTasks : []).filter(t => t && t.running === true);
+  if (routineRunning.length) reasons.push({ kind: "routines", count: routineRunning.length, label: `${routineRunning.length} 个例行任务` });
+  const bg = Math.max(0, Number(backgroundRunning) || 0);
+  if (bg) reasons.push({ kind: "background", count: bg, label: `${bg} 个后台作业` });
+  return reasons;
+}
