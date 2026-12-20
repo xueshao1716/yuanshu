@@ -31,6 +31,7 @@ export const ROUTE_LABELS = {
   projects: "项目",
   relay: "多端接力",
   guard: "数据保障",
+  autonomy: "自主工作",
   sop: "流程与时间线",
   followups: "跟进",
   aboutme: "关于你",

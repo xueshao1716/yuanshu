@@ -21,6 +21,7 @@ const MORE_ROUTES: { route: Route; icon: typeof Sparkles; label: string }[] = [
   { route: 'projects', icon: FolderKanban, label: ROUTE_LABELS.projects },
   { route: 'relay', icon: RefreshCw, label: ROUTE_LABELS.relay },
   { route: 'guard', icon: Database, label: ROUTE_LABELS.guard },
+  { route: 'autonomy', icon: ShieldCheck, label: ROUTE_LABELS.autonomy },
   { route: 'sop', icon: Workflow, label: ROUTE_LABELS.sop },
   { route: 'aboutme', icon: UserRound, label: ROUTE_LABELS.aboutme },
   { route: 'grants', icon: ShieldCheck, label: ROUTE_LABELS.grants },

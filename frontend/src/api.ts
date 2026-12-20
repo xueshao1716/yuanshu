@@ -1531,6 +1531,45 @@ export const DataGuardApi = {
     api<{ ok: boolean; settings: { mirrorDir: string } }>('/api/data-guard/settings', { method: 'POST', body: { mirrorDir } }),
 }
 
+// ── 有边界的自主工作：目标 + 有效授权一起立项；离线先拦住；预算/时限/数据范围/高风险动作停下等伙伴 ──
+export type AutonomyStep = {
+  id: string; index: number; title: string; instruction: string; action: string; highRisk: boolean
+  dataScopes: string[]; estimateCostCents: number
+  status: 'pending' | 'running' | 'done' | 'failed' | 'cancelled'; startedAt?: number; finishedAt?: number
+  runId?: string; resultPreview?: string; error?: string; stopRequested?: boolean
+}
+export type AutonomyWaiting = {
+  kind: 'offline' | 'budget' | 'time_limit' | 'deadline' | 'expired' | 'data_scope' | 'action_scope' | 'high_risk' | 'revoked' | 'auth_unavailable' | string
+  message: string; stepId?: string; requestedAt?: number; action?: string; instruction?: string; title?: string
+  requiredScopes?: string[]; requiredAction?: string; budget?: string; used?: number; limit?: number; needed?: number
+}
+export type AutonomyGrant = {
+  version?: number; allowedActions: string[]; dataScopes: string[]; maxSteps: number; maxCostCents: number
+  timeLimitMs: number; deadline: number; expiresAt: number; createdAt?: number; revokedAt?: number; closedAt?: number
+  extendedCount?: number; note?: string
+}
+export type AutonomyRun = {
+  id: string; title: string; objective: string
+  status: 'queued' | 'running' | 'waiting_partner' | 'blocked_offline' | 'completed' | 'failed' | 'cancelled'
+  online: boolean; grant: AutonomyGrant; usage: { steps: number; costCents: number; startedAt: number }
+  steps: AutonomyStep[]; waiting: AutonomyWaiting | null
+  approvals: { stepId: string; action: string; at: number; by?: any; note?: string; usedAt?: number }[]
+  extensions: { at: number; waitingKind: string; patch: Record<string, unknown>; by?: any; note?: string }[]
+  sessionId: string; createdAt: number; updatedAt: number; finishedAt: number; error: string
+  events?: { at: number; type: string; text: string }[]
+  remaining?: { steps: number; costCents: number; timeMs: number; deadlineMs: number | null; expiresMs: number; nextStepCostCents: number }
+}
+export const AutonomyApi = {
+  list: () => api<{ items: AutonomyRun[]; limits: { dataScopes: string[]; normalActions: string[]; highRiskActions: string[] } }>('/api/autonomy/runs', { timeoutMs: 60_000 }),
+  create: (body: { title: string; objective: string; steps: (string | Record<string, unknown>)[]; grant: Record<string, unknown> }) =>
+    api<{ run: AutonomyRun }>('/api/autonomy/runs', { method: 'POST', body, timeoutMs: 60_000 }),
+  get: (id: string) => api<{ run: AutonomyRun }>(`/api/autonomy/runs/${encodeURIComponent(id)}`),
+  control: (id: string, action: 'offline' | 'online' | 'stop') =>
+    api<{ run: AutonomyRun }>(`/api/autonomy/runs/${encodeURIComponent(id)}/control`, { method: 'POST', body: { action } }),
+  partner: (id: string, body: { decision: 'approve' | 'reject' | 'extend'; grantPatch?: Record<string, unknown>; note?: string }) =>
+    api<{ run: AutonomyRun }>(`/api/autonomy/runs/${encodeURIComponent(id)}/partner`, { method: 'POST', body }),
+}
+
 // ── 帮你跟进（2026-11-29）：用户自己说过要办的事 + 快用完的东西 ──
 export type FollowupItem = {
   id: string; kind: 'todo' | 'supply'; supply?: string; text: string; at: string; due: string

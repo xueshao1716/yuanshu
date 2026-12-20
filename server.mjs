@@ -252,6 +252,8 @@ import { createCreativeQualityRoutes } from "./engine/creative-quality-api.mjs";
 import { createDeviceRelayStore, createHostRelayRunner } from "./engine/device-relay.mjs";
 import { createDeviceRelayRoutes } from "./engine/device-relay-api.mjs";
 import { createDataGuardRoutes } from "./engine/data-guard-api.mjs";
+import { createAutonomyStore, createAutonomyHostRunner } from "./engine/bounded-autonomy.mjs";
+import { createBoundedAutonomyRoutes } from "./engine/bounded-autonomy-api.mjs";
 import { initWorkspaceApi, WS_ROOT, findWorkspaceFiles, wsSafePath, saveArtifact, saveArtifactFromFile, handleWsTree, handleWsFile, handleWsRead, handleWsPreview, handleWsWrite, handleWsArtifacts, wsNextVersion, handleWsDeliver, handleWsPackage, handleWsDeliveries, handleWsRename, handleWsDelete, handleWsSearch, handleWsProjectCreate, handleWsConvert } from "./engine/workspace-api.mjs";
 import { configureMarkdownImages } from "./engine/media/markdown-images.mjs";
 
@@ -8606,6 +8608,19 @@ const boardApi = createBoardApi({
     keyFile: process.env.YUANSHU_BACKUP_KEY_FILE || path.join(os.homedir(), ".yuanshu", "backup.key"),
     json, readBody, actorOf: requestActor,
   }));
+
+  // 2026-12-20（3.0）有边界的自主工作：目标 + 有效授权一起立项；离线先拦住；
+  // 步数/费用预算、时限、数据范围、动作范围、高风险动作都在下一步前过闸，越界就停下等伙伴。
+  const autonomyStore = createAutonomyStore({ wsRoot: () => WS_ROOT });
+  const autonomyRunner = createAutonomyHostRunner({
+    store: autonomyStore, manager: runManager,
+    createSession: (name, opts) => createSession(name, opts || { group: "workspace" }),
+    getModel: () => defaultModel,
+  });
+  const kickAutonomy = () => { Promise.resolve(autonomyRunner.tick()).catch(() => {}); };
+  const autonomyTimer = setInterval(kickAutonomy, 1500); autonomyTimer.unref?.();
+  const autonomyKickTimer = setTimeout(kickAutonomy, 900); autonomyKickTimer.unref?.();
+  API_ROUTES.push(...createBoundedAutonomyRoutes({ store: autonomyStore, json, readBody, actorOf: requestActor, kick: kickAutonomy }));
 
   API_ROUTES.push(["GET", "/api/logs/tail", async (res, _req, url) => {
     try {

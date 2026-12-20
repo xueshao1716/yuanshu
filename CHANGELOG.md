@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-20
+
+### 有边界的自主工作
+
+- 新增 engine/bounded-autonomy.mjs：一个「自主项目」= 目标 + 步骤计划 + 有效授权，必须一起立项；缺授权、授权已过期/deadline 已过、或把高风险动作写进授权都会被拒（normalizeGrant）
+- 每步执行前过闸 gate：
+  · 离线先拦住：run.online=false / online=false → blocked_offline，不执行、不扣预算；恢复在线后重新校验授权，过期/撤回/超限继续拦住
+  · 预算：步数预算 maxSteps、费用预算 maxCostCents（按步骤 estimateCostCents 预留，不足就停）→ waiting_partner budget
+  · 时限：时间预算 timeLimitMs（从第一步开始计时）、deadline、expiresAt 到期 → waiting_partner（time_limit/deadline/expired）
+  · 数据范围：步骤声明的 dataScopes 不在授权里 → waiting_partner data_scope（列出缺的范围）
+  · 动作范围：普通动作不在 allowedActions 里 → waiting_partner action_scope
+  · 高风险动作（publish/merge/spend/delete/message/persona/constitution/tunnel/credential，自动从步骤文本识别或显式指定）→ 永远停下逐次批准；不能写进授权绕过，每次批准只用一次
+- 伙伴决定 partnerDecision：
+  · approve：批准当前高风险步骤（仅本次）；reject：拒绝并取消项目、撤回授权
+  · extend：放宽 maxSteps/maxCostCents/timeLimitMs/deadline/expiresAt/dataScopes/allowedActions，必须足够让下一步通过同一闸门，否则 409 且保持等待；放宽记录到 extensions
+  · 停止/离线：controlRun stop 立即取消并撤回授权；offline/online 显式先拦住与恢复在线
+- 真实 host worker（createAutonomyHostRunner）：queued/running 逐步用 runManager + 会话执行；步骤运行前 beginStep 扣预算并 attach runId；只轮询原 run 不重复启动；完成后推进下一步，全部完成关闭授权；waiting_partner 不绕过；离线不启动；停止时停当前 run 并标记步骤取消；事件/批准/放宽留痕
+- API（engine/bounded-autonomy-api.mjs）：GET/POST /api/autonomy/runs、GET /api/autonomy/runs/:id、POST control（online/offline/stop）、POST partner（approve/reject/extend）；server 注册 store + worker（每 1.5s tick）
+- 前端新增「自主工作」页（#/autonomy，更多 → 自主工作）：立项表单（标题/目标/步骤、数据范围、允许动作、步数/费用/时间预算、授权有效期、可选截止时限）；项目列表显示状态、进度、预算用量、步骤结果、等待原因；高风险批准本次/拒绝、预算/时限/范围「同意并放宽所需边界，继续」、离线先拦住/恢复在线、停止并撤回授权；规则说明
+- 导航：新增 autonomy 路由标签（server route-labels 与 nav.ts 同步）；桌面与手机更多菜单加入入口
+- 测试：新增 bounded-autonomy 8 条（授权校验、离线先拦住+重新校验、预算/时限/截止、数据/动作范围、高风险逐次批准/拒绝/停止、host worker 真实流程、API 路由、契约）；相关 UI/nav/security/relay/data-guard 回归通过
+
 ## [2.250.0] - 2026-12-19
 
 ### 数据保障
