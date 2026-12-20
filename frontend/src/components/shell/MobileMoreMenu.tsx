@@ -30,6 +30,7 @@ const MORE_ROUTES: { route: Route; icon: typeof Sparkles; label: string }[] = [
   { route: 'workshop', icon: Factory, label: ROUTE_LABELS.workshop },
   { route: 'canvas', icon: Workflow, label: ROUTE_LABELS.canvas },
   { route: 'models', icon: BrainCircuit, label: ROUTE_LABELS.models },
+  { route: 'assistant', icon: Bot, label: ROUTE_LABELS.assistant },
   { route: 'apps', icon: LayoutGrid, label: ROUTE_LABELS.apps },
   { route: 'engine', icon: Cpu, label: ROUTE_LABELS.engine },
   { route: 'agents', icon: Bot, label: ROUTE_LABELS.agents },

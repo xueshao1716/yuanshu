@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Activity, Boxes, CheckCircle2, ChevronDown, LoaderCircle, RefreshCw, SlidersHorizontal, SquareTerminal, Flame, Store, Cpu } from 'lucide-react'
+import { Activity, Boxes, CheckCircle2, ChevronDown, LoaderCircle, RefreshCw, SlidersHorizontal, SquareTerminal, Flame, Store, Cpu, Plug2 } from 'lucide-react'
 import useSWR from 'swr'
 import { EngineApi, RunApi } from '../api'
 import { useApp } from '../store'
@@ -10,18 +10,20 @@ import CapabilityBoard from '../components/engine/CapabilityBoard'
 import Plugins from './Plugins'
 import EngineGatewayPanels from '../components/engine/EngineGatewayPanels'
 import EngineRunDiagnostics from '../components/engine/EngineRunDiagnostics'
+import ConnectionsPanel from '../components/engine/ConnectionsPanel'
 
 // 2026-11-19：能力 = 技能与工具（按热度分组，含 MCP / 插件工具包）+ 技能商店 + 引擎。
 // #/mcp、#/plugins 是深链别名，分别落到「技能与工具」（展开 MCP 管理）和「技能商店」。
-type EngineTab = 'caps' | 'store' | 'engine'
+type EngineTab = 'caps' | 'connections' | 'store' | 'engine'
 const ENGINE_TABS: { key: EngineTab; label: string; icon: typeof Flame }[] = [
   { key: 'caps', label: '技能与工具', icon: Flame },
-  { key: 'store', label: '技能商店', icon: Store },
+  { key: 'connections', label: '连接', icon: Plug2 },
+  { key: 'store', label: '插件市场', icon: Store },
   { key: 'engine', label: '引擎', icon: Cpu },
 ]
 
 export default function Engine({ openMcp = false, initialTab }: { openMcp?: boolean; initialTab?: EngineTab } = {}) {
-  const [tab, setTab] = useState<EngineTab>(() => initialTab || (new URLSearchParams(location.hash.split('?')[1] || '').get('tab') as EngineTab) || 'caps')
+  const [tab, setTab] = useState<EngineTab>(() => initialTab || (openMcp ? 'connections' : (new URLSearchParams(location.hash.split('?')[1] || '').get('tab') as EngineTab)) || 'caps')
   const { currentModel, selectSession } = useApp()
   const { data: status, error: statusError, mutate: mutateStatus, isValidating } = useSWR('engine-status', () => EngineApi.status(), { refreshInterval: 60000 })
   const { data: toolsData, error: toolsError, mutate: mutateTools } = useSWR('engine-tools', () => EngineApi.tools(), { refreshInterval: 60000 })
@@ -84,6 +86,7 @@ export default function Engine({ openMcp = false, initialTab }: { openMcp?: bool
         {ENGINE_TABS.map(t => <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className={`cap-tab${tab === t.key ? ' is-active' : ''}`} onClick={() => setTab(t.key)}><t.icon className="w-4 h-4" aria-hidden="true" />{t.label}</button>)}
       </div>
       {tab === 'caps' && <CapabilityBoard openMcp={openMcp} />}
+      {tab === 'connections' && <ConnectionsPanel />}
       {tab === 'store' && <Plugins embedded />}
       {tab === 'engine' && <>
       <section className="engine-overview" data-slot="engine-overview">

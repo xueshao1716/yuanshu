@@ -116,8 +116,8 @@ test('更多菜单承载设置路由和辅助面板，并提供可访问状态',
     assert.ok(menu.includes(`route: '${route}'`), `更多菜单缺少 ${route} 路由`)
   }
   // 2026-11-19：账号管理挪到标题栏；技能商店并入能力（页内分区）
-  // 2026-12-18：项目工作空间加入更多菜单；12-19：多端接力；12-20：数据保障、自主工作 → 21 个页面
-  assert.equal((menu.match(/route: '/g) || []).length, 21, '目标与跟进共用入口，自动补丁并入灵魂培养，项目/多端接力/数据保障/自主工作独立入口')
+  // 2026-12-18：项目工作空间加入更多菜单；12-19：多端接力；12-20：数据保障、自主工作、助手 → 22 个页面
+  assert.equal((menu.match(/route: '/g) || []).length, 22, '目标与跟进共用入口，自动补丁并入灵魂培养，项目/多端接力/数据保障/自主工作/助手独立入口')
   assert.ok(!menu.includes("route: 'plugins'"), '技能商店已并入能力，不再单列')
   for (const route of ['canvas', 'soul', 'agents', 'sop']) assert.ok(menu.includes(`route: '${route}'`), `更多菜单缺少 ${route}`)
   assert.ok(menu.includes('aria-label="账号管理"'), '账号管理入口必须保留（在标题栏）')
@@ -559,13 +559,13 @@ test('协作 agent 独立成页放在更多里，设置不再在系统页重复�
   assert.ok(themes.includes('<LiteModePanel />'), '主题页必须有省电显示')
 })
 
-test('能力页统一技能 / 工具 / MCP / 技能商店，并按热度分组', () => {
+test('能力页统一技能 / 工具 / MCP / 插件市场，并按热度分组', () => {
   const engine = read('pages', 'Engine.tsx')
-  for (const t of ['技能与工具', '技能商店', '<CapabilityBoard', '<Plugins embedded']) assert.ok(engine.includes(t), `能力页缺 ${t}`)
+  for (const t of ['技能与工具', '连接', '插件市场', '<CapabilityBoard', '<ConnectionsPanel', '<Plugins embedded']) assert.ok(engine.includes(t), `能力页缺 ${t}`)
   const board = read('components', 'engine', 'CapabilityBoard.tsx')
   for (const t of ['HeatApi.get()', 'SkillsApi.list()', 'EngineApi.tools()', "'hot'", "'warm'", "'cold'", "'idle'", '<McpPanel', "action: h?.pinned ? 'reset' : 'pin'", 'enabled: e.target.checked']) assert.ok(board.includes(t), `能力总览缺 ${t}`)
   const nav = read('nav.ts')
   assert.ok(!(nav.split('export const RAIL_MORE = [')[1]?.split(']')[0] || '').includes("'plugins'"), '技能商店不再单列在更多里')
   assert.match(nav, /plugins: 'engine'/, '#/plugins 归属能力')
-  assert.ok(read('AppLayout.tsx').includes('EngineStorePage'), '#/plugins 深链落到能力 · 技能商店')
+  assert.ok(read('AppLayout.tsx').includes('EngineStorePage'), '#/plugins 深链落到能力 · 插件市场')
 })

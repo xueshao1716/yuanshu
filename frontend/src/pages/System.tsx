@@ -9,7 +9,6 @@ import StatusTile from '../components/run/StatusTile'
 import DoctorPanel from '../components/panels/DoctorPanel'
 import UsagePanel from '../components/panels/UsagePanel'
 import ConnectPanel from '../components/panels/ConnectPanel'
-import WechatPanel from '../components/panels/WechatPanel'
 import EmailPanel from '../components/panels/EmailPanel'
 import PairLoginCard from '../components/cards/PairLoginCard'
 import ServiceStatusCard from '../components/cards/ServiceStatusCard'
@@ -331,9 +330,12 @@ export default function System() {
 
         {/* ── 接入模式 ── */}
         <section>
-          <SectionHeader title="接入模式" description="微信、邮件等外部服务接入；MCP 外部工具在「能力」页。" />
+          <SectionHeader title="接入模式" description="邮件等其余外部服务接入；微信与 MCP 连接已集中到「能力 → 连接」。" />
           <div className="space-y-4">
-            <WechatPanel />
+            <a href="#/engine?tab=connections" className="panel !p-3.5 flex items-center justify-between gap-3 text-[12.5px] text-pi-dim hover:text-pi-text">
+              <span><strong className="font-medium text-pi-text">微信 / MCP 连接</strong> · 扫码收发、添加外部应用都在「连接」，即时生效不用重启</span>
+              <span className="shrink-0 text-pi-accent">去连接 →</span>
+            </a>
             <EmailPanel />
           </div>
         </section>

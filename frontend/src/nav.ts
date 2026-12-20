@@ -25,13 +25,14 @@ export const ROUTE_LABELS = {
   tv: '影视',
   autopatch: '自动补丁',
   gateway: '事务台',
-  plugins: '技能商店',
+  plugins: '插件市场',
   agents: '协作 agent',
   goals: '目标与跟进',
   projects: '项目',
   relay: '多端接力',
   guard: '数据保障',
   autonomy: '自主工作',
+  assistant: '助手',
   sop: '流程与时间线',
   followups: '跟进',
   aboutme: '关于你',
@@ -49,7 +50,7 @@ export const RAIL_PRIMARY = ['chat', 'board', 'workshop', 'assets', 'tasks', 'en
 //   沙箱 / 超维模式只在授权中心（本会话执行权限）；系统页不再重复放一份。
 // 2026-11-19：协作 agent（派活给本机 Claude Code / Codex）独立成页，放在更多里
 // 2026-11-19：技能商店并入能力（页内分区），#/plugins 留作深链别名
-export const RAIL_MORE = ['soul', 'projects', 'relay', 'autonomy', 'goals', 'sop', 'aboutme', 'grants', 'tv', 'apps', 'agents', 'health', 'system', 'guard'] as const
+export const RAIL_MORE = ['soul', 'projects', 'relay', 'autonomy', 'goals', 'sop', 'aboutme', 'grants', 'tv', 'apps', 'agents', 'health', 'system', 'guard', 'assistant'] as const
 
 // 别名路由 → 它所属的导航板块；导航高亮、手机「更多」激活态都按板块算。
 export const RAIL_OWNER: Record<string, string> = {
@@ -67,7 +68,7 @@ const MORE_GROUPS = [
   { label: '工作与创作', routes: ['projects', 'board', 'workshop', 'canvas', 'apps', 'tv'] },
   { label: '计划与协作', routes: ['autonomy', 'relay', 'goals', 'sop', 'agents', 'gateway'] },
   { label: '个人与偏好', routes: ['soul', 'aboutme', 'themes'] },
-  { label: '能力与系统', routes: ['models', 'engine', 'grants', 'health', 'system', 'guard'] },
+  { label: '能力与系统', routes: ['models', 'assistant', 'engine', 'grants', 'health', 'system', 'guard'] },
 ]
 
 export function groupRoutes<T extends { route: string }>(items: readonly T[]) {

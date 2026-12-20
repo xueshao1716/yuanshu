@@ -34,6 +34,7 @@ const Assets = lazy(() => import('./pages/Assets'))
 const Tasks = lazy(() => import('./pages/Tasks'))
 const Apps = lazy(() => import('./pages/Apps'))
 const EnginePage = lazy(() => import('./pages/Engine'))
+const AssistantPage = lazy(() => import('./pages/Assistant'))
 const BoardPage = lazy(() => import('./pages/Board'))
 const SystemPage = lazy(() => import('./pages/System'))
 // 2026-11-10：运行健康——机制新鲜度 / 退化自评 / 定时审计 / 自证与旁路，全部只读
@@ -137,6 +138,7 @@ const PAGE_ROUTES: PageRoute[] = [
   { route: 'downloads', icon: Download, label: ROUTE_LABELS.downloads, Page: AssetsDownloadsPage, nav: false },
   { route: 'apps', icon: LayoutGrid, label: ROUTE_LABELS.apps, Page: Apps },
   { route: 'engine', icon: Cpu, label: ROUTE_LABELS.engine, Page: EnginePage },
+  { route: 'assistant', icon: Bot, label: ROUTE_LABELS.assistant, Page: AssistantPage },
   { route: 'agents', icon: Bot, label: ROUTE_LABELS.agents, Page: ExternalAgentsPage },
   { route: 'themes', icon: Palette, label: ROUTE_LABELS.themes, Page: ThemesPage, nav: false },
   { route: 'sessiondb', icon: Database, label: ROUTE_LABELS.sessiondb, Page: BoardSessionsPage, nav: false },
