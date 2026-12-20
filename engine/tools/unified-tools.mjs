@@ -17,6 +17,7 @@ import { isSensitivePath, commandTouchesSensitive, redactSecrets } from "./secre
 import { withFileLock, FileLockTimeoutError } from "../file-lock.mjs";
 import { lockedSkillDirOf, commandTouchesLockedSkill } from "../learning/skill-lock.mjs";
 import { DOC_EXTS, extractDocText } from "../doc-extract.mjs";
+import { readSlice } from "../read-slice.mjs";
 
 /** 命令里是否出现受保护文件。返回命中片段，没命中返回空串。 */
 export function protectedHit(cmd) {
@@ -91,7 +92,7 @@ export const BASE_TOOL_SCHEMAS = [
   // 2026-10-25：Windows 原生 PowerShell。有这条就尽量别用 bash 拼 Unix 命令——
   // git-bash 的路径/引号/编码语义和 Windows 不是一套，真机上会把工具调用次数翻倍。
   { type: "function", function: { name: "pwsh", get description() { return pwshToolDescription(); }, parameters: { type: "object", properties: { command: { type: "string", description: "要运行的 PowerShell 命令（脚本级也行，可多行）" } }, required: ["command"] } } },
-  { type: "function", function: { name: "read", description: "读取文件内容（工作空间内相对路径，或磁盘上的绝对路径）。Word/Excel/PPT/PDF（.docx .xlsx .xls .pptx .pdf）会自动转成文本和表格，不用自己写脚本", parameters: { type: "object", properties: { path: { type: "string", description: "文件路径" } }, required: ["path"] } } },
+  { type: "function", function: { name: "read", description: "读取文件内容（工作空间内相对路径，或磁盘上的绝对路径）。Word/Excel/PPT/PDF（.docx .xlsx .xls .pptx .pdf）会自动转成文本和表格，不用自己写脚本。默认最多返回前 50000 字符，超过一定带「已截断」提示；大 JSONL/日志要看最新记录时用 tail 只读末尾若干行（例：{path, tail: 40}），或按行号用 offset/limit，不要整文件读后凭开头判断", parameters: { type: "object", properties: { path: { type: "string", description: "文件路径" }, offset: { type: "integer", minimum: 1, description: "可选：从第几行开始（1 起始）" }, limit: { type: "integer", minimum: 1, description: "可选：最多读多少行" }, tail: { type: "integer", minimum: 1, description: "可选：只读最后 N 行（看大日志/JSONL 最新记录用）" } }, required: ["path"] } } },
   { type: "function", function: { name: "write", description: "写入文件（自动创建目录）。文件很大时**必须分块**：第一块不带 append，后面的块带 append:true 追加（一次写太大的文件会被单次输出上限截断，整轮白费）", parameters: { type: "object", properties: { path: { type: "string", description: "文件路径（相对工作空间）" }, content: { type: "string", description: "文件内容（分块时是这一块的内容）" }, append: { type: "boolean", description: "true = 追加到文件末尾（分块写后续块用）；不传 = 覆盖写" } }, required: ["path", "content"] } } },
   { type: "function", function: { name: "edit", description: "用精确文本替换修改文件（先 read 再 edit）", parameters: { type: "object", properties: { path: { type: "string" }, oldText: { type: "string" }, newText: { type: "string" } }, required: ["path", "oldText", "newText"] } } },
   // 2026-11-05：读网页正文（公众号这类正文在 HTML 里的直接抓；需要 JS 的用 headless 渲染）
@@ -805,7 +806,8 @@ export function createUnifiedToolExecutor(deps = {}) {
           return { text: `[二进制文件] ${path.basename(p)} · ${kb}KB（${ext}），不以文本读取。如需内容请用对应工具（如 pdftotext/ffmpeg/unzip）`, isError: false };
         }
         const c = fs.readFileSync(p, "utf8");
-        return { text: c.slice(0, 50000), isError: false };
+        // 2026-12-20：不再静默截断。大文件用 tail/offset/limit 按行取，超限时附总大小/行数与读取建议。
+        return { text: readSlice(c, { offset: args?.offset, limit: args?.limit, tail: args?.tail }).text, isError: false };
       }
       // 规范区（skills/** 与做梦的现役配置）不许直接写：先落草案区，等独立验证 PASS 或人批准。
       // 2026-09-18 真机事故：一个没验证过的技能直接进了 skills/（闸装在提案池上，没装在工具层，

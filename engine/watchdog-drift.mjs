@@ -211,7 +211,15 @@ export function detectDrift(rows = [], { now = Date.now(), windowMs = 30 * 60 * 
     return Number.isFinite(t) && t >= since;
   });
   const issues = [];
-  const isFailure = (r) => r?.ok === false || /error|失败|denied/i.test(String(r?.resultPreview || ""));
+  // 2026-12-20：read 找不到目标文件/把目录当文件不算「跑偏」，只是可选的探索未命中；
+  // 晚报读历史材料时连续猜了几个不存在的路径就触发「read 连续失败 5 次」误报。
+  // 真正的读失败（权限/二进制/超时等）仍计入；同一路径反复读仍会被 ① loop 抓到。
+  const isBenignReadMiss = (r) => {
+    if (String(r?.tool || "") !== "read") return false;
+    const text = [r?.error, r?.resultPreview, r?.text, r?.preview].filter(Boolean).join(" ");
+    return /文件不存在或不可读|这是一个目录，请指定文件/.test(text);
+  };
+  const isFailure = (r) => !isBenignReadMiss(r) && (r?.ok === false || /error|失败|denied/i.test(String(r?.resultPreview || "")));
 
   // ① 空转：同一个工具 + 同一组参数反复调用
   const byKey = new Map();
