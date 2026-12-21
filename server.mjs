@@ -4523,6 +4523,21 @@ async function maybeMorningBrief(now = new Date(), { force = false } = {}) {
   return { ok: true, text: made.text, source: made.source };
 }
 
+// 2026-12-21：晨报快照自动生成——之前只有 GET /api/brief/today 被访问时才写 晨报-YYYY-MM-DD.json，
+// 导致 09:00 早报常读不到当天材料，只能猜旧文件/最新文件（2026-12-21 早报因此 read 失败 5 次）。
+// 调度循环每 10 分钟调用一次；当日缓存存在即复用，缺失才 buildMorningBrief + writeCachedBrief（纯本地、不调模型）。
+async function ensureMorningBriefSnapshot(now = new Date()) {
+  try {
+    const mod = await import("./engine/morning-brief.mjs");
+    const r = mod.ensureCachedBrief(WS_ROOT, { agentDir: AGENT_DIR, now });
+    if (r?.ok && !r.cached) console.log(`[晨报快照] 已自动生成 ${r.date}${r.file ? ` → ${path.relative(WS_ROOT, r.file)}` : ""}`);
+    return r;
+  } catch (e) {
+    console.log(`[晨报快照] 生成失败：${String(e?.message || e).slice(0, 160)}`);
+    return { ok: false, error: String(e?.message || e) };
+  }
+}
+
 // ── 装配分级补的两件只读审计（2026-11-10）────────────────────────────────────
 // 为什么挂进循环：auditJobs 只导出没人调＝规范写了却没人拿它校对；新鲜度体检只有 CLI 在跑＝
 // 没人手动跑就等于没有体检。两件都**只读**：不执行任何作业、不改任何能力的行为，
@@ -4621,6 +4636,7 @@ setInterval(() => {
   runWithInitiator("scheduler", () => maybeMorningBrief().catch(() => {}));
   runWithInitiator("scheduler", () => maybeReflectionBrief().catch(() => {}));
   runWithInitiator("scheduler", () => maybeColdWake().catch(() => {}));
+  runWithInitiator("scheduler", () => ensureMorningBriefSnapshot().catch(() => {}));
   // 2026-11-02：自改触发（影子）——只记拟议，不改代码
   try {
     const evs = readEvoEvents(WS_ROOT, { limit: 800 });

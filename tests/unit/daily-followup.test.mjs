@@ -72,6 +72,7 @@ test('生成内容存在、短、可读；原始工作记忆保留且自动块�
   assert.ok(wm.startsWith(AUTO_START));
   assert.match(wm, /自动跟进 · 2026-12-20/);
   assert.match(wm, /完成动作 4 次/);
+  assert.match(wm, /失败动作 1 次/);
   assert.ok(wm.includes(origWm));
   assert.equal(wm.split(AUTO_START).length - 1, 1);
   assert.equal(fs.readFileSync(path.join(root, '记忆', '工作记忆.md.bak-pre-auto-followup'), 'utf8'), origWm);

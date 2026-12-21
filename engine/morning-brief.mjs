@@ -196,3 +196,16 @@ export function writeCachedBrief(wsRoot, brief) {
     return file;
   } catch { return '' }
 }
+
+/** 自动生成/复用当日晨报快照（2026-12-21）：09:00 早报前由调度循环调用，文件缺失才生成，已有缓存直接复用。 */
+export function ensureCachedBrief(wsRoot, { agentDir, now = new Date(), force = false } = {}) {
+  let date = '';
+  try { date = now.toLocaleDateString('sv-SE'); } catch { date = now.toISOString().slice(0, 10); }
+  if (!force) {
+    const existing = readCachedBrief(wsRoot, date);
+    if (existing) return { ok: true, cached: true, date, brief: existing, file: briefFile(wsRoot, date) };
+  }
+  const brief = buildMorningBrief(wsRoot, { agentDir, now });
+  const file = writeCachedBrief(wsRoot, brief);
+  return { ok: !!file, cached: false, date: brief.date, brief, file };
+}

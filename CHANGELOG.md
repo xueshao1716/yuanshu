@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+## [3.6.0] - 2026-12-21
+
+### 晨报材料自动生成：早报不再因夹材料缺失猜路径
+
+- 复查 2026-12-21 09:00 早报：晨报-2026-12-21.json 未生成，早报连猜晨报-最新.json 等路径 → read 失败 5 次；
+  动作审计/动手记录当时也还没有当天文件（动手记录随后由 3.5.0 自动跟进在 09:01 生成）。根因与晚报同类：快照是懒生成
+- 查明 晨报-YYYY-MM-DD.json 之前只在 GET /api/brief/today 被访问时才 buildMorningBrief + writeCachedBrief，
+  没有任何定时自动生成，所以 09:00 早报常读不到当天材料（12-19/12-20/12-21 均出现）
+- engine/morning-brief.mjs 新增 ensureCachedBrief(wsRoot,{agentDir,now,force})：当日缓存存在即复用，缺失才构建并写盘；
+  纯本地、不调模型
+- server.mjs：调度循环每 10 分钟增加 ensureMorningBriefSnapshot（runWithInitiator scheduler）；
+  当日缺失/服务重启后首次调度都会自动生成 晨报-当天.json；成功生成打一行日志 [晨报快照]
+- 新增 scripts/brief-today.mjs CLI：--refresh / --ws / --agent-dir，供早报缺材料时兜底生成并打印 file 路径
+- 早报提示词（用户数据 ~/.pi/agent/time-tasks.json，备份 .bak-20261221-pre-brief）：
+  晨报-今天日期.json 不存在时用 bash 执行 node "D:/pi-web/scripts/brief-today.mjs" 生成后再读打印出的 file；
+  先列目录、缺文件不算错、不猜 晨报-最新.json 等文件名、不把旧快照当今天；工作记忆优先读顶部「自动跟进」块
+- 自动跟进（3.5.0）工作记忆自动块补上「失败动作 N 次（见动手记录）」——今天早报 5 次 read 失败不再显示「需要跟进：无」
+- 真实数据：2026-12-21 晨报快照已生成 记忆/运行时/晨报-2026-12-21.json（3,427 字节，headline 一切正常：
+  昨夜 5 次任务全成功、16 件承诺、最近 24 小时峰值慢请求 89s 等）
+- 测试：新增 morning-brief-cache 3 条（缺失自动生成/已有复用/force 重建、已有缓存不被重写/换天生成、接线契约）；
+  daily-followup 断言补失败动作次数；naming 回归通过
+- 版本 3.6.0，前端同步 public/app/dist
+
 ## [3.5.0] - 2026-12-21
 
 ### 自动生成跟进：工作记忆与动手记录不再靠人手动更新
