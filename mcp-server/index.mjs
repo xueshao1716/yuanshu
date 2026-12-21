@@ -16,7 +16,7 @@ if (!TOKEN) {
 
 const server = new McpServer({
   name: "yuanshu (元枢)",
-  version: "3.4.0",
+  version: "3.5.0",
 });
 
 // ── HTTP 辅助 ──

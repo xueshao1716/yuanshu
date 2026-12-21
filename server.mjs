@@ -255,6 +255,7 @@ import { createDataGuardRoutes } from "./engine/data-guard-api.mjs";
 import { createAutonomyStore, createAutonomyHostRunner } from "./engine/bounded-autonomy.mjs";
 import { createBoundedAutonomyRoutes } from "./engine/bounded-autonomy-api.mjs";
 import { routineInboxItems } from "./engine/task-center.mjs";
+import { maybeAutoFollowup, generateDailyFollowup, readFollowupStatus } from "./engine/daily-followup.mjs";
 import { initWorkspaceApi, WS_ROOT, findWorkspaceFiles, wsSafePath, saveArtifact, saveArtifactFromFile, handleWsTree, handleWsFile, handleWsRead, handleWsPreview, handleWsWrite, handleWsArtifacts, wsNextVersion, handleWsDeliver, handleWsPackage, handleWsDeliveries, handleWsRename, handleWsDelete, handleWsSearch, handleWsProjectCreate, handleWsConvert } from "./engine/workspace-api.mjs";
 import { configureMarkdownImages } from "./engine/media/markdown-images.mjs";
 
@@ -7554,6 +7555,18 @@ const API_ROUTES = [
       json(res, 200, frontendVersionPayload({ appVersion: APP_VERSION, html }));
     } catch { json(res, 200, frontendVersionPayload({ appVersion: APP_VERSION })); }
   }],
+  // 自动跟进（2026-12-21）：读状态 / 手动立即刷新（默认 force=false，会按变化判断是否跳过）
+  ["GET", "/api/followup/status", (res) => {
+    const st = readFollowupStatus(WS_ROOT);
+    return json(res, 200, { ok: true, state: st, recordRel: st?.recordRel || "", workMemory: "记忆/工作记忆.md" });
+  }],
+  ["POST", "/api/followup/run", async (res, req) => {
+    try {
+      const body = await readBody(req, 1).catch(() => ({}));
+      const r = await generateDailyFollowup({ wsRoot: WS_ROOT, now: Date.now(), tasks: timeEngine ? timeEngine.list() : [], force: body?.force === true });
+      return json(res, r.ok ? 200 : 500, { ok: !!r.ok, skipped: !!r.skipped, day: r.day || "", recordRel: r.recordRel || "", backfilled: r.backfilled || [], state: r.state || null, error: r.error });
+    } catch (e) { return json(res, 500, { ok: false, error: String(e?.message || e).slice(0, 200) }); }
+  }],
   ["POST", "/api/update/apply", async (res, req) => {
       // 2026-12-20（3.2.0）：有任何正在执行的对话/接力/自主工作/例行任务/后台作业时，不更新、不重启；
       // 先等它们跑完（或用户停掉它们）再点更新。等伙伴/离线拦住/排队的任务状态已落盘，不阻止更新。
@@ -9930,6 +9943,26 @@ try {
     setTimeout(loop, r?.retryMs || 60 * 60_000).unref?.();
   };
   setTimeout(loop, 3 * 60_000).unref?.();
+} catch {}
+
+// 自动跟进（2026-12-21）：不再靠人手动更新工作记忆/动手记录。
+// 每 5 分钟看一次动作审计是否有变化（或换天）：有变化就刷新 文档/动手记录/YYYY-MM-DD.md
+// 和 记忆/工作记忆.md 顶部的自动跟进块；无模型调用、失败只记状态不打断服务。
+try {
+  let followupBusy = false;
+  const followupLoop = async () => {
+    if (!followupBusy) {
+      followupBusy = true;
+      try {
+        const r = await maybeAutoFollowup({ wsRoot: WS_ROOT, now: Date.now(), tasks: timeEngine ? timeEngine.list() : [] });
+        if (r?.ok && !r.skipped) console.log(`[自动跟进] ${r.day} 已更新：${r.summary?.actions ?? 0} 次动作 → ${r.recordRel}`);
+        else if (r?.ok === false) console.log(`[自动跟进] 跳过/失败：${String(r?.error || "").slice(0, 160)}`);
+      } catch (e) { console.log("[自动跟进] 失败：", String(e?.message || e).slice(0, 160)); }
+      finally { followupBusy = false; }
+    }
+    setTimeout(followupLoop, 5 * 60_000).unref?.();
+  };
+  setTimeout(followupLoop, 25_000).unref?.();
 } catch {}
 
 // 长期目标每日一轮（2026-11-23）：每小时看一次，今天还没跑过的进行中目标挨个跑；夜里 0–7 点不跑。
