@@ -8,6 +8,16 @@ import { createCorsPolicy } from '../../engine/cors-policy.mjs'
 const ROOT = join(import.meta.dirname, '..', '..')
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8')
 
+test('在 Windows 上交叉编译 APK 时不向 Android 链接器传入 Windows Hello 选项', () => {
+  const build = read('app', 'src-tauri', 'build.rs')
+  const guard = build.match(/if\s+std::env::var\("CARGO_CFG_TARGET_OS"\)\.as_deref\(\)\s*==\s*Ok\("windows"\)\s*\{([^}]+)\}/)
+  assert.ok(guard, '必须按 Cargo 的目标系统判断，不能按构建主机判断')
+  for (const flag of ['/DELAYLOAD:webauthn.dll', 'delayimp.lib']) {
+    assert.ok(guard[1].includes(flag))
+    assert.ok(!build.replace(guard[0], '').includes(flag))
+  }
+})
+
 test('Tauri Android WebView 的 https://tauri.localhost 必须在 CORS 白名单', () => {
   const policy = createCorsPolicy('')
   assert.equal(policy.allowedOrigin('https://tauri.localhost'), 'https://tauri.localhost')
