@@ -9,7 +9,9 @@ export default function DesktopMoreMenu({
   items,
   route,
   nav,
+  studio,
 }: {
+  studio?: boolean
   items: { route: Route; icon: typeof Ellipsis; label: string }[]
   route: Route
   nav: (r: Route) => void
@@ -27,15 +29,15 @@ export default function DesktopMoreMenu({
         aria-expanded={open}
         aria-current={moreActive ? 'page' : undefined}
         title="更多"
-        className={`desktop-rail-item rounded-pi-md flex items-center gap-2 relative transition-[background-color,color,border-color,box-shadow,transform] duration-200 ${
+        className={studio ? 'ys-more' : `desktop-rail-item rounded-pi-md flex items-center gap-2 relative transition-[background-color,color,border-color,box-shadow,transform] duration-200 ${
           moreActive || open ? 'bg-pi-accent text-pi-on-accent shadow-md shadow-pi-accent/25' : 'text-pi-dim2 hover:text-pi-text hover:bg-pi-bg3'}`}
       >
-        <Ellipsis className="w-[18px] h-[18px]" strokeWidth={1.8} />
-        <span className="desktop-rail-label">{current?.label || '更多'}</span>
+        {studio ? '更多' : <><Ellipsis className="w-[18px] h-[18px]" strokeWidth={1.8} />
+        <span className="desktop-rail-label">{current?.label || '更多'}</span></>}
       </button>
       </Menu.Trigger>
       <Menu.Portal>
-          <Menu.Content side="right" align="start" sideOffset={8} collisionPadding={8} className="z-50 panel !p-3 space-y-2 w-80 max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto">
+          <Menu.Content side={studio ? 'bottom' : 'right'} align={studio ? 'center' : 'start'} sideOffset={8} collisionPadding={8} className="z-50 panel !p-3 space-y-2 w-80 max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto">
             {groupRoutes(items).map(group => (
               <Menu.Group key={group.label}>
                 <Menu.Label className="block px-3 py-1 text-xs font-medium text-pi-dim">{group.label}</Menu.Label>

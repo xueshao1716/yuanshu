@@ -1,5 +1,5 @@
 import ThemedSelect from '../components/ThemedSelect'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Trash2, Play, Pause, RotateCcw, Archive, ChevronDown, ChevronRight, Loader2, Square, CalendarClock, Clock3, AlertTriangle, Plus, CheckCircle2, CircleX, Timer, ChevronUp } from 'lucide-react'
 import useSWR from 'swr'
 import { TasksApi, RunsApi } from '../api'
@@ -243,6 +243,10 @@ export default function Tasks() {
     formPromptRef.current?.focus({ preventScroll: true })
   }
 
+  useEffect(() => {
+    if (!isLoading && new URLSearchParams(location.hash.split('?')[1]).get('create') === '1') focusCreateForm()
+  }, [isLoading])
+
   const doAction = async (id: string, fn: () => Promise<any>) => {
     setActionBusy(id)
     try { await fn(); await mutate() } catch {} finally { setActionBusy(null) }
@@ -272,6 +276,7 @@ export default function Tasks() {
       <div className="max-w-3xl mx-auto px-4 sm:px-6 py-5 sm:py-6">
         <PageHeader
           title="任务中心"
+          actions={<button className="btn-primary inline-flex items-center gap-2" onClick={focusCreateForm}><Plus size={16}/>新建任务</button>}
           meta={(activeCount > 0 || runningCount > 0) ? (
             <div className="flex items-center gap-3 text-[11px]">
               {attentionCount > 0 && <span className="text-pi-danger">{attentionCount} 个需要处理</span>}

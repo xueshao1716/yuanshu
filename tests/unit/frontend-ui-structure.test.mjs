@@ -99,11 +99,11 @@ test('侧栏品牌头用 PersonaMark + persona 动态身份名，不得回退渐
   const layout = read('AppLayout.tsx')
   assert.match(layout, /<BrandMark\s/, '导航栏必须仍是产品标志 BrandMark')
 })
-test('移动底栏固定为对话、会话、资产、任务、更多，且删除可拖动 MobileFab', () => {
+test('移动底栏固定为首页、对话、会话、工作台、更多，且删除可拖动 MobileFab', () => {
   const layout = read('AppLayout.tsx')
   const labels = [...layout.matchAll(/label: '([^']+)'/g)].map(match => match[1])
   const mobileTabs = labels.slice(-5)
-  assert.deepEqual(mobileTabs, ['对话', '会话', '资产', '任务', '更多'])
+  assert.deepEqual(mobileTabs, ['首页', '对话', '会话', '工作台', '更多'])
   assert.ok(layout.includes('onLogout={logout}'), '移动壳必须把 logout 交给更多菜单')
   assert.ok(!layout.includes('MobileFab'), 'AppLayout 不得继续引用 MobileFab')
   assert.equal(existsSync(join(SRC, 'components', 'MobileFab.tsx')), false, '可拖动 FAB 文件必须删除')
@@ -112,12 +112,12 @@ test('移动底栏固定为对话、会话、资产、任务、更多，且删�
 test('更多菜单承载设置路由和辅助面板，并提供可访问状态', () => {
   const menu = read('components', 'shell', 'MobileMoreMenu.tsx')
   // 灵感/会话库/下载/MCP 已并入知识/工作台/资产/能力（深链别名仍在 AppLayout），不再单列
-  for (const route of ['board', 'workshop', 'models', 'apps', 'engine', 'themes', 'system']) {
+  for (const route of ['assets', 'tasks', 'board', 'workshop', 'models', 'apps', 'engine', 'themes', 'system']) {
     assert.ok(menu.includes(`route: '${route}'`), `更多菜单缺少 ${route} 路由`)
   }
   // 2026-11-19：账号管理挪到标题栏；技能商店并入能力（页内分区）
   // 2026-12-18：项目工作空间加入更多菜单；12-19：多端接力；12-20：数据保障、自主工作、助手 → 22 个页面
-  assert.equal((menu.match(/route: '/g) || []).length, 22, '目标与跟进共用入口，自动补丁并入灵魂培养，项目/多端接力/数据保障/自主工作/助手独立入口')
+  assert.equal((menu.match(/route: '/g) || []).length, 24, '资产和任务移入更多，既有页面入口保留')
   assert.ok(!menu.includes("route: 'plugins'"), '技能商店已并入能力，不再单列')
   for (const route of ['canvas', 'soul', 'agents', 'sop']) assert.ok(menu.includes(`route: '${route}'`), `更多菜单缺少 ${route}`)
   assert.ok(menu.includes('onClick={() => setAccountsOpen(true)}'), '登录管理必须打开账号面板')
@@ -142,8 +142,8 @@ test('更多菜单打开时底栏只能有更多一个 aria-current', () => {
   for (const activeContract of [
     "active: !mobileMoreOpen && route === 'chat' && mobileDrawer === 'none'",
     "active: !mobileMoreOpen && mobileDrawer === 'sessions'",
-    "active: !mobileMoreOpen && route === 'assets' && mobileDrawer === 'none'",
-    "active: !mobileMoreOpen && route === 'tasks' && mobileDrawer === 'none'",
+    "active: !mobileMoreOpen && route === 'home' && mobileDrawer === 'none'",
+    "active: !mobileMoreOpen && railOwner(route) === 'board' && mobileDrawer === 'none'",
   ]) {
     assert.ok(layout.includes(activeContract), `底栏活跃态缺少互斥契约：${activeContract}`)
   }
@@ -211,7 +211,7 @@ test('模型接入入口直接可见，用量与 Provider 明细默认折叠', (
   const detailsEnd = hub.indexOf('</details>', detailsStart)
   assert.ok(detailsStart >= 0 && detailsEnd > detailsStart, '模型中心必须提供 details 折叠区')
   const details = hub.slice(detailsStart, detailsEnd)
-  assert.ok(!/<details[^>]*\sopen(?:=|\s|>)/.test(details), '用量必须默认折叠')
+  assert.ok(hub.includes("useState('models-list')") && details.includes("open={section==='model-usage'}"), '默认展示模型列表，选择用量分区才展开统计')
   assert.ok(hub.indexOf('<ModelChannels') < detailsStart, '模型接入入口必须直接可见')
   for (const content of ['用量统计', '累计成本', '累计消息', 'Provider 用量']) {
     assert.ok(details.includes(content), `用量折叠区缺少：${content}`)
@@ -435,7 +435,7 @@ test('工作台看板挂在桌面导航，并读现有 API 做一屏总览', () 
   assert.ok(menu.includes("route: 'board'"), '手机更多菜单必须有工作台')
   assert.ok(menu.includes('ROUTE_LABELS.board'), '手机更多菜单工作台文案必须引用词表')
   assert.ok(board.includes('<PageHeader'), '工作台必须使用 PageHeader')
-  assert.ok(board.includes('title="工作台"'), '工作台页头标题必须是工作台')
+  assert.ok(board.includes("studio && view === 'overview' ? '今日安排' : '工作台'"), '仅沉浸概览使用今日安排标题')
   for (const api of ['SessionsApi.list()', 'TasksApi.list(', 'StatsApi.providers()', 'StatsApi.daily()', 'WsApi.deliveries()', 'SubagentApi.runs()']) {
     assert.ok(board.includes(api), `工作台必须读取：${api}`)
   }

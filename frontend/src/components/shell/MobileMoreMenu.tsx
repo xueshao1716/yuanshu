@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  Activity, Bot, Film, BrainCircuit, ClipboardCheck, Cpu, Factory, FolderKanban,
+  Images, ListTodo, Activity, Bot, Film, BrainCircuit, ClipboardCheck, Cpu, Factory, FolderKanban,
   LayoutDashboard, LayoutGrid, UserRound, MonitorCog, PackageCheck, Layers, Palette, PanelRight, ShieldCheck, Sparkles, Workflow,
   TerminalSquare, X, Download, Target, RefreshCw, Database,
 } from 'lucide-react'
@@ -12,7 +12,7 @@ import { ROUTE_LABELS, groupRoutes, railOwner } from '../../nav'
 
 export type UtilityPanelKey = 'workspace' | 'deliveries' | 'terminal' | 'activity' | 'tui' | 'inspect'
 
-// 手机底部栏只有 对话/会话/资产/任务/更多，工作台、创作、能力只在这里能到，不能删。
+// 手机底部栏只有 首页/对话/会话/工作台/更多，资产、任务和创作从这里进入。
 // 但「改动验收」不再单列：它已并入工作台作为页内视图（#/review 仍是深链别名），
 // 和「工作台」并列就是同一个页面出现两次。
 const MORE_ROUTES: { route: Route; icon: typeof Sparkles; label: string }[] = [
@@ -26,6 +26,8 @@ const MORE_ROUTES: { route: Route; icon: typeof Sparkles; label: string }[] = [
   { route: 'aboutme', icon: UserRound, label: ROUTE_LABELS.aboutme },
   { route: 'grants', icon: ShieldCheck, label: ROUTE_LABELS.grants },
   { route: 'tv', icon: Film, label: ROUTE_LABELS.tv },
+  { route: 'assets', icon: Images, label: ROUTE_LABELS.assets },
+  { route: 'tasks', icon: ListTodo, label: ROUTE_LABELS.tasks },
   { route: 'board', icon: LayoutDashboard, label: ROUTE_LABELS.board },
   { route: 'workshop', icon: Factory, label: ROUTE_LABELS.workshop },
   { route: 'canvas', icon: Workflow, label: ROUTE_LABELS.canvas },

@@ -1,4 +1,5 @@
 export const ROUTE_LABELS = {
+  home: '首页',
   chat: '对话',
   board: '工作台',
   review: '改动验收',
@@ -65,8 +66,8 @@ export const RAIL_OWNER: Record<string, string> = {
 export const railOwner = (route: string): string => RAIL_OWNER[route] ?? route
 
 const MORE_GROUPS = [
-  { label: '工作与创作', routes: ['projects', 'board', 'workshop', 'canvas', 'apps', 'tv'] },
-  { label: '计划与协作', routes: ['autonomy', 'relay', 'goals', 'sop', 'agents', 'gateway'] },
+  { label: '工作与创作', routes: ['assets', 'projects', 'board', 'workshop', 'canvas', 'apps', 'tv'] },
+  { label: '计划与协作', routes: ['tasks', 'autonomy', 'relay', 'goals', 'sop', 'agents', 'gateway'] },
   { label: '个人与偏好', routes: ['soul', 'aboutme', 'themes'] },
   { label: '能力与系统', routes: ['models', 'assistant', 'engine', 'grants', 'health', 'system', 'guard'] },
 ]

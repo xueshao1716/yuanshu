@@ -35,8 +35,9 @@ export function applyThemeVars(theme: string, accent: string) {
   const step = themeDensities()[theme]
   const scene = el.dataset.scene
   const v = scene
-    ? generateTheme({ bg: scene === 'coast' ? '#0b1629' : '#211927', text: '#f5f6ff',
-        accent: scene === 'coast' ? '#a7daff' : '#ffc9a4', step: 0.042 })
+    ? generateTheme({ bg: '#faf9f5', text: '#223b38', light: true, accent: '#28564d', step: 0.017,
+        overrides: { '--pi-dim': '#536660', '--pi-dim2': '#62716b', '--pi-bg1': '#fffefa',
+          '--pi-bg2': '#f1f1ea', '--pi-bg3': '#e5eae1', '--pi-accent-glow': 'transparent' } })
     : generateTheme({ ...seed, accent: c, ...(step > 0 ? { step } : {}) })
   for (const [k, val] of Object.entries(v)) el.style.setProperty(k, val as string)
   // 2026-11-06：浏览器也要"主题覆盖状态栏"。

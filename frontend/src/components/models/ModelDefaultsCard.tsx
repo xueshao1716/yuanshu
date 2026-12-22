@@ -19,9 +19,21 @@ export default function ModelDefaultsCard({ models }: { models: Model[] }) {
   const [adding, setAdding] = useState('')
   const [budgetWan, setBudgetWan] = useState('')
 
+  const [failed, setFailed] = useState(false)
+  const [attempt, retry] = useState(0)
+  function accept(r: ModelDefaults) {
+    if (!r?.budget || !Array.isArray(r.fallbacks) || typeof r.defaultModel !== 'string') {
+      throw Error('默认设置暂时不可用')
+    }
+    setD(r)
+    setBudgetWan(String(r.budget.dailyTokens / 1e4))
+  }
   useEffect(() => {
-    KeysApi.defaults().then(r => { setD(r); setBudgetWan(String(r.budget.dailyTokens / 1e4)) }).catch(() => {})
-  }, [])
+    let active = true
+    setFailed(false)
+    KeysApi.defaults().then(r => { if (active) accept(r) }).catch(() => { if (active) setFailed(true) })
+    return () => { active = false }
+  }, [attempt])
 
   const textModels = models.filter(m => effectiveCapabilities(m).chat !== false && !/image|video|tts|music|embed/i.test(m.id))
   const label = (key: string) => { const m = models.find(x => keyOf(x) === key); return m ? `${m.name} · ${m.provider}` : `${key}（已不在列表）` }
@@ -30,13 +42,14 @@ export default function ModelDefaultsCard({ models }: { models: Model[] }) {
     setBusy(true)
     try {
       const r = await KeysApi.saveDefaults(patch)
-      setD(r); setBudgetWan(String(r.budget.dailyTokens / 1e4))
+      accept(r)
       toast(ok, 'ok')
     } catch (e: any) { toast(String(e?.message || e), 'error') }
     finally { setBusy(false) }
   }
 
-  if (!d) return null
+  if (failed) return <p role="alert">默认设置暂时不可用。<button className="btn-tool" onClick={() => retry(n => n + 1)}>重试</button></p>
+  if (!d) return <p role="status">正在读取默认设置…</p>
   const fb = d.fallbacks
   const pickerOptions = textModels.map(m => ({ value: keyOf(m), label: `${m.name} · ${m.provider}`, hint: keyOf(m) }))
   const defaultOptions = pickerOptions.some(o => o.value === d.defaultModel)

@@ -1,3 +1,11 @@
+import { useMemo, useSyncExternalStore } from 'react'
+import useSWR from 'swr'
+import { House } from 'lucide-react'
+import { GoalLoopApi } from './api'
+import { currentScene, observeScene } from './theme/scene'
+import { summarizePendingDecisions } from './lib/board-home-state.mjs'
+import StudioHeader from './components/shell/StudioHeader'
+import Home, { type Launch, type Draft } from './pages/Home'
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react'
 import { Bot, Puzzle, Film, MessagesSquare, BrainCircuit, Images, Clock4, Download, LayoutGrid, LayoutDashboard, Settings2, FolderClosed, FolderKanban, PanelLeftOpen, Sparkles, Factory, MonitorCog, Cpu, Palette, Database, GitCompare, LogOut, Ellipsis, Globe2, ShieldCheck, Workflow, PenLine, LayoutTemplate, UserRound, Plug, Network, Activity, Target, ListTodo, RefreshCw } from 'lucide-react'
 import { useApp } from './store'
@@ -146,7 +154,7 @@ const PAGE_ROUTES: PageRoute[] = [
   { route: 'health', icon: Activity, label: ROUTE_LABELS.health, Page: HealthPage },
   { route: 'system', icon: MonitorCog, label: ROUTE_LABELS.system, Page: SystemPage },
 ]
-const APP_ROUTES: Route[] = ['chat', ...PAGE_ROUTES.map(p => p.route)]
+const APP_ROUTES: Route[] = ['home', 'chat', ...PAGE_ROUTES.map(p => p.route)]
 const PAGE_BY_ROUTE = Object.fromEntries(PAGE_ROUTES.map(p => [p.route, p])) as Record<string, PageRoute>
 const railItem = (route: (typeof RAIL_PRIMARY)[number] | (typeof RAIL_MORE)[number]) => {
   if (route === 'chat') return { route: 'chat' as Route, icon: MessagesSquare, label: ROUTE_LABELS.chat }
@@ -172,10 +180,11 @@ function PageLoader() {
 }
 
 // 元枢壳框架：顶部自绘标题栏（浏览器里渲染为 null 不占位）+ 内容区占满剩余高度
-function ShellFrame({ children }: { children: ReactNode }) {
+function ShellFrame({ children, mast }: { children: ReactNode; mast?: ReactNode }) {
   return (
     <div className="min-h-[100dvh] h-full flex flex-col relative overflow-hidden">
       <TitleBar />
+      {mast}
       <div className="flex-1 flex min-h-0">{children}</div>
     </div>
   )
@@ -287,6 +296,16 @@ export default function AppLayout() {
     }
   }, [])
   const [route, nav] = useHashRoute(APP_ROUTES)
+  const scene = useSyncExternalStore(observeScene, currentScene)
+  const studio = scene.mode === 'scene'
+  const draft = useMemo<Draft>(() => ({ text: '' }), [token])
+  const launchRef = useRef<Launch | null>(null)
+  useEffect(() => {
+    launchRef.current = null
+  }, [token])
+  const { data: goalSnapshot } = useSWR(authed && (studio || route === 'home') ? 'goal-loop-history' : null,
+    GoalLoopApi.history, { refreshInterval: 60000, shouldRetryOnError: false })
+  const pending = summarizePendingDecisions(goalSnapshot?.goals || []).count
   // 桌面会话栏折叠（08-26）：持久化到 localStorage
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try { return localStorage.getItem('pi_sidebar_collapsed') === '1' } catch { return false }
@@ -403,22 +422,36 @@ export default function AppLayout() {
 
   /* ── 页面容器（非 chat 路由共用）── */
   // min-w-0：flex 子项默认 min-width:auto，内部宽表格会把整页撑出横向滚动（M3 手机审计修复）
+  const header = studio && (!isMobile || (route === 'home' && mobileDrawer === 'none')) && !voiceViewOpen && (
+    <StudioHeader route={route} nav={nav} pending={pending} accounts={() => setAccountsOpen(true)}
+      search={() => setPaletteOpen(true)}
+      sessions={route === 'chat' && (sidebarCollapsed || sidebarAutoHidden) ? () => {
+        if (sidebarAutoHidden) setRightPanel('chat')
+        if (sidebarCollapsed) toggleSidebar()
+      } : undefined}
+      more={<DesktopMoreMenu studio route={route} nav={nav} items={[
+        ...RAIL_PRIMARY.filter(key => key !== 'chat' && key !== 'board').map(railItem),
+        ...RAIL_MORE.map(railItem),
+        ...['canvas', 'themes', 'models'].map(key => PAGE_BY_ROUTE[key]),
+      ]}/>} />
+  )
   const pageArea = (route !== 'chat') && (
     <div key={route} data-workspace={route} className="flex-1 flex flex-col min-h-0 min-w-0 overflow-x-hidden page-enter">
       <Suspense fallback={<PageLoader />}>
         <PageErrorBoundary page={PAGE_BY_ROUTE[route]?.label || route}>
-          <PageBody route={route} />
+          {route === 'home' ? <Home draft={draft} launchRef={launchRef} nav={nav} pending={pending}/> : <PageBody route={route} />}
         </PageErrorBoundary>
       </Suspense>
     </div>
   )
 
-  /* ── 移动端布局：TabBar 五入口（对话/会话/资产/任务/设置；模型在对话页下拉） ── */
+  /* 移动端统一五入口，资产与任务在更多中。 */
   if (isMobile) {
     return (
       <div data-voice-view={voiceViewOpen || undefined} className={`mobile-app-root mobile-safe-top flex flex-col text-pi-text relative ${route === 'chat' ? 'mobile-chat-root' : ''}`}>
         <div id="pi-wallpaper" className="fixed inset-0 z-0 pointer-events-none" />
         <PendingCallout />
+        {header}
         {/* 删除装饰性径向渐变背景 */}
         {/* 主内容层 */}
         <div className="flex-1 flex min-h-0 relative z-10" inert={mobilePanelOpen}>
@@ -429,7 +462,7 @@ export default function AppLayout() {
           ) : route === 'chat' ? (
             <div className="flex-1 flex flex-col min-w-0 min-h-0">
               <PageErrorBoundary page="对话">
-                <ChatArea compactHeader onVoiceViewChange={setVoiceViewOpen} />
+                <ChatArea compactHeader launchRef={launchRef} onVoiceViewChange={setVoiceViewOpen} />
               </PageErrorBoundary>
             </div>
           ) : pageArea}
@@ -445,11 +478,11 @@ export default function AppLayout() {
           }
         }} className="mobile-tab-bar flex flex-shrink-0 relative z-20 border-t border-pi-border" aria-label="主要导航" inert={mobilePanelOpen}>
           {([
+            { key: 'home', icon: House, label: '首页', active: !mobileMoreOpen && route === 'home' && mobileDrawer === 'none', onClick: () => { setMobileMoreOpen(false); setMobileDrawer('none'); nav('home') } },
             { key: 'chat', icon: MessagesSquare, label: '对话', active: !mobileMoreOpen && route === 'chat' && mobileDrawer === 'none', onClick: () => { setMobileMoreOpen(false); setMobileDrawer('none'); nav('chat') } },
             { key: 'sessions', icon: FolderClosed, label: '会话', active: !mobileMoreOpen && mobileDrawer === 'sessions', onClick: () => { setMobileMoreOpen(false); setMobileDrawer('sessions') } },
-            { key: 'assets', icon: Images, label: '资产', active: !mobileMoreOpen && route === 'assets' && mobileDrawer === 'none' || (!mobileMoreOpen && railOwner(route) === 'assets' && mobileDrawer === 'none'), onClick: () => { setMobileMoreOpen(false); setMobileDrawer('none'); nav('assets') } },
-            { key: 'tasks', icon: ListTodo, label: '任务', active: !mobileMoreOpen && route === 'tasks' && mobileDrawer === 'none', onClick: () => { setMobileMoreOpen(false); setMobileDrawer('none'); nav('tasks') } },
-            { key: 'more', icon: Ellipsis, label: '更多', active: mobileMoreOpen || (mobileDrawer === 'none' && !['chat', 'assets', 'tasks'].includes(railOwner(route))), onClick: () => { setMobileDrawer('none'); setMobileMoreOpen(open => !open) } },
+            { key: 'board', icon: LayoutDashboard, label: '工作台', active: !mobileMoreOpen && railOwner(route) === 'board' && mobileDrawer === 'none', onClick: () => { setMobileMoreOpen(false); setMobileDrawer('none'); nav('board') } },
+            { key: 'more', icon: Ellipsis, label: '更多', active: mobileMoreOpen || (mobileDrawer === 'none' && !['home','chat','board'].includes(railOwner(route))), onClick: () => { setMobileDrawer('none'); setMobileMoreOpen(open => !open) } },
           ] as const).map(item => (
             <button
               key={item.key}
@@ -501,12 +534,12 @@ export default function AppLayout() {
 
   /* ── 桌面布局：图标 rail + 会话列表 + 主区 + 动态右栏 ── */
   return (
-    <ShellFrame>
+    <ShellFrame mast={header}>
     <div data-voice-view={voiceViewOpen || undefined} className={`flex-1 flex min-w-0 text-pi-text relative ${rightPanel !== 'chat' ? 'has-utility-panel' : ''}`}>
       <div id="pi-wallpaper" className="fixed inset-0 z-0 pointer-events-none" />
       <PendingCallout />
       {/* 图标导航 rail：实底 Logo，不用渐变 */}
-      <nav className="desktop-rail flex-shrink-0 flex flex-col items-center py-4 px-2 gap-1.5 col-sidebar border-r border-pi-border relative z-20" aria-label="主导航">
+      {!studio && <nav className="desktop-rail flex-shrink-0 flex flex-col items-center py-4 px-2 gap-1.5 col-sidebar border-r border-pi-border relative z-20" aria-label="主导航">
         <div className="desktop-brand">
           {/* 品牌标记：断口环 + 轴心 + 紫点（2026-10-22 换标；旧的三向放射线用户反馈不好看） */}
           <BrandMark size={26} color="var(--brand-mark, #5468ff)" />
@@ -518,6 +551,9 @@ export default function AppLayout() {
             <PanelLeftOpen className="w-[18px] h-[18px]" strokeWidth={1.8} />
           </button>
         )}
+        <button className="desktop-rail-item flex items-center gap-2" aria-label="首页" aria-current={route==='home'?'page':undefined} onClick={()=>nav('home')}>
+          <House size={18}/><span className="desktop-rail-label">首页</span>
+        </button>
         {RAIL_PRIMARY.map(railItem).map(n => (
           <T.Root key={n.route}>
             <T.Trigger asChild>
@@ -547,7 +583,7 @@ export default function AppLayout() {
             <UserRound size={18} /><span className="desktop-rail-label">登录管理</span>
           </button>
         </div>
-      </nav>
+      </nav>}
 
       {/* 会话列表：仅对话路由显示 */}
       {route === 'chat' && !sidebarCollapsed && !sidebarAutoHidden && <Sidebar onCollapse={toggleSidebar} />}
@@ -555,7 +591,7 @@ export default function AppLayout() {
       <div className={`flex-1 flex flex-col min-w-0 min-h-0 relative z-10 col-canvas ${route === 'chat' ? 'chat-canvas' : ''}`}>
         {route === 'chat' ? (
           <PageErrorBoundary page="对话">
-            <ChatArea rightPanel={rightPanel} onRightPanel={setRightPanel} onVoiceViewChange={setVoiceViewOpen} />
+            <ChatArea launchRef={launchRef} rightPanel={rightPanel} onRightPanel={setRightPanel} onVoiceViewChange={setVoiceViewOpen} />
           </PageErrorBoundary>
         ) : pageArea}
       </div>

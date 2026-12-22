@@ -32,9 +32,19 @@ export default function ModelFilterBar({
   onFreeFirstChange,
   onProviderChange,
 }: ModelFilterBarProps) {
+  const count = Number(type !== 'all') + Number(provider !== 'all') + Object.values(facets).filter(Boolean).length
   return (
     <section className="panel !p-3 mb-4" aria-label="筛选模型">
-      <div className="flex flex-col gap-3">
+      <div className="relative min-w-0">
+        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-pi-dim2 pointer-events-none" />
+        <input className="input-pi min-h-11 !py-1.5 !pl-9 text-base" placeholder="搜索名称、提供商或备注"
+          value={query} onChange={event => onQueryChange(event.target.value)} aria-label="搜索模型" />
+      </div>
+      <details>
+        <summary className="cursor-pointer text-sm text-pi-dim min-h-11 py-3">
+          筛选与排序{count > 0 && ` · 已选 ${count} 项`}{freeFirst && ' · 免费优先'}
+        </summary>
+        <div className="flex flex-col gap-3">
         <div className="flex gap-1 flex-wrap" aria-label="模型类型">
           {([['all', '全部'], ['chat', '对话'], ['image', '绘图'], ['video', '视频'], ['tts', '朗读'], ['asr', '识别'], ['realtime', '实时通话']] as const).map(([key, label]) => (
             <button key={key} onClick={() => onTypeChange(key)} aria-pressed={type === key}
@@ -58,12 +68,6 @@ export default function ModelFilterBar({
           ))}
         </div>}
 
-        <div className="relative min-w-0">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-pi-dim2 pointer-events-none" />
-          <input className="input-pi min-h-11 !py-1.5 !pl-9 text-base" placeholder="搜索名称、提供商或备注"
-            value={query} onChange={event => onQueryChange(event.target.value)} aria-label="搜索模型" />
-        </div>
-
         <div className="flex gap-1.5 flex-wrap items-center">
           {([['free', '免费'], ['reasoning', '推理'], ['vision', '视觉']] as const).map(([key, label]) => (
             <button key={key} onClick={() => onFacetChange(key)} aria-pressed={facets[key]}
@@ -77,7 +81,8 @@ export default function ModelFilterBar({
           </button>
           {switching && <span className="text-[11px] text-pi-accent animate-pulse">切换中…</span>}
         </div>
-      </div>
+        </div>
+      </details>
     </section>
   )
 }

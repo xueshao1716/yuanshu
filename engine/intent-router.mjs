@@ -21,6 +21,7 @@ export const TARGETS = [
   { words: ["灵魂培养", "培养", "人格"], route: "soul" },
   { words: ["天团", "协作"], route: "team" },
   { words: ["改动验收", "验收", "diff"], route: "review" },
+  { words: ["首页", "主页"], route: "home" },
   { words: ["工作台", "看板", "驾驶舱"], route: "board" },
   { words: ["创作", "作品"], route: "workshop" },
   { words: ["资产", "下载记录", "下载中心", "生成的图", "生成物"], route: "assets" },

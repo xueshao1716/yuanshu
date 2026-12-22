@@ -132,7 +132,8 @@ function friendlyStreamError(raw?: string) {
   return raw
 }
 
-export default function ChatArea({ compactHeader, rightPanel, onRightPanel, onVoiceViewChange }: {
+export default function ChatArea({ launchRef, compactHeader, rightPanel, onRightPanel, onVoiceViewChange }: {
+  launchRef?: React.RefObject<import('../../pages/Home').Launch | null>
   compactHeader?: boolean
   /** 右栏状态由 AppLayout 持有；传入则顶栏显示"右栏"开关（与状态胶囊并排，不再悬浮遮挡） */
   rightPanel?: string
@@ -1117,6 +1118,12 @@ export default function ChatArea({ compactHeader, rightPanel, onRightPanel, onVo
     scroll()
   }
   // 选项卡片（GenUI choice）点了 = 你的下一句话；流式中 send 自己会挡掉
+  useEffect(() => {
+    const launch = launchRef?.current
+    if (!launchRef || !launch || launch.sessionId !== currentSessionId) return
+    launchRef.current = null
+    void send(launch.text, launch.files)
+  }, [currentSessionId, launchRef])
   const sendRef = useRef(send)
   sendRef.current = send
   useEffect(() => {

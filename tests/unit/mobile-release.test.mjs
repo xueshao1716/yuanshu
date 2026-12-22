@@ -95,6 +95,10 @@ test('安卓底部系统栏单独回传，菜单与更多面板共用安全距�
 
 test('下载记录高亮资产，选中图标有独立的形状提示', () => {
   const layout = read('frontend/src/AppLayout.tsx')
-  assert.ok(layout.includes("railOwner(route) === 'assets'"))
+  assert.ok(layout.split('\n').some(line => line.includes("key: 'more'") && line.includes("!['home','chat','board'].includes(railOwner(route))")))
+  const sheet = read('frontend/src/components/shell/MobileMoreMenu.tsx')
+  assert.ok(sheet.includes("route: 'assets'"))
+  assert.ok(sheet.includes("aria-current={railOwner(route) === item.route ? 'page' : undefined}"))
+  assert.ok(read('frontend/src/nav.ts').includes("downloads: 'assets'"))
   assert.ok(read('frontend/src/styles.css').includes('.mobile-tab-button[aria-current="page"] .mobile-tab-icon'))
 })

@@ -55,6 +55,7 @@ function ProviderUsageTable({ providers }: { providers: ProviderStat[] }) {
 }
 
 export default function ModelHub() {
+  const [section, setSection] = useState('models-list')
   const { models, currentModel, setCurrentModel, currentSessionId, cwd, refreshModels } = useApp()
   const [filter, setFilter] = useState<ModelTypeFilter>('all')
   const [query, setQuery] = useState('')
@@ -136,17 +137,19 @@ export default function ModelHub() {
         />
 
         <nav aria-label="页面分区" className="flex flex-wrap items-center gap-1.5 mb-4">
-          <span className="text-[12px] text-pi-dim2 mr-1">跳到</span>
           {([['models-list', '模型列表'], ['model-defaults', '默认设置'], ['model-channels', '服务商通道'], ['model-usage', '用量统计']] as const).map(([id, label]) => (
-            <button key={id} type="button" className="btn-tool touch-hit text-xs" onClick={() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>{label}</button>
+            <button key={id} type="button" className="btn-tool touch-hit text-xs" aria-pressed={section===id} onClick={() => setSection(id)}>{label}</button>
           ))}
         </nav>
 
+        <div hidden={section!=='models-list'}>
         <ActiveModelHero currentModel={currentModel} model={activeModel} />
-        <div id="model-defaults"><ModelDefaultsCard models={models} /></div>
-        <div id="model-channels"><ModelChannels /></div>
+        </div>
+        <div hidden={section!=='model-defaults'} id="model-defaults"><ModelDefaultsCard models={models} /></div>
+        <div hidden={section!=='model-channels'} id="model-channels"><ModelChannels /></div>
         {error && <p role="alert" className="text-sm text-pi-danger mb-4">{error}</p>}
-        <p className="text-sm text-pi-dim mb-4">目录不代表可调用。点击「验证文本」会发起一次真实短文本请求，可能产生少量费用；不会验证工具、视觉或生成媒体。</p>
+        <div hidden={section!=='models-list'}>
+        <p className="text-xs text-pi-dim mb-3">「验证文本」仅测试短文本，会发起真实请求，可能产生费用。</p>
 
         <ModelFilterBar
           type={filter}
@@ -166,7 +169,6 @@ export default function ModelHub() {
         <section id="models-list" data-slot="model-results" aria-label="模型结果">
           <div className="flex items-center justify-between gap-3 mb-3 text-[12px] text-pi-dim2">
             <span>{filtering ? `筛出 ${visibleModels.length} / ${models.length} 个模型` : `${models.length} 个已配置模型`}</span>
-            <span>点击卡片按钮即可切换</span>
           </div>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3 mb-8">
             {visibleModels.map(model => {
@@ -180,10 +182,12 @@ export default function ModelHub() {
           </div>
         </section>
 
-        <details id="model-usage" className="panel !p-0 overflow-hidden mb-6">
+        </div>
+        <div hidden={section!=='model-usage'}>
+        <details key={section} open={section==='model-usage'} id="model-usage" className="panel !p-0 overflow-hidden mb-6">
           <summary className="px-4 py-3 cursor-pointer select-none flex items-center justify-between gap-3">
             <span className="text-[13px] font-semibold text-pi-text">用量统计</span>
-            <span className="text-[11px] text-pi-dim2 font-normal">每 60s 刷新 · 点击展开</span>
+            <span className="text-[11px] text-pi-dim2 font-normal">每 60s 刷新</span>
           </summary>
           <div className="border-t border-pi-border-soft p-3 sm:p-4 space-y-4">
             <p className="text-sm text-pi-dim">以下仅为本机记录的调用消耗，并非服务商余额或剩余额度；未记录的外部调用不在其中。</p>
@@ -212,8 +216,9 @@ export default function ModelHub() {
             </section>
           </div>
         </details>
+        </div>
 
-        <p className="text-sm text-pi-dim">验证结果仅记录该次请求，服务商限流、余额和权限变化仍可能影响后续调用。</p>
+        {section==='models-list' && <p className="text-sm text-pi-dim">验证结果仅记录该次请求，服务商限流、余额和权限变化仍可能影响后续调用。</p>}
       </div>
     </div>
   )

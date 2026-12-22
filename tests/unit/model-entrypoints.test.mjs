@@ -44,5 +44,9 @@ test('model hub and workshop use shared capabilities and distinguish local usage
   assert.ok(hub.includes('服务商余额'));
   assert.ok(hub.includes('本机记录'));
   const filters = read('frontend/src/components/models/ModelFilterBar.tsx');
+  const search = filters.indexOf('aria-label="搜索模型"');
+  assert.ok(search >= 0 && search < filters.indexOf('<details'));
+  assert.ok(filters.indexOf('<details') < filters.indexOf('aria-label="模型类型"'));
+  assert.ok(filters.indexOf('</details>') > filters.indexOf('onFacetChange(key)'));
   for (const kind of ['image', 'video', 'tts', 'asr', 'realtime']) assert.ok(filters.includes(`'${kind}'`), kind);
 });

@@ -27,7 +27,8 @@ function DeliveryPreview({ item, onClose }: { item: Preview; onClose: () => void
 }
 
 const phaseNames: Record<string, string> = { queued: '排队中', thinking: '思考中', executing: '执行中', remembering: '整理记忆', delivering: '交付中' }
-export default function BoardFocus({ runs, tasks, agents, deliveries, runLoaded, deliveryLoaded, runError, deliveryError, onSession, onTeam }: {
+export default function BoardFocus({ schedule, runs, tasks, agents, deliveries, runLoaded, deliveryLoaded, runError, deliveryError, onSession, onTeam }: {
+  schedule?: (TimeTask & { ran: boolean })[]
   runs: RunSummary[]; tasks: TimeTask[]; agents: SubagentRun[]; deliveries: AssetDelivery[]
   runLoaded: boolean; deliveryLoaded: boolean; runError?: unknown; deliveryError?: unknown
   onSession: (id: string) => void; onTeam: () => void
@@ -35,13 +36,16 @@ export default function BoardFocus({ runs, tasks, agents, deliveries, runLoaded,
   const [expanded, setExpanded] = useState(false)
   const [preview, setPreview] = useState<Preview | null>(null)
   const count = runs.length + tasks.length + agents.length
-  const showRunning = count > 0 || !runLoaded || !!runError
-  const showDeliveries = deliveries.length > 0 || !deliveryLoaded || !!deliveryError
+  const showRunning = !!schedule || count > 0 || !runLoaded || !!runError
+  const showDeliveries = !!schedule || deliveries.length > 0 || !deliveryLoaded || !!deliveryError
+  const [filter, setFilter] = useState('全部')
+  const rows = schedule?.filter(t => filter === '全部' || t.ran === (filter === '已运行'))
+  const cover = schedule && deliveries.slice(0,4).find(d => /\.(png|jpe?g|webp|gif|avif)$/i.test(d.openPath || d.wsPath || ''))
   if (!showRunning && !showDeliveries) return null
 
   return <div className="board-focus-grid">
     {showRunning && <section className="board-focus" aria-labelledby="board-running-title">
-      <header><h2 id="board-running-title"><Activity size={17} aria-hidden="true" />正在执行</h2><a href="#/tasks">任务安排<ArrowUpRight size={15} aria-hidden="true" /></a></header>
+      <header><h2 id="board-running-title"><Activity size={17} aria-hidden="true" />{schedule ? '任务日程' : '正在执行'}</h2><a href="#/tasks">任务安排<ArrowUpRight size={15} aria-hidden="true" /></a></header>
       {runError ? <p role="alert" className="board-notice">部分运行状态无法更新{count ? '，以下为上次读取的状态。' : '，暂时无法确认是否有任务运行。'}</p>
         : !runLoaded ? <p role="status" className="board-notice">正在读取运行状态…</p> : null}
       <div id="board-running-list" className={expanded ? '' : 'board-collapsed'}>
@@ -53,6 +57,16 @@ export default function BoardFocus({ runs, tasks, agents, deliveries, runLoaded,
         aria-controls="board-running-list" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
         {expanded ? '收起任务' : `展开全部 ${count} 项`}
       </button>}
+      {rows && <>
+        <div className="ys-filter" role="group" aria-label="定时任务筛选">
+          {['全部','待执行','已运行'].map(key => <button key={key} aria-pressed={filter===key} onClick={()=>setFilter(key)}>{key}</button>)}
+        </div>
+        {rows.map(t => <a key={t.id} className="board-row" href={'#/tasks?q='+encodeURIComponent(t.label || t.prompt.slice(0,30))}>
+          <time>{t.at}</time><span><strong>{t.label || t.prompt}</strong></span>
+          <small>{t.ran ? '已运行' : '待执行'}</small><ArrowUpRight size={15}/>
+        </a>)}
+        {!rows.length && runLoaded && !runError && <p className="ys-quiet">{filter==='全部'?'今天没有其他定时任务。':'暂无符合条件的任务。'}</p>}
+      </>}
     </section>}
     {showDeliveries && <section className="board-focus" aria-labelledby="board-delivery-title">
       <header><h2 id="board-delivery-title"><Package size={17} aria-hidden="true" />最近交付</h2><a href="#/assets">全部作品<ArrowUpRight size={15} aria-hidden="true" /></a></header>
@@ -66,6 +80,7 @@ export default function BoardFocus({ runs, tasks, agents, deliveries, runLoaded,
           const Icon = video ? Play : Image
           return <button type="button" className="board-row" key={d.wsPath || d.name} aria-haspopup="dialog"
             onClick={() => setPreview({ name: d.name, url: withFileToken(url), video })}>
+            {cover === d && <img className="ys-thumb" alt="" src={withFileToken(url)} loading="lazy" onError={e=>{e.currentTarget.hidden=true}}/>}
             <Icon size={17} aria-hidden="true" /><span><strong>{d.name}</strong><small>{video ? '预览视频' : '预览图片'}</small></span>
           </button>
         }
@@ -73,6 +88,7 @@ export default function BoardFocus({ runs, tasks, agents, deliveries, runLoaded,
           <Package size={17} aria-hidden="true" /><span><strong>{d.name}</strong><small>{d.mtime ? d.mtime.slice(5, 16).replace('T', ' ') : '未记录交付时间'} · {path ? '打开文件' : '在资产页查看'}</small></span><ArrowUpRight size={16} aria-hidden="true" />
         </a>
       })}
+      {schedule && deliveryLoaded && !deliveryError && !deliveries.length && <p className="ys-quiet">还没有交付记录。<a href="#/workshop">开始创作 →</a></p>}
     </section>}
     {preview && <DeliveryPreview item={preview} onClose={() => setPreview(null)} />}
   </div>

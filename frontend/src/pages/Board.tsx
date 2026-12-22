@@ -1,5 +1,7 @@
 import ThemedSelect from '../components/ThemedSelect'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { dayItems } from '../lib/day-items.mjs'
+import { observeScene, currentScene } from '../theme/scene'
 import useSWR from 'swr'
 import {MessagesSquare, Clock4, Wallet, Activity as ActivityIcon, Package,
   Play, Pause, CheckCircle2, AlertTriangle, ArrowRight,
@@ -128,6 +130,7 @@ const BOARD_VIEWS: { key: BoardView; label: string; icon: typeof MessagesSquare 
 ]
 
 export default function Board({ initialView = 'overview' }: { initialView?: BoardView }) {
+  const studio = useSyncExternalStore(observeScene, currentScene).mode === 'scene'
   const [view, setView] = useState<BoardView>(initialView)
   const { selectSession } = useApp()
   // 首屏一条打包（2026-09-20）：外网每个请求 ~0.8s（隧道往返），原来首屏要打 9 条 → 现在 1 条。
@@ -189,7 +192,12 @@ export default function Board({ initialView = 'overview' }: { initialView?: Boar
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="max-w-[1080px] mx-auto px-4 sm:px-6 py-5 flex flex-col gap-4">
-        <PageHeader title="工作台" meta={runError || sectionError('overview', !!runData) ? <span role="status" className="text-xs text-pi-dim">运行状态暂不可用</span> : runData?.health?.status ? <HealthBadge status={runData.health.status} label={activeRuns.length ? `${activeRuns.length} 个运行中` : undefined} /> : <span role="status" className="text-xs text-pi-dim">正在读取状态…</span>} />
+        <PageHeader title={studio && view === 'overview' ? '今日安排' : '工作台'}
+          actions={studio && view === 'overview' && <div className="ys-board-date">
+            <time>{new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'})}</time>
+            <a href="#/tasks?create=1">＋ 新建任务</a>
+          </div>}
+          meta={runError || sectionError('overview', !!runData) ? <span role="status" className="text-xs text-pi-dim">运行状态暂不可用</span> : runData?.health?.status ? <HealthBadge status={runData.health.status} label={activeRuns.length ? `${activeRuns.length} 个运行中` : undefined} /> : <span role="status" className="text-xs text-pi-dim">正在读取状态…</span>} />
         {(bootError || bootIncomplete) && <div role="alert" className="panel p-3 text-[12px] text-pi-text">概览部分数据未能加载，正在分项重试；当前数字可能不完整。</div>}
 
         {/* 视图切换：概览 / 改动验收（移动端 select，桌面分段按钮；沿用 Apps.tsx 的页内多视图模式） */}
@@ -224,8 +232,8 @@ export default function Board({ initialView = 'overview' }: { initialView?: Boar
         {view === 'overview' && <>
         <div className={`board-home${pendingDecisions.first ? ' has-decision' : ''}`}>
           {pendingDecisions.first && <BoardDecision key={`${pendingDecisions.first.goalId}:${pendingDecisions.first.insight.id}`} decision={pendingDecisions.first} count={pendingDecisions.count} />}
-          <BoardWelcome session={lastSession} loaded={!!sessData} isNewAccount={newAccount} error={sessError || sectionError('sessions', !!sessData)} onContinue={continueLast} onNew={() => { selectSession(null); goChat() }} />
-          <BoardFocus runs={focusItems.runs} tasks={focusItems.tasks} agents={focusItems.agents} deliveries={deliveries}
+          {!studio && <BoardWelcome session={lastSession} loaded={!!sessData} isNewAccount={newAccount} error={sessError || sectionError('sessions', !!sessData)} onContinue={continueLast} onNew={() => { selectSession(null); goChat() }} />}
+          <BoardFocus schedule={studio ? dayItems(tasks) : undefined} runs={focusItems.runs} tasks={focusItems.tasks} agents={focusItems.agents} deliveries={deliveries}
             runLoaded={!!runData && !!taskData && !!saData} deliveryLoaded={!!delivData}
             runError={runError || taskError || saError || sectionError('overview', !!runData) || sectionError('subagent', !!saData)}
             deliveryError={delivError || sectionError('deliveries', !!delivData)}

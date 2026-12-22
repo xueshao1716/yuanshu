@@ -2,10 +2,11 @@ import { useEffect, useRef, useState, Component, ReactNode } from 'react'
 import { AlertTriangle } from 'lucide-react'
 
 // ── 极轻 hash 路由（零依赖）：#/chat #/models #/assets #/tasks ──
-export type Route = 'chat' | 'board' | 'review' | 'team' | 'models' | 'assets' | 'tasks' | 'downloads' | 'apps' | 'lingxi' | 'workshop' | 'canvas' | 'story' | 'system' | 'health' | 'engine' | 'themes' | 'sessiondb' | 'mcp' | 'soul' | 'grants' | 'tv' | 'autopatch' | 'gateway' | 'plugins' | 'agents' | 'goals' | 'followups' | 'aboutme' | 'sop' | 'projects' | 'relay' | 'guard' | 'autonomy' | 'assistant'
+export type Route = 'home' | 'chat' | 'board' | 'review' | 'team' | 'models' | 'assets' | 'tasks' | 'downloads' | 'apps' | 'lingxi' | 'workshop' | 'canvas' | 'story' | 'system' | 'health' | 'engine' | 'themes' | 'sessiondb' | 'mcp' | 'soul' | 'grants' | 'tv' | 'autopatch' | 'gateway' | 'plugins' | 'agents' | 'goals' | 'followups' | 'aboutme' | 'sop' | 'projects' | 'relay' | 'guard' | 'autonomy' | 'assistant'
 
 function parse(routes: readonly Route[]): Route {
   const h = location.hash.replace(/^#\/?/, '').split('?')[0]
+  if (!h && routes.includes('home')) return 'home'
   return routes.includes(h as Route) ? h as Route : 'chat'
 }
 

@@ -1,6 +1,7 @@
 // 路由标签（服务端一份，供"打开某页"这类意图使用）
 // 与 frontend/src/nav.ts 的 ROUTE_LABELS 保持一致；tests/unit/intent-router.test.mjs 会核对。
 export const ROUTE_LABELS = {
+  home: "首页",
   chat: "对话",
   board: "工作台",
   review: "改动验收",

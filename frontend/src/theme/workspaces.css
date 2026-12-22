@@ -1,0 +1,67 @@
+:root[data-scene] [data-workspace] .page-header {
+  border: none; margin-bottom: 14px; padding-block: clamp(10px,2vh,26px) 6px;
+}
+:root[data-scene] [data-workspace] .page-header h1 { font-size: clamp(26px,2.7vw,38px); letter-spacing: .03em }
+:root[data-scene] .page-header__meta { color: var(--pi-dim); font-size: 13px }
+:root[data-scene] [data-workspace] .panel {
+  background: #ffffff94; border: 1px solid var(--scene-hairline); border-radius: 14px; box-shadow: none;
+}
+:root[data-scene] [data-workspace] .panel .panel { border-inline: none; border-radius: 0; background: transparent }
+:root[data-scene] [data-workspace] :is(.btn-primary,.ys-board-date a) {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 42px;
+  padding-inline: 18px; border-radius: 24px; background: var(--pi-accent); color: var(--pi-on-accent); box-shadow: none;
+}
+:root[data-scene] :is(nav[aria-label="工作台视图"],nav[aria-label="页面分区"],.ys-filter) {
+  border-bottom: 1px solid var(--scene-hairline); gap: clamp(8px,1.8vw,28px);
+}
+:root[data-scene] :is(nav[aria-label="工作台视图"],nav[aria-label="页面分区"],.ys-filter) button {
+  border: 0; background: none; box-shadow: none; border-radius: 0;
+  min-height: 44px; font-size: 14px; padding: 0 4px; color: var(--pi-dim);
+}
+:root[data-scene] :is(nav[aria-label="工作台视图"],nav[aria-label="页面分区"],.ys-filter) button:is(:hover,[aria-current],[aria-pressed=true]) {
+  color: var(--pi-accent); box-shadow: inset 0 -2px currentColor; font-weight: 550;
+}
+.ys-board-date, .ys-filter { display: flex; gap: 16px; align-items: center; font-size: 14px }
+.ys-board-date time { color: var(--pi-dim) }
+:root[data-scene] .board-home .board-focus-grid {
+  grid-template-columns: minmax(0,1.75fr) minmax(0,1fr); border: none; padding: 0;
+  gap: clamp(32px,5vw,72px); background: transparent;
+}
+:root[data-scene] .board-home .board-focus h2 { font: 600 21px/1.5 var(--scene-display); letter-spacing: .03em }
+:root[data-scene] .board-home .board-row { min-height: 64px; font-size: 14px }
+:root[data-scene] .board-row time { font: 500 15px/1.5 ui-monospace,monospace; color: var(--pi-accent); margin-right: 8px }
+:root[data-scene] .board-row:has(.ys-thumb:not([hidden])) { flex-wrap: wrap }
+.ys-thumb { width: 100%; aspect-ratio: 2; object-fit: cover; border-radius: 12px }
+.ys-quiet { padding: 36px 0; font-size: 14px; color: var(--pi-dim) }
+:root[data-scene] .board-home .board-shortcuts { margin-top: 16px; padding-block: 12px; border-block: 1px solid var(--scene-hairline) }
+:root[data-scene] .profile-mask .profile-sheet { width: min(520px,94vw); border-radius: 22px; background: var(--pi-bg) }
+:root[data-scene] .profile-sheet > :is(header,div) { padding: 20px 24px }
+:root[data-scene] .profile-sheet h2 { font: 600 24px/1.4 var(--scene-display) }
+:root[data-scene] .profile-sheet ul li { border: none; border-radius: 0; border-bottom: 1px solid var(--scene-hairline) }
+:root[data-scene] .soul-page .soul-nav button { border-radius: 0; font-size: 14px; min-height: 46px }
+:root[data-scene] .soul-page .soul-nav button[aria-current] {
+  background: transparent; color: var(--pi-accent); border-color: transparent; box-shadow: inset 2px 0 currentColor;
+}
+:root[data-scene] .soul-page .soul-section-heading h2 { font: 600 25px/1.4 var(--scene-display) }
+:root[data-scene] .soul-page .soul-subtabs { gap: 10px; flex-wrap: wrap }
+:root[data-scene] .soul-page .soul-subtabs button { min-height: 40px; border-radius: 22px; padding-inline: 16px }
+:root[data-scene] .soul-page .soul-subtabs button[aria-pressed=true] { color: var(--pi-on-accent); background: var(--pi-accent) }
+:root[data-scene] [data-workspace=tasks] .max-w-3xl { max-width: 980px }
+:root[data-scene] [data-workspace=tasks] section[aria-label^="任务分组"] .panel {
+  padding: 16px 0; background: transparent; border: 0; border-bottom: 1px solid var(--scene-hairline); border-radius: 0;
+}
+:root[data-scene] [data-workspace=apps] nav[aria-label="应用工具导航"] { box-shadow: none; background: transparent }
+.ys-recall { padding-block: 24px; border-bottom: 1px solid var(--pi-border) }
+.ys-recall form { display: flex; align-items: stretch; gap: 10px }
+.ys-recall input { min-width: 0; flex: 1 }
+.ys-recall form button { flex: none }
+.ys-snapshots summary { padding: 20px 0; cursor: pointer; font-size: 17px; font-weight: 600 }
+:root[data-scene] .soul-page .ys-recall form button { background: var(--pi-accent); color: var(--pi-on-accent); border-radius: 20px }
+:root[data-scene] .soul-page .ys-recall input { border-radius: 22px; padding-inline: 18px; background: #fff }
+@media (max-width:780px) {
+  :root[data-scene] .board-home .board-focus-grid { grid-template-columns: minmax(0,1fr); gap: 24px }
+  :root[data-scene] [data-workspace] .page-header { margin-bottom: 10px; padding-top: 0 }
+  :root[data-scene] nav[aria-label="页面分区"] { gap: 6px; justify-content: space-between }
+  :root[data-scene] nav[aria-label="页面分区"] button { font-size: 13px; padding-inline: 0 }
+  .ys-board-date { justify-content: space-between; width: 100% }
+}

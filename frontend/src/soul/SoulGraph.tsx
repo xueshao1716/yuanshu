@@ -79,7 +79,15 @@ function curve(ax: number, ay: number, bx: number, by: number, seed: number) {
 const at = (a: number, c: number, b: number, t: number) => (1 - t) * (1 - t) * a + 2 * (1 - t) * t * c + t * t * b
 
 export default function SoulGraph() {
-  const { data, error, isLoading, mutate } = useSWR<Graph>('soul-graph', () => api('/api/soul/graph'), { refreshInterval: 60000 })
+  const { data, error, isLoading, mutate } = useSWR<Graph>('soul-graph', async () => {
+    const graph = await api<Graph>('/api/soul/graph')
+    if (!Array.isArray(graph?.nodes) || !Array.isArray(graph.links) ||
+        !graph.nodes.some(node => node.id === 'core') ||
+        graph.nodes.some(node => !Array.isArray(node.detail?.facts) || !Array.isArray(node.detail?.items))) {
+      throw new Error('图谱数据不完整，请重试')
+    }
+    return graph
+  }, { refreshInterval: 60000 })
   const [focus, setFocus] = useState<string | null>(null)
   const [picked, setPicked] = useState<string | null>(null)
   const [size, setSize] = useState({ W: 0, H: 0 })
@@ -185,8 +193,8 @@ export default function SoulGraph() {
   const openHub = (id: string) => { setFocus(id); setPicked(null) }
   const onNode = (n: GNode) => n.kind === 'core' ? (setFocus(null), setPicked(null)) : n.kind === 'hub' ? openHub(n.id) : setPicked(n.id)
 
-  if (error || isLoading || !data) return <LoadState error={error} loading={isLoading || !data} retry={mutate} />
-  const shown = byId[picked || focus || 'core']
+  if (!data) return <LoadState error={error} loading={isLoading} retry={mutate} />
+  const shown = byId[picked || focus || 'core'] || byId.core
   const hubs = data.nodes.filter(n => n.kind === 'hub')
 
   return (

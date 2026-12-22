@@ -1,0 +1,89 @@
+.ys-landing {
+  flex: 1; min-height: 0; overflow: auto; color: #faf8ef; color-scheme: dark;
+  --gold: #efd4a0; background: #0a1729; scrollbar-width: thin;
+}
+.ys-cover {
+  isolation: isolate; position: relative; display: flex; flex-direction: column;
+  min-height: 100%; padding: clamp(104px,14vh,170px) 5vw 3vh;
+}
+:root:not([data-scene]) .ys-landing {
+  background: var(--pi-bg); color: var(--pi-text); --gold: var(--pi-accent); color-scheme: inherit;
+}
+:root:not([data-scene]) .ys-intro { margin-inline: auto }
+:root:not([data-scene]) .ys-intro > p { color: var(--pi-dim) }
+:root:not([data-scene]) .ys-intro form { background: var(--pi-bg1); border-color: var(--pi-border); box-shadow: none }
+:root:not([data-scene]) .ys-intro textarea::placeholder { color: var(--pi-dim2) }
+:root:not([data-scene]) .ys-tools .ys-send { color: var(--pi-on-accent); background: var(--pi-accent) }
+.ys-sky, .ys-sky img, .ys-sky::after { position: absolute; inset: 0; width: 100%; height: 100% }
+.ys-sky { z-index: -1; pointer-events: none }
+.ys-sky img { object-fit: cover; object-position: 68% 22% }
+.ys-sky::after {
+  content: "";
+  background: linear-gradient(90deg,#051226da, #08152991 39%,transparent 74%),
+    linear-gradient(#0310208c,transparent 22% 64%,#031020a8);
+}
+.ys-intro { width: clamp(456px,39vw,620px); margin: auto 0 auto 5.4vw; padding-block: 18px 5vh }
+.ys-date, .ys-landing :is(button,label,footer,.ys-tools,.ys-quick) { display: flex; align-items: center }
+.ys-date { gap: 12px; color: var(--gold); font-size: 14px; line-height: 1.5; letter-spacing: .09em; font-variant-numeric: tabular-nums }
+.ys-date i { width: 24px; height: 1px; background: currentColor; opacity: .62 }
+.ys-intro h1 {
+  margin-block: clamp(18px,3.3vh,36px) 6px; color: inherit;
+  font: 400 clamp(60px,5.5vw,94px)/1.24 "Songti SC",STSong,SimSun,serif; letter-spacing: .055em;
+}
+.ys-intro h1 span { color: var(--gold) }
+.ys-intro > p { font-size: clamp(17px,1.4vw,23px); letter-spacing: .07em; color: #fff9eeed }
+.ys-intro form {
+  margin-top: clamp(24px,4.8vh,54px); padding: 18px 14px 12px;
+  border: 1px solid #ffffff47; border-radius: 22px; background: #142234b8;
+  backdrop-filter: blur(22px); box-shadow: 0 12px 50px #02081729;
+}
+.ys-intro form:focus-within { border-color: var(--gold) }
+.ys-intro form textarea {
+  display: block; width: 100%; min-height: 52px; max-height: min(27dvh,240px);
+  font-size: 17px; line-height: 1.6; resize: none; background: transparent;
+  border: none; color: inherit; outline: none; box-shadow: none; padding: 0 8px;
+}
+.ys-intro textarea::placeholder { color: #d1d7df }
+.ys-landing button { min-height: 44px; gap: 9px; font-size: 14px; color: inherit; justify-content: center }
+.ys-landing button:hover { color: var(--gold) }
+.ys-tools { gap: 5px }
+.ys-tools button { width: 44px; border-radius: 50% }
+.ys-tools label { position: relative; max-width: 64%; font-size: 13px }
+.ys-tools select {
+  appearance: none; min-height: 44px; padding: 0 23px 0 4px; text-overflow: ellipsis;
+  max-width: 100%; background: transparent; color: inherit; cursor: pointer; border: none;
+}
+.ys-tools option { background: #142234; color: white }
+.ys-tools label svg { pointer-events: none; position: absolute; right: 3px }
+.ys-tools .ys-send { margin-left: auto; color: #142234; background: var(--gold) }
+.ys-tools .ys-send:hover { color: #0b1625; background: #ffe7be }
+.ys-file { max-width: 100%; overflow-wrap: anywhere; padding-inline: 8px }
+.ys-quick { margin-top: 16px; justify-content: space-between; max-width: 410px }
+.ys-quick svg, .ys-landing footer svg { width: 17px; height: 17px; color: var(--gold) }
+.ys-landing footer { justify-content: space-between; gap: 8px }
+.ys-landing footer button { font-size: 13px }
+.ys-landing footer i { display: block; width: 6px; height: 6px; border-radius: 50%; background: var(--gold) }
+.ys-dots { display: flex; gap: 5px }
+.ys-dots i:last-child { opacity: .35 }
+[data-scene=reading] .ys-dots i:first-child { opacity: .35 }
+[data-scene=reading] .ys-dots i:last-child { opacity: 1 }
+:root .ys-landing :is(button,select):focus-visible { outline: 2px solid var(--gold); outline-offset: 1px }
+@media (max-width: 899px) {
+  .ys-cover { padding: 32dvh 6vw 10px }
+  .ys-sky img { height: 68%; object-position: 84% 30% }
+  .ys-sky::after { background: linear-gradient(#040f2180,transparent 22%,#0a17294a 34%,#0a1729 67%) }
+  .ys-intro { width: min(100%,540px); margin: auto; padding-block: 16px 12px }
+  .ys-date { font-size: 12px; gap: 8px }
+  .ys-intro h1 { font-size: clamp(42px,11vw,60px); margin-block: 10px 2px }
+  .ys-intro > p { font-size: 16px }
+  .ys-intro form { margin-top: 20px; padding: 12px 9px 6px; border-radius: 18px }
+  .ys-intro form textarea { min-height: 42px; font-size: 16px }
+  .ys-quick { margin: 8px auto 0 }
+  .ys-quick button { gap: 5px; font-size: 13px }
+  .ys-landing footer { width: min(100%,540px); margin-inline: auto }
+  .ys-landing footer button { font-size: 12px; gap: 5px }
+}
+@media (max-height: 720px) and (max-width:899px) { .ys-cover { padding-top: 24dvh } }
+@media (max-height: 510px) { .ys-cover { padding-top: 74px } }
+:root.keyboard-open .ys-cover { padding-top: 70px }
+:root.keyboard-open .ys-intro :is(.ys-date,h1,p) { display: none }

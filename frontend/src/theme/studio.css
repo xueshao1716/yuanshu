@@ -1,0 +1,48 @@
+@import "./workspaces.css";
+.ys-mast {
+  --ys-gold: #a28146; --mast-height: 72px;
+  height: var(--mast-height); flex: none; position: relative; z-index: 25;
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+  padding-inline: clamp(20px,4.6vw,94px); color: var(--pi-text); background: var(--pi-bg);
+  border-bottom: 1px solid var(--pi-border);
+}
+.ys-mast[data-cover] {
+  --ys-gold: #efd4a0; --mast-height: clamp(74px,10vh,98px);
+  margin-bottom: calc(-1 * var(--mast-height)); color: #fffaf0; background: transparent; border: none;
+}
+.ys-mast :is(div,nav,button,.ys-mood span) { display: flex; align-items: center }
+.ys-mast div { gap: clamp(3px,.76vw,16px) }
+.ys-mast div:last-child { justify-content: flex-end }
+.ys-mast button {
+  position: relative; gap: 9px; min-width: 42px; min-height: 44px; font-size: 14px;
+  color: inherit; justify-content: center; border-radius: 10px;
+}
+.ys-mast .ys-wordmark { gap: 12px; font: 600 23px/1.2 STSong,SimSun,serif; letter-spacing: .16em }
+.ys-mast nav { gap: clamp(12px,2.6vw,54px) }
+.ys-mast nav button { font-size: 15px; letter-spacing: .06em; opacity: .82 }
+.ys-mast button:hover, .ys-mast button[aria-current=page] { opacity: 1; color: var(--pi-accent) }
+.ys-mast[data-cover] button:is(:hover,[aria-current=page]) { color: var(--ys-gold) }
+.ys-mast nav button[aria-current=page]::after {
+  content: ''; position: absolute; bottom: 0; width: 18px; height: 2px; background: currentColor;
+}
+.ys-mast .ys-mood { font-size: 13px; white-space: nowrap }
+.ys-mood span { gap: 3px; color: var(--ys-gold) }
+.ys-mood i { width: 2px; background: currentColor; border-radius: 2px }
+.ys-dot { position: absolute; top: 9px; right: 9px; width: 6px; height: 6px; background: var(--ys-gold); border-radius: 50% }
+.ys-account {
+  z-index: 90; background: var(--pi-bg); padding: 6px;
+  border: 1px solid var(--pi-border); border-radius: 16px;
+  box-shadow: 0 14px 40px #1b262522; color: var(--pi-text);
+}
+.ys-account [role=menuitem] {
+  cursor: pointer; display: flex; align-items: center; gap: 10px;
+  font-size: 14px; padding: 0 18px; min-height: 44px; border-radius: 10px;
+}
+.ys-account svg { width: 17px; height: 17px }
+.ys-account [data-highlighted] { outline: none; background: var(--pi-bg2) }
+.mobile-app-root .ys-mast { --mast-height: 64px; padding-inline: 4vw; grid-template-columns: 1fr auto }
+.mobile-app-root .ys-mast :is(nav,.ys-search) { display: none }
+.mobile-app-root .ys-wordmark { font-size: 20px; gap: 6px }
+.mobile-app-root .ys-wordmark svg { width: 29px }
+@media (max-width: 380px) { .ys-mast .ys-mood { font-size: 0; gap: 0 } }
+@media (max-width: 960px) { .ys-mast { padding-inline: 12px } .ys-mast .ys-search { display: none } }

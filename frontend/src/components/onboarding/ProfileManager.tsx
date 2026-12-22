@@ -101,13 +101,13 @@ export default function ProfileManager({ open, onClose, onLogout }: { open: bool
             {showDevices && <PairLoginCard />}
           </details>
           <p className="text-xs text-pi-dim">访问令牌可在「系统 → 访问令牌」中查看或修改。</p>
-          <h3 className="text-sm font-medium">账号管理 · 多元枢切换</h3>
+          <h3 className="text-sm font-medium">登录档案</h3>
           <div className="rounded-pi-md border border-pi-border-soft p-3 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[12px] text-pi-dim">当前登录</span>
               {currentToken && <span className="text-[11px] font-mono text-pi-dim2">{mask(currentToken)}</span>}
             </div>
-            <div className="text-sm text-pi-text break-all">{currentApiBase || '本机服务（未填写远程地址）'}</div>
+            <div className="text-sm text-pi-text break-all">{currentApiBase || '本机服务'}</div>
             <div className="flex gap-2">
               <input aria-label="档案备注" className="input-pi !py-1.5 text-xs flex-1 min-w-0" placeholder="备注（如：客厅工位 / 妹妹的）" value={label} onChange={e => setLabel(e.target.value)} />
               <button type="button" className="btn-primary text-xs !px-3 !py-1.5 inline-flex items-center gap-1.5" onClick={saveCurrent}>
