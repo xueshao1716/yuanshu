@@ -7,6 +7,10 @@ fn main() {
         println!("cargo:rustc-link-arg=/DELAYLOAD:webauthn.dll");
         println!("cargo:rustc-link-arg=delayimp.lib");
     }
+    // NDK 27 默认仍是 4 KB。zipalign 只处理 APK，不能修复 ELF 的 LOAD 段。
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        println!("cargo:rustc-link-arg=-Wl,-z,max-page-size=16384");
+    }
     let manifest = tauri_build::AppManifest::new()
         .commands(&["ensure_local_service", "enter_local_workspace", "owner_confirmation_status", "owner_confirmation_pair", "owner_confirmation_sign",
             "configure_bubble", "restore_workspace", "bubble_ready"]);

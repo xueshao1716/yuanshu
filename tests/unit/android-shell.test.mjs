@@ -8,6 +8,12 @@ import { createCorsPolicy } from '../../engine/cors-policy.mjs'
 const ROOT = join(import.meta.dirname, '..', '..')
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8')
 
+test('Android 原生库也要支持 16 KB 内存页，不能只对齐 APK', () => {
+  const build = read('app', 'src-tauri', 'build.rs')
+  const android = build.match(/if\s+std::env::var\("CARGO_CFG_TARGET_OS"\)\.as_deref\(\)\s*==\s*Ok\("android"\)\s*\{([^}]+)\}/)
+  assert.ok(android?.[1].includes('cargo:rustc-link-arg=-Wl,-z,max-page-size=16384'))
+})
+
 test('在 Windows 上交叉编译 APK 时不向 Android 链接器传入 Windows Hello 选项', () => {
   const build = read('app', 'src-tauri', 'build.rs')
   const guard = build.match(/if\s+std::env::var\("CARGO_CFG_TARGET_OS"\)\.as_deref\(\)\s*==\s*Ok\("windows"\)\s*\{([^}]+)\}/)
