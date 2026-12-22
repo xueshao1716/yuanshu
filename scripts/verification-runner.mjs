@@ -16,7 +16,8 @@ export function verificationEnvironment(temp, parent = process.env) {
 }
 
 export function verificationSteps(root, logDir) {
-  const tests = fs.readdirSync(path.join(root, 'tests/unit')).filter(f => f.endsWith('.test.mjs')).sort().map(f => `tests/unit/${f}`);
+  // Pass a single glob to Node, not hundreds of expanded paths to CreateProcess.
+  const tests = ['tests/unit/*.test.mjs'];
   return [
     { name: 'unit', cwd: root, args: ['--import', pathToFileURL(path.join(root, 'scripts/verification-preload.mjs')).href, '--test', '--test-concurrency=1', ...tests] },
     { name: 'types', cwd: path.join(root, 'frontend'), args: ['node_modules/typescript/bin/tsc', '--noEmit'] },

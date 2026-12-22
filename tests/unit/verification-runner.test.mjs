@@ -39,7 +39,10 @@ test('verification steps include preload and build only to verification output',
   const steps = runner.verificationSteps(root, path.join(root, 'tmp'));
   assert.deepEqual(steps.map(s => s.name), ['unit', 'types', 'build']);
   assert.ok(steps[0].args.includes('--import'));
-  assert.deepEqual(steps[0].args.slice(-2), ['tests/unit/a.test.mjs', 'tests/unit/b.test.mjs']);
+  // Node 自己展开模式，避免 Windows CreateProcess 的 32767 字符限制。
+  assert.equal(steps[0].args.at(-1), 'tests/unit/*.test.mjs');
+  assert.deepEqual(fs.globSync(steps[0].args.at(-1), { cwd: root }).map(f => f.replaceAll('\\', '/')).sort(),
+    ['tests/unit/a.test.mjs', 'tests/unit/b.test.mjs']);
   assert.equal(steps[2].args.at(-1), path.join(root, 'tmp/verification-dist'));
   assert.ok(!steps[2].args.includes(path.join(root, 'frontend/dist')));
 });
