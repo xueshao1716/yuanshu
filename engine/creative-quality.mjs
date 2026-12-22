@@ -176,7 +176,7 @@ function findSidecarSubtitle(file) {
 const SHOT_FPS = 10, SHOT_PIXELS = 16 * 12, MIN_SHOT = 1.5 * SHOT_FPS;
 const SHOT_LIMIT = 30 * 60 * SHOT_FPS;
 
-// 用稀疏亮度差查候选，再按整帧灰度核对。每个桶只保留 16 个不与当前窗口重叠的起点。
+// 整段精确匹配和稀疏亮度差容错匹配并行查找，最多核对 1 + 16 个非重叠候选。
 function repeatedShots(bytes) {
   const count = Math.floor(bytes.length / SHOT_PIXELS);
   const keys = [], motion = [0], index = new Map(), shots = [];
@@ -201,17 +201,25 @@ function repeatedShots(bytes) {
   }
   // 至少四次明显变化，排除静帧和偶尔切换的静态画面。
   const moving = i => motion[i + MIN_SHOT - 1] - motion[i] >= 4;
+  // 每个 1.5 秒窗口的全部灰度像素一起散列，不依赖运动方向，也不会因首帧相同而挤掉原段。
+  const exact = new Map();
+  const hashes = Array.from({ length: count - MIN_SHOT + 1 }, (_, i) => moving(i)
+    ? crypto.createHash('sha256').update(bytes.subarray(i * SHOT_PIXELS, (i + MIN_SHOT) * SHOT_PIXELS)).digest('base64')
+    : null);
   let reportedUntil = 0;
   for (let i = MIN_SHOT; i + MIN_SHOT <= count && shots.length < 30; i++) {
     const prior = i - MIN_SHOT;
     if (moving(prior)) {
+      if (!exact.has(hashes[prior])) exact.set(hashes[prior], prior);
       const bucket = index.get(keys[prior]) || [];
       if (bucket.length === 16) bucket.shift();
       bucket.push(prior);
       index.set(keys[prior], bucket);
     }
     if (i < reportedUntil || !moving(i)) continue;
-    for (const source of index.get(keys[i]) || []) {
+    const match = exact.get(hashes[i]);
+    const candidates = index.get(keys[i]) || [];
+    for (const source of match == null ? candidates : [match, ...candidates]) {
       let n = 0;
       while (source + n < i && i + n < count && difference(source + n, i + n) <= 1.5) n++;
       if (n < MIN_SHOT) continue;

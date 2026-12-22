@@ -79,6 +79,14 @@ for (const fps of [10, 30]) {
     const shots = r.issues.filter(i => i.code === 'repeated_shot');
     assert.deepEqual(shots.map(s => [s.sourceStart, s.sourceEnd, s.timeStart, s.timeEnd]), [[0, 1.5, 3.5, 5]]);
   });
+
+  test(`视频检查：${fps} fps 从右向左变亮的横向擦除，不被同向不同亮度的过场挤掉`, videoTools, async t => {
+    const wipe = (d, light) => `color=s=160x120:r=${fps}:d=${d},geq=lum='if(gt(X,W*(1-T/${d})),${light},16)':cb=128:cr=128`;
+    const a = wipe(1.5, 235);
+    const r = await inspectClip(t, `${a}[a];${wipe(2, 150)}[b];${a}[c];[a][b][c]concat=n=3:v=1:a=0`);
+    const shots = r.issues.filter(i => i.code === 'repeated_shot');
+    assert.deepEqual(shots.map(s => [s.sourceStart, s.sourceEnd, s.timeStart, s.timeEnd]), [[0, 1.5, 3.5, 5]]);
+  });
 }
 
 test('视频检查：连续运动、重复静态画面、不足 1.5 秒的重放不报重复镜头', videoTools, async t => {
