@@ -96,7 +96,14 @@ pub fn bubble_ready(window: WebviewWindow) -> Result<String, String> {
 #[tauri::command]
 pub fn restore_workspace(window: WebviewWindow) -> Result<(), String> {
     if window.label() != "bubble" { return Err("bubble only".into()); }
-    let main = window.get_webview_window("main").ok_or("closed")?;
-    main.unminimize().and_then(|_| main.show()).and_then(|_| main.set_focus())
-        .map_err(|error| error.to_string())
+    #[cfg(desktop)]
+    {
+        let main = window.get_webview_window("main").ok_or("closed")?;
+        main.unminimize().and_then(|_| main.show()).and_then(|_| main.set_focus())
+            .map_err(|error| error.to_string())
+    }
+    #[cfg(mobile)]
+    {
+        Err("unavailable".into())
+    }
 }

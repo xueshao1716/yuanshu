@@ -11,3 +11,9 @@ test('Windows 快捷球不抢焦点，主窗口关闭时退出', () => {
   assert.ok(!caps.remote)
   assert.ok(!caps.permissions.includes('core:default'))
 })
+
+test('手机端不编译桌面快捷球的窗口还原操作', () => {
+  const restore = read('app/src-tauri/src/bubble.rs').split('pub fn restore_workspace(')[1]
+  assert.match(restore, /#\[cfg\(desktop\)\]\s*\{[^}]*main\.unminimize\(\)/)
+  assert.match(restore, /#\[cfg\(mobile\)\]\s*\{\s*Err\("unavailable"/)
+})
