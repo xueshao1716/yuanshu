@@ -3,7 +3,7 @@ import path from 'node:path';
 
 export const PROJECT_INDEX = '记忆/项目.json';
 // 仅扩展到项目逐项引用的工作文件，绝不递归收集这些目录。
-const PROJECT_ROOTS = new Set(['项目', '交付', 'workshop-out', '生成物', '工程', '素材']);
+const PROJECT_ROOTS = new Set(['项目', '交付', 'workshop-out', '生成物', '工程', '素材', '作品']);
 
 export function permittedProjectFile(rel, skipDirs) {
   const parts = rel.split('/');
@@ -38,7 +38,7 @@ export function projectRefs(content) {
       if (!Array.isArray(assets) || !Array.isArray(versions)) throw new Error();
       for (const asset of assets) add(asset.path);
       for (const v of versions) {
-        if (!v || typeof v !== 'object') throw new Error();
+        if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error();
         if (v.assetPath != null && v.assetPath !== '') add(v.assetPath);
       }
     }

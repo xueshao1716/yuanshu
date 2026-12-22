@@ -423,6 +423,20 @@ function findSnapshot(backupRoot, snapshotId) {
   return hit;
 }
 
+// 在创建目录或写文件前从盘根逐段核对；覆盖授权只适用于普通文件，不跟随链接。
+function checkRestorePath(absolute, isFile = false) {
+  const root = path.parse(absolute).root;
+  let current = root;
+  for (const part of absolute.slice(root.length).split(path.sep)) {
+    current = path.join(current, part);
+    const stat = fs.lstatSync(current, { throwIfNoEntry: false });
+    if (!stat) return;
+    if (stat.isSymbolicLink() || (stat.isFile() && stat.nlink > 1)) throw bad('恢复路径含链接，已中止', 409);
+    const file = isFile && current === absolute;
+    if (file ? !stat.isFile() : !stat.isDirectory()) throw bad('恢复目标类型不安全，已中止', 409);
+  }
+}
+
 /** 恢复：默认只允许空目标目录；绝不恢复凭据/设备授权/指纹。 */
 export async function restoreBackup({
   backupRoot, keyFile, passphrase, snapshotId = null, targetWorkspace, targetSessionsDir, targetAgentDir,
@@ -435,10 +449,9 @@ export async function restoreBackup({
   const manifest = JSON.parse(decryptBuf(fs.readFileSync(path.join(root, ...String(snap.manifest || `snapshots/${snap.id}.enc`).split('/')), ), key).toString('utf8'));
   const targets = { workspace: path.resolve(targetWorkspace), sessions: path.resolve(targetSessionsDir), agent: path.resolve(targetAgentDir) };
   for (const [k, dir] of Object.entries(targets)) {
+    checkRestorePath(dir);
     fs.mkdirSync(dir, { recursive: true });
-    let existing = [];
-    try { existing = fs.readdirSync(dir); } catch {}
-    if (!allowOverwrite && existing.length) throw bad(`恢复目标「${k}」不是空目录，已中止（避免覆盖现有数据）`, 409);
+    if (!allowOverwrite && fs.readdirSync(dir).length) throw bad(`恢复目标「${k}」不是空目录，已中止（避免覆盖现有数据）`, 409);
   }
   const counts = Object.fromEntries(REQUIRED_CATEGORIES.map(k => [k, 0]));
   let restoredFiles = 0, restoredBytes = 0, verifiedHashes = 0, skippedForbidden = 0;
@@ -447,16 +460,21 @@ export async function restoreBackup({
   for (const e of manifest.entries || []) {
     const rel = safeRelPath(e.path);
     if (isForbiddenName(rel)) { skippedForbidden++; continue; } // 双保险：即使 manifest 被篡改也不写凭据
+    if (!Object.hasOwn(targets, e.scope)) throw bad('恢复范围无效', 400);
     const targetRoot = targets[e.scope];
-    if (!targetRoot) continue;
+    if (rel.split('/').some(p => /:|[. ]$/.test(p))) throw bad('恢复路径不安全', 400);
     const dest = path.join(targetRoot, ...rel.split('/'));
     if (!(dest === targetRoot || dest.startsWith(targetRoot + path.sep))) throw bad('恢复路径越界', 400);
     const objRel = safeRelPath(e.object);
     const enc = fs.readFileSync(path.join(root, ...objRel.split('/')));
     const plain = decryptBuf(enc, key);
     if (sha256(plain) !== e.sha256) throw bad(`备份对象校验失败：${rel}`, 422);
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.writeFileSync(dest, plain);
+    checkRestorePath(dest, true);
+    if (allowOverwrite) writeAtomic(dest, plain);
+    else {
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, plain, { flag: 'wx' });
+    }
     if (e.scope === 'workspace') {
       written.add(rel);
       if (rel === PROJECT_INDEX) refs = projectRefs(plain);

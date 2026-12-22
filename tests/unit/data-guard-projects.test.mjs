@@ -26,11 +26,11 @@ function fixture(t) {
 
 test('按项目索引精确收集所有版本和素材，不扩大目录扫描；恢复后项目引用均可打开', async t => {
   const { cfg, targets, id, write, asset, version } = fixture(t);
-  const versions = ['交付/test.mp4', 'workshop-out/test.mp4', '项目/test.mp4'];
+  const versions = ['交付/test.mp4', 'workshop-out/test.mp4', '项目/test.mp4', '作品/test.mp4'];
   for (const rel of versions) { write(rel); version(rel); }
   version(''); asset(versions[0]);
   write('生成物/封面.png'); asset('生成物/封面.png');
-  write('交付/无关.mp4'); write('workshop-out/无关.mp4');
+  write('交付/无关.mp4'); write('workshop-out/无关.mp4'); write('作品/无关.mp4');
   const result = await backupNow({ ...cfg, categories: ['projects'] });
   assert.equal(result.ok, true);
   const drill = await runMigrationDrill(cfg);
@@ -40,9 +40,9 @@ test('按项目索引精确收集所有版本和素材，不扩大目录扫描�
   const project = createProjectStore({ wsRoot: targets.targetWorkspace }).getProject(id);
   assert.deepEqual(project.missingAssets, []);
   for (const rel of [...versions, '生成物/封面.png']) assert.equal(fs.readFileSync(path.join(targets.targetWorkspace, rel), 'utf8'), rel);
-  assert.equal(result.backup.categories.projects.count, 5);
-  assert.equal(dataUsage(cfg).categories.find(c => c.key === 'projects').files, 5);
-  assert.equal((await backupNow(cfg)).backup.reusedObjects, 5);
+  assert.equal(result.backup.categories.projects.count, 6);
+  assert.equal(dataUsage(cfg).categories.find(c => c.key === 'projects').files, 6);
+  assert.equal((await backupNow(cfg)).backup.reusedObjects, 6);
 });
 
 test('缺失、禁止、未授权目录、目录链接都不可当作完整项目；排除项目类别时不误报', async t => {
@@ -83,6 +83,23 @@ test('索引损坏不能显示完整备份或演练通过', async t => {
   const drill = await runMigrationDrill(cfg);
   assert.equal(drill.ok, false);
   assert.equal(drill.projectFiles.invalidIndex, true);
+});
+
+test('版本条目必须是记录，嵌套数组不能当作无文件的版本', async t => {
+  const { cfg, write } = fixture(t);
+  write('记忆/项目.json', JSON.stringify({ projects: [{ versions: [[]] }] }));
+  assert.equal((await backupNow(cfg)).ok, false);
+  assert.equal((await runMigrationDrill(cfg)).projectFiles.invalidIndex, true);
+});
+
+test('作品仅收允许的项目引用，不收敏感文件和缓存', async t => {
+  const { cfg, write, asset } = fixture(t);
+  for (const rel of ['作品/.env', '作品/auth.json', '作品/.ssh/文件', '作品/tmp/临时.png', '作品/备份/旧版.mp4']) {
+    write(rel); asset(rel);
+  }
+  const result = await backupNow(cfg);
+  assert.equal(result.backup.projectFiles.missing, 5);
+  assert.deepEqual(readSnapshotManifest(cfg).entries.map(e => e.path), ['记忆/项目.json']);
 });
 
 test('超限文件保留跳过计数，备份和迁移演练都报告缺件', async t => {
