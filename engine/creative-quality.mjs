@@ -190,6 +190,12 @@ function repeatedShots(bytes) {
     for (let p = i * SHOT_PIXELS; p < (i + 1) * SHOT_PIXELS; p += 8) {
       key = (key << 1) | Number(bytes[p] > bytes[p + 4] + 8);
     }
+    // 纵向擦除的每一行都同色。再编码中列相邻行变亮、变暗或不变，避免同桶挤掉原段。
+    // 24 位横向指纹加 11 个三进制位仍是安全整数，不用会截到 32 位的位运算。
+    for (let p = i * SHOT_PIXELS + 8; p + 16 < (i + 1) * SHOT_PIXELS; p += 16) {
+      const delta = bytes[p + 16] - bytes[p];
+      key = key * 3 + (delta > 8 ? 1 : delta < -8 ? 2 : 0);
+    }
     keys.push(key);
     if (i) motion.push(motion[i - 1] + Number(difference(i - 1, i) > 1.5));
   }

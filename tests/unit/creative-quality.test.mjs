@@ -72,6 +72,15 @@ test('视频检查：A-B-A 动态镜头只报一次重复，定位到原段与�
   }
 });
 
+for (const fps of [10, 30]) {
+  test(`视频检查：${fps} fps 纵向擦除经过反向擦除后重放，能找到原段`, videoTools, async t => {
+    const wipe = d => `color=s=160x120:r=${fps}:d=${d},geq=lum='if(lt(Y,H*T/${d}),235,16)':cb=128:cr=128`;
+    const r = await inspectClip(t, `${wipe(1.5)}[a];${wipe(2)},vflip[b];${wipe(1.5)}[c];[a][b][c]concat=n=3:v=1:a=0`);
+    const shots = r.issues.filter(i => i.code === 'repeated_shot');
+    assert.deepEqual(shots.map(s => [s.sourceStart, s.sourceEnd, s.timeStart, s.timeEnd]), [[0, 1.5, 3.5, 5]]);
+  });
+}
+
 test('视频检查：连续运动、重复静态画面、不足 1.5 秒的重放不报重复镜头', videoTools, async t => {
   for (const filter of [`${moving}:d=8`, aba('color=c=blue:s=320x180:r=10', 2), aba(moving, 1.4)]) {
     const r = await inspectClip(t, filter);
