@@ -79,7 +79,7 @@ export function parseBlackdetect(text = '') {
 }
 
 /** 从 freezedetect 的 stderr 抽画面冻结/重复段（纯函数）。 */
-export function parseFreezedetect(text = '') {
+export function parseFreezedetect(text = '', { duration = 0 } = {}) {
   const out = [];
   let cur = null;
   const finish = c => {
@@ -95,7 +95,11 @@ export function parseFreezedetect(text = '') {
     m = line.match(/freeze_end:\s*([\d.]+)/);
     if (m && cur) { cur.end = Number(m[1]); const e = finish(cur); if (e) out.push(e); cur = null; }
   }
-  if (cur) { const e = finish(cur); if (e) out.push(e); }
+  if (cur) {
+    // 片尾仍冻结时 ffmpeg 只输出 freeze_start。
+    if (cur.duration == null && Number.isFinite(duration) && duration > cur.start) cur.end = duration;
+    out.push(finish(cur));
+  }
   return out;
 }
 
@@ -169,6 +173,51 @@ function findSidecarSubtitle(file) {
   return null;
 }
 
+const SHOT_FPS = 10, SHOT_PIXELS = 16 * 12, MIN_SHOT = 1.5 * SHOT_FPS;
+const SHOT_LIMIT = 30 * 60 * SHOT_FPS;
+
+// 用稀疏亮度差查候选，再按整帧灰度核对。每个桶只保留 16 个不与当前窗口重叠的起点。
+function repeatedShots(bytes) {
+  const count = Math.floor(bytes.length / SHOT_PIXELS);
+  const keys = [], motion = [0], index = new Map(), shots = [];
+  function difference(a, b) {
+    let sum = 0;
+    for (let p = 0; p < SHOT_PIXELS; p++) sum += Math.abs(bytes[a * SHOT_PIXELS + p] - bytes[b * SHOT_PIXELS + p]);
+    return sum / SHOT_PIXELS;
+  }
+  for (let i = 0; i < count; i++) {
+    let key = 0;
+    for (let p = i * SHOT_PIXELS; p < (i + 1) * SHOT_PIXELS; p += 8) {
+      key = (key << 1) | Number(bytes[p] > bytes[p + 4] + 8);
+    }
+    keys.push(key);
+    if (i) motion.push(motion[i - 1] + Number(difference(i - 1, i) > 1.5));
+  }
+  // 至少四次明显变化，排除静帧和偶尔切换的静态画面。
+  const moving = i => motion[i + MIN_SHOT - 1] - motion[i] >= 4;
+  let reportedUntil = 0;
+  for (let i = MIN_SHOT; i + MIN_SHOT <= count && shots.length < 30; i++) {
+    const prior = i - MIN_SHOT;
+    if (moving(prior)) {
+      const bucket = index.get(keys[prior]) || [];
+      if (bucket.length === 16) bucket.shift();
+      bucket.push(prior);
+      index.set(keys[prior], bucket);
+    }
+    if (i < reportedUntil || !moving(i)) continue;
+    for (const source of index.get(keys[i]) || []) {
+      let n = 0;
+      while (source + n < i && i + n < count && difference(source + n, i + n) <= 1.5) n++;
+      if (n < MIN_SHOT) continue;
+      shots.push({ sourceStart: source / SHOT_FPS, sourceEnd: (source + n) / SHOT_FPS,
+        timeStart: i / SHOT_FPS, timeEnd: (i + n) / SHOT_FPS, durationSec: n / SHOT_FPS });
+      reportedUntil = i + n;
+      break;
+    }
+  }
+  return shots;
+}
+
 export async function checkVideo(file, target, { ffmpeg = ffmpegPath(), ffprobe = process.env.YUANSHU_FFPROBE || 'ffprobe', timeoutMs = 120_000 } = {}) {
   const probe = await probeVideo(file, { ffprobe, timeoutMs: Math.min(timeoutMs, 30_000) });
   const issues = [];
@@ -183,7 +232,7 @@ export async function checkVideo(file, target, { ffmpeg = ffmpegPath(), ffprobe 
   const sidecar = findSidecarSubtitle(file);
   if (probe.subtitleCount === 0 && !sidecar) add('subtitles_missing', 'warn', '没有字幕轨，也没有同名 .srt/.vtt/.ass 字幕文件');
   else if (sidecar && sidecar.cues === 0) add('subtitles_empty', 'warn', `字幕文件 ${sidecar.file} 里没有可识别的字幕条目`);
-  let blackCount = 0, freezeCount = 0, silenceCount = 0;
+  let blackCount = 0, freezeCount = 0, repeatCount = 0, silenceCount = 0;
   if (probe.hasVideo) {
     const black = await runTool(ffmpeg, ['-hide_banner', '-nostats', '-i', file, '-vf', 'blackdetect=d=0.25:pix_th=0.10', '-an', '-f', 'null', '-'], { timeout: timeoutMs });
     if (!black.ok) add('video_check_failed', 'warn', `黑帧检测未完成：${(black.error || '').slice(0, 120)}`);
@@ -195,9 +244,22 @@ export async function checkVideo(file, target, { ffmpeg = ffmpegPath(), ffprobe 
     const freeze = await runTool(ffmpeg, ['-hide_banner', '-nostats', '-i', file, '-vf', 'freezedetect=n=0.003:d=0.5', '-an', '-f', 'null', '-'], { timeout: timeoutMs });
     if (!freeze.ok) add('video_check_failed', 'warn', `重复/冻结帧检测未完成：${(freeze.error || '').slice(0, 120)}`);
     else {
-      const segs = parseFreezedetect(freeze.out).filter(s => s.duration >= 0.5).slice(0, 30);
+      const segs = parseFreezedetect(freeze.out, { duration: probe.durationSec }).filter(s => s.duration >= 0.5).slice(0, 30);
       freezeCount = segs.length;
       for (const s of segs) add('duplicate_frames', 'warn', `画面冻结/重复帧 ${formatTimepoint(s.start)}–${formatTimepoint(s.end)}（${s.duration.toFixed(1)} 秒）`, { timepoint: formatTimepoint(s.start), timeStart: s.start, timeEnd: s.end, durationSec: s.duration });
+    }
+    try {
+      const { stdout } = await execFileP(ffmpeg, ['-v', 'error', '-i', file, '-map', '0:v:0',
+        '-vf', `fps=${SHOT_FPS},scale=16:12:flags=area,format=gray`, '-frames:v', String(SHOT_LIMIT),
+        '-f', 'rawvideo', 'pipe:1'], { encoding: 'buffer', windowsHide: true, timeout: timeoutMs, maxBuffer: SHOT_LIMIT * SHOT_PIXELS });
+      const shots = repeatedShots(stdout);
+      repeatCount = shots.length;
+      for (const s of shots) add('repeated_shot', 'warn',
+        `疑似重复镜头 ${formatTimepoint(s.timeStart)}–${formatTimepoint(s.timeEnd)}（原段 ${formatTimepoint(s.sourceStart)}–${formatTimepoint(s.sourceEnd)}）`,
+        { timepoint: formatTimepoint(s.timeStart), ...s });
+      if (probe.durationSec > SHOT_LIMIT / SHOT_FPS) add('video_check_partial', 'warn', '重复镜头检测仅覆盖前 30 分钟');
+    } catch (e) {
+      add('video_check_failed', 'warn', `重复镜头检测未完成：${String(e.message).slice(0, 120)}`);
     }
   }
   if (probe.hasAudio) {
@@ -213,7 +275,7 @@ export async function checkVideo(file, target, { ffmpeg = ffmpegPath(), ffprobe 
     summary: {
       durationSec: probe.durationSec, width: probe.width, height: probe.height, fps: probe.fps,
       hasAudio: probe.hasAudio, hasVideo: probe.hasVideo, subtitleCount: probe.subtitleCount,
-      sidecarSubtitle: sidecar?.file || '', blackCount, freezeCount, silenceCount,
+      sidecarSubtitle: sidecar?.file || '', blackCount, freezeCount, repeatCount, silenceCount,
     },
   });
 }

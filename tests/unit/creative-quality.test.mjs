@@ -34,6 +34,52 @@ test('定位与解析：时间点格式；黑帧/冻结/静音 stderr 解析成�
   assert.deepEqual(open, [{ start: 3.5, end: 4, duration: 0.5 }]);
 });
 
+test('片尾冻结：缺少 freeze_end 时用视频时长收尾，保留已知的冻结时长', () => {
+  assert.deepEqual(parseFreezedetect('freeze_start: 3', { duration: 5 }), [{ start: 3, end: 5, duration: 2 }]);
+  assert.deepEqual(parseFreezedetect('freeze_start: 3\nfreeze_duration: 1', { duration: 5 }), [{ start: 3, end: 4, duration: 1 }]);
+});
+
+const videoTools = { skip: !haveTool('ffmpeg') || !haveTool('ffprobe') ? '缺 ffmpeg/ffprobe' : false, timeout: 120000 };
+async function inspectClip(t, filter) {
+  const wsRoot = fixture(t);
+  const target = 'clip.mkv';
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', filter,
+    '-c:v', 'ffv1', path.join(wsRoot, target)], { windowsHide: true, timeout: 30000 });
+  return checkCreativeQuality({ wsRoot, kind: 'video', target });
+}
+
+const moving = 'testsrc2=s=320x180:r=10';
+const aba = (source, seconds) => `${source}:d=${seconds}[a];${moving}:d=2,hflip[b];${source}:d=${seconds}[c];[a][b][c]concat=n=3:v=1:a=0`;
+
+test('视频检查：两秒静止片尾定位到文件结尾', videoTools, async t => {
+  const r = await inspectClip(t, `${moving}:d=2,tpad=stop_mode=clone:stop_duration=2`);
+  const freeze = r.issues.find(i => i.code === 'duplicate_frames');
+  assert.ok(freeze && freeze.timeStart >= 1.8 && freeze.timeStart <= 2);
+  assert.equal(freeze.timeEnd, 4);
+});
+
+test('视频检查：A-B-A 动态镜头只报一次重复，定位到原段与重放段', videoTools, async t => {
+  for (const seconds of [2, 1.5]) {
+    const r = await inspectClip(t, aba(moving, seconds));
+    const matches = r.issues.filter(i => i.code === 'repeated_shot');
+    assert.equal(matches.length, 1);
+    const [shot] = matches;
+    assert.deepEqual([shot.sourceStart, shot.sourceEnd, shot.timeStart, shot.timeEnd, shot.durationSec],
+      [0, seconds, seconds + 2, seconds * 2 + 2, seconds]);
+    assert.equal(shot.timepoint, formatTimepoint(seconds + 2));
+    assert.equal(r.summary.repeatCount, 1);
+    assert.equal(r.summary.freezeCount, 0);
+  }
+});
+
+test('视频检查：连续运动、重复静态画面、不足 1.5 秒的重放不报重复镜头', videoTools, async t => {
+  for (const filter of [`${moving}:d=8`, aba('color=c=blue:s=320x180:r=10', 2), aba(moving, 1.4)]) {
+    const r = await inspectClip(t, filter);
+    assert.equal(r.summary.repeatCount, 0, filter);
+    assert.ok(!r.issues.some(i => ['repeated_shot', 'video_check_failed'].includes(i.code)), filter);
+  }
+});
+
 test('代码检查：语法错误定位到文件与行号；正常文件通过', async (t) => {
   const root = fixture(t);
   write(root, 'scripts/bad.mjs', 'const ok = 1\nconst broken = ;\n');
