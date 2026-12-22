@@ -68,7 +68,7 @@ export function classifyStep(input = {}) {
   return {
     title: clip(raw.title, 60) || instruction.slice(0, 36),
     instruction, action, highRisk, dataScopes: scopes,
-    estimateCostCents: Number.isFinite(Number(cost)) && Number(cost) >= 0 ? Math.round(Number(cost)) : 0,
+    estimateCostCents: Number.isFinite(Number(cost)) ? Math.max(1, Math.ceil(Number(cost))) : 1,
   };
 }
 
@@ -106,6 +106,7 @@ export function normalizeGrant(grant, { now = Date.now(), forCreate = false } = 
   };
 }
 
+const reserve = step => Math.max(1, Number(step?.estimateCostCents) || 0);
 const stepView = s => ({ ...s, dataScopes: Array.isArray(s.dataScopes) ? [...s.dataScopes] : [] });
 
 export function createAutonomyStore({ wsRoot, now = () => Date.now() } = {}) {
@@ -116,8 +117,8 @@ export function createAutonomyStore({ wsRoot, now = () => Date.now() } = {}) {
   const save = state => {
     if (state.runs.length > MAX_RUNS) {
       let overflow = state.runs.length - MAX_RUNS;
-      for (let i = 0; i < state.runs.length && overflow > 0; i++) { if (TERMINAL.has(state.runs[i].status)) { state.runs.splice(i, 1); i--; overflow--; } }
-      if (state.runs.length > MAX_RUNS) state.runs.splice(0, state.runs.length - MAX_RUNS);
+      for (let i = 0; i < state.runs.length && overflow > 0; i++) { if (TERMINAL.has(state.runs[i].status) && !state.runs[i].steps.some(s => s.status === 'running')) { state.runs.splice(i, 1); i--; overflow--; } }
+      if (overflow > 0) throw bad('进行中的项目过多，请先结束部分项目', 409);
     }
     fs.mkdirSync(path.dirname(file()), { recursive: true });
     atomicWriteText(file(), JSON.stringify({ version: 1, runs: state.runs }, null, 2));
@@ -139,12 +140,12 @@ export function createAutonomyStore({ wsRoot, now = () => Date.now() } = {}) {
       timeMs: u.startedAt ? Math.max(0, Number(g.timeLimitMs || 0) - (t - Number(u.startedAt))) : Number(g.timeLimitMs || 0),
       deadlineMs: g.deadline ? Math.max(0, Number(g.deadline) - t) : null,
       expiresMs: Math.max(0, Number(g.expiresAt || 0) - t),
-      nextStepCostCents: step ? Number(step.estimateCostCents || 0) : 0,
+      nextStepCostCents: step ? reserve(step) : 0,
     };
   };
 
   /** 步骤闸门：离线→先拦住；无效/过期/超限/越范围/高风险→等伙伴；只有全过才 ok。 */
-  function gate(run, step, { online = true, now: at = nowMs() } = {}) {
+  function gate(run, step, { running = false, online = true, now: at = nowMs() } = {}) {
     if (run.online === false || online === false) return { ok: false, status: 'blocked_offline', waiting: { kind: 'offline', message: '离线：先拦住，不执行下一步；恢复在线后会重新校验授权，过期/撤回则继续拦住', stepId: step?.id || '', requestedAt: at }, by: 'gate' };
     const g = run.grant;
     if (!g || typeof g !== 'object' || !Number.isFinite(Number(g.expiresAt))) return { ok: false, status: 'waiting_partner', waiting: { kind: 'auth_unavailable', message: '授权无法核验；已停下等伙伴', stepId: step?.id || '', requestedAt: at } };
@@ -153,9 +154,17 @@ export function createAutonomyStore({ wsRoot, now = () => Date.now() } = {}) {
     if (at >= Number(g.expiresAt)) return { ok: false, status: 'waiting_partner', waiting: { kind: 'expired', message: `授权已过期（${iso(g.expiresAt)}），停下等伙伴延长`, stepId: step?.id || '', requestedAt: at, expiresAt: g.expiresAt } };
     if (g.deadline && at >= Number(g.deadline)) return { ok: false, status: 'waiting_partner', waiting: { kind: 'deadline', message: `已到时限（deadline ${iso(g.deadline)}），停下等伙伴决定`, stepId: step?.id || '', requestedAt: at, deadline: g.deadline } };
     if (run.usage?.startedAt && at - Number(run.usage.startedAt) >= Number(g.timeLimitMs || 0)) return { ok: false, status: 'waiting_partner', waiting: { kind: 'time_limit', message: `已用完时间预算（${Math.round(Number(g.timeLimitMs) / 60000)} 分钟），停下等伙伴延长`, stepId: step?.id || '', requestedAt: at, timeLimitMs: g.timeLimitMs } };
+    // 运行中不再扣本步预留或重复消耗一次性批准。
+    if (running) {
+      if (step.reportedUsd != null && run.usage.costCents >= g.maxCostCents &&
+          step.reportedUsd * 100 >= reserve(step) - 1e-9) {
+        return { ok: false, waiting: { kind: 'budget', message: '模型回报费用已达到预算' } };
+      }
+      return { ok: true };
+    }
     if (Number(run.usage?.steps || 0) >= Number(g.maxSteps || 0)) return { ok: false, status: 'waiting_partner', waiting: { kind: 'budget', message: `步数预算已用完（${run.usage.steps}/${g.maxSteps}），停下等伙伴放宽`, stepId: step?.id || '', requestedAt: at, budget: 'steps', used: run.usage.steps, limit: g.maxSteps } };
-    const needCost = Number(run.usage?.costCents || 0) + Number(step?.estimateCostCents || 0);
-    if (needCost > Number(g.maxCostCents || 0)) return { ok: false, status: 'waiting_partner', waiting: { kind: 'budget', message: `下一步预计花费 ${step?.estimateCostCents || 0} 分，会超过费用预算（已用 ${run.usage?.costCents || 0}/${g.maxCostCents} 分），停下等伙伴放宽`, stepId: step?.id || '', requestedAt: at, budget: 'cost', used: run.usage?.costCents || 0, limit: g.maxCostCents, needed: needCost } };
+    const needCost = Number(run.usage?.costCents || 0) + (step ? reserve(step) : 0);
+    if (needCost > Number(g.maxCostCents || 0)) return { ok: false, status: 'waiting_partner', waiting: { kind: 'budget', message: `下一步预计花费 ${reserve(step)} 美分，会超过费用预算（已用 ${run.usage?.costCents || 0}/${g.maxCostCents} 美分），停下等伙伴放宽`, stepId: step?.id || '', requestedAt: at, budget: 'cost', used: run.usage?.costCents || 0, limit: g.maxCostCents, needed: needCost } };
     if (step) {
       const missing = (step.dataScopes || []).filter(s => !(g.dataScopes || []).includes(s));
       if (missing.length) return { ok: false, status: 'waiting_partner', waiting: { kind: 'data_scope', message: `下一步需要数据范围 ${missing.join('、')}，不在授权里；停下等伙伴授权`, stepId: step.id, requestedAt: at, requiredScopes: missing } };
@@ -194,7 +203,7 @@ export function createAutonomyStore({ wsRoot, now = () => Date.now() } = {}) {
       usage: { steps: 0, costCents: 0, startedAt: 0 }, steps, waiting: null, approvals: [], extensions: [],
       sessionId: '', createdAt: at, updatedAt: at, finishedAt: 0, error: '', events: [],
     };
-    ev(run, 'created', `立项：目标 + 有效授权一起登记（${steps.length} 步；步数 ${grant.maxSteps}；费用 ${grant.maxCostCents} 分；时限 ${Math.round(grant.timeLimitMs / 60000)} 分钟；数据范围 ${grant.dataScopes.join('/') || '无'}）`, actor || hostActor());
+    ev(run, 'created', `立项：目标 + 有效授权一起登记（${steps.length} 步；步数 ${grant.maxSteps}；费用 ${grant.maxCostCents} 美分；时限 ${Math.round(grant.timeLimitMs / 60000)} 分钟；数据范围 ${grant.dataScopes.join('/') || '无'}）`, actor || hostActor());
     const state = load(); state.runs.push(run); save(state);
     return view(run);
   }
@@ -209,11 +218,10 @@ export function createAutonomyStore({ wsRoot, now = () => Date.now() } = {}) {
   function beginStep(id, stepId = null, { online = true } = {}) {
     const at = nowMs();
     const state = load(), run = find(state, id);
-    if (TERMINAL.has(run.status)) return { ok: false, terminal: true, run: view(run) };
+    if (run.status === 'stopping' || TERMINAL.has(run.status)) return { ok: false, terminal: true, run: view(run) };
     const step = stepId ? (run.steps || []).find(s => s.id === stepId) : currentStep(run);
     if (!step) return { ok: false, empty: true, run: view(run) };
-    if (step.status !== 'pending' && step.status !== 'running') return { ok: false, run: view(run) };
-    if (step.status === 'running' && step.runId) return { ok: false, already: true, run: view(run) };
+    if (step.status !== 'pending' || run.steps.some(s => s.status === 'running')) return { ok: false, already: true, run: view(run) };
     const res = gate(run, step, { online, now: at });
     if (!res.ok) {
       const prev = `${run.status}:${run.waiting?.kind || ''}:${run.waiting?.stepId || ''}`;
@@ -227,7 +235,7 @@ export function createAutonomyStore({ wsRoot, now = () => Date.now() } = {}) {
     run.status = 'running'; run.waiting = null; run.updatedAt = at;
     run.usage = run.usage || { steps: 0, costCents: 0, startedAt: 0 };
     run.usage.steps = Number(run.usage.steps || 0) + 1;
-    run.usage.costCents = Number(run.usage.costCents || 0) + Number(step.estimateCostCents || 0);
+    run.usage.costCents = Number(run.usage.costCents || 0) + reserve(step);
     if (!run.usage.startedAt) run.usage.startedAt = at;
     const appr = (run.approvals || []).find(a => a.stepId === step.id && a.action === step.action && !a.usedAt);
     if (appr) appr.usedAt = at;
@@ -255,7 +263,7 @@ export function createAutonomyStore({ wsRoot, now = () => Date.now() } = {}) {
     const state = load(), run = find(state, id);
     const step = (run.steps || []).find(s => s.id === stepId);
     if (!step) throw bad('步骤不存在', 404);
-    if (step.status !== 'running') return view(run);
+    if (step.status !== 'running' || step.stopRequested || TERMINAL.has(run.status)) return view(run);
     step.finishedAt = at; step.status = ok ? 'done' : 'failed'; step.error = ok ? '' : clip(error || '执行失败', 300);
     if (ok) step.resultPreview = clip(resultPreview, 1200);
     run.updatedAt = at;
@@ -330,11 +338,11 @@ export function createAutonomyStore({ wsRoot, now = () => Date.now() } = {}) {
     save(state); return view(run);
   }
 
-  function controlRun(id, action, { actor = null } = {}) {
+  function controlRun(id, action, { actor = null, reason = '' } = {}) {
     const at = nowMs(), act = String(action || '').trim();
     const state = load(), run = find(state, id), who = cleanActor(actor);
     if (!['online', 'offline', 'stop'].includes(act)) throw bad('action 只支持 online / offline / stop');
-    if (TERMINAL.has(run.status) && act !== 'stop') return view(run);
+    if (run.status === 'stopping' || TERMINAL.has(run.status)) return view(run);
     if (act === 'offline') {
       run.online = false;
       if (!TERMINAL.has(run.status)) { run.status = 'blocked_offline'; run.waiting = { kind: 'offline', message: '离线：先拦住，不执行下一步；恢复在线后重新校验授权', stepId: currentStep(run)?.id || '', requestedAt: at }; }
@@ -347,21 +355,43 @@ export function createAutonomyStore({ wsRoot, now = () => Date.now() } = {}) {
     }
     // stop：伙伴叫停立即生效（不等执行端）；正在跑的 run 由 worker 停掉
     if (!TERMINAL.has(run.status)) {
-      run.status = 'cancelled'; run.finishedAt = at; run.error = clip(run.error || '伙伴已停止', 200); run.waiting = null;
+      const pendingAck = run.steps.some(s => s.status === 'running' && s.runId);
+      run.status = pendingAck ? 'stopping' : 'cancelled';
+      run.finishedAt = pendingAck ? 0 : at;
+      run.error = clip(reason || run.error || '伙伴已撤回授权', 200); run.waiting = null;
       run.grant.revokedAt = run.grant.revokedAt || at; run.grant.closedAt = run.grant.closedAt || at;
       for (const s of run.steps || []) { if (s.status === 'pending') s.status = 'cancelled'; if (s.status === 'running') s.stopRequested = true; }
-      ev(run, 'stopped', '伙伴停止：授权撤回，不再派发', who);
+      ev(run, pendingAck ? 'stop_requested' : 'stopped', reason || '伙伴停止：授权撤回，不再派发', who);
     }
     run.updatedAt = at; save(state); return view(run);
   }
 
+  function recordUsage(id, stepId, usd) {
+    if (!Number.isFinite(usd) || usd < 0) return;
+    const state = load(), run = find(state, id);
+    const step = run.steps.find(s => s.id === stepId);
+    if (step?.status !== 'running') return;
+    // 先合计每轮美元报价，最后向上取整；预留只抵一次。
+    const charged = () => Math.max(reserve(step), Math.ceil((step.reportedUsd || 0) * 100 - 1e-9));
+    const before = charged();
+    step.reportedUsd = (step.reportedUsd || 0) + usd;
+    run.usage.costCents += charged() - before;
+    run.updatedAt = nowMs();
+    save(state);
+  }
   function markStepStopped(id, stepId, reason = '已停止') {
     const state = load(), run = find(state, id); const step = (run.steps || []).find(s => s.id === stepId);
     if (step && step.status === 'running') { step.status = 'cancelled'; step.finishedAt = nowMs(); step.error = clip(reason, 200); }
+    if (run.status === 'stopping') {
+      run.status = 'cancelled';
+      run.finishedAt = nowMs();
+      ev(run, 'stopped', '执行端已结束，授权关闭');
+    }
     run.updatedAt = nowMs(); save(state); return view(run);
   }
   function failStepByRunner(id, stepId, error) {
     const state = load(), run = find(state, id); const step = (run.steps || []).find(s => s.id === stepId);
+    if (step?.stopRequested || TERMINAL.has(run.status)) return markStepStopped(id, stepId, run.error);
     if (step && step.status === 'running') { step.status = 'failed'; step.finishedAt = nowMs(); step.error = clip(error, 300); }
     run.status = 'failed'; run.finishedAt = nowMs(); run.waiting = null; run.error = clip(error || '执行失败', 300);
     ev(run, 'failed', run.error); run.updatedAt = nowMs(); save(state); return view(run);
@@ -369,7 +399,7 @@ export function createAutonomyStore({ wsRoot, now = () => Date.now() } = {}) {
 
   return {
     createRun, getRun, listRuns, beginStep, attachStepRun, setSession, finishStep, partnerDecision, controlRun,
-    markStepStopped, failStepByRunner, gate, workerSnapshot, root, file: () => file(),
+    recordUsage, markStepStopped, failStepByRunner, gate, workerSnapshot, root, file: () => file(),
   };
 }
 
@@ -381,7 +411,7 @@ function stepPrompt(run, step) {
     `【有边界的自主工作】项目「${run.title}」`,
     `总目标：${run.objective}`,
     `当前是计划里的第 ${step.index + 1} 步：${step.instruction}`,
-    `本次授权边界：数据范围 ${g.dataScopes?.join('/') || '无'}；允许动作 ${g.allowedActions?.join('/') || '无'}；剩余步数 ${Math.max(0, Number(g.maxSteps) - Number(run.usage?.steps || 0))}；剩余费用预算 ${Math.max(0, Number(g.maxCostCents) - Number(run.usage?.costCents || 0))} 分。`,
+    `本次授权边界：数据范围 ${g.dataScopes?.join('/') || '无'}；允许动作 ${g.allowedActions?.join('/') || '无'}；剩余步数 ${Math.max(0, Number(g.maxSteps) - Number(run.usage?.steps || 0))}；剩余费用预算 ${Math.max(0, Number(g.maxCostCents) - Number(run.usage?.costCents || 0))} 美分。`,
     ...(step.highRisk ? [`本步骤包含高风险动作「${step.action}」，伙伴已逐次明确批准本次执行。`] : []),
     done ? `之前步骤的结果：\n${done}` : '',
     '只完成当前这一步；不要擅自扩大数据范围、花费、发布、删除或做其他高风险动作。若发现需要越界，请停下并说明需要什么授权。',
@@ -399,18 +429,82 @@ export function createAutonomyHostRunner({ store, manager, createSession, getMod
       return events.filter(e => e?.type === 'delta' && typeof e?.data?.text === 'string').map(e => e.data.text).join('').slice(-1200);
     } catch { return ''; }
   };
+  const watches = new Map();
+  function clearWatch(rid) {
+    const w = watches.get(rid);
+    if (!w) return;
+    clearTimeout(w.timer);
+    w.unsubscribe?.();
+    watches.delete(rid);
+  }
+  function stopIfNeeded(run, step) {
+    let r = step.runId ? manager.get(step.runId) : null;
+    const completed = r?.status === 'completed' ? Date.parse(r.completedAt) : NaN;
+    const verdict = store.gate(run, step, {
+      running: true, now: completed >= step.startedAt ? completed : undefined,
+    });
+    if (verdict.ok && !step.stopRequested && !TERMINAL.has(run.status)) return false;
+    const reason = run.error || ({
+      expired: '授权已过期', deadline: '已到截止时间', time_limit: '时间预算已用完',
+      offline: '运行中离线', budget: '模型回报费用已达到预算',
+    }[verdict.waiting?.kind] || '授权已失效') + '，请核对本步结果后重新立项';
+    if (!step.stopRequested) store.controlRun(run.id, 'stop', { reason, actor: hostActor() });
+    if (step.runId) {
+      if (!r) return true;
+      if (!TERMINAL_RUN.has(r.status) && r.status !== 'stopping') {
+        manager.stop(step.runId);
+        r = manager.get(step.runId);
+      }
+      if (!TERMINAL_RUN.has(r?.status)) return true;
+      clearWatch(step.runId);
+    }
+    store.markStepStopped(run.id, step.id, reason);
+    return true;
+  }
+  // 独立于轮询：其他项目等待创建会话时也能按时请求中断。
+  function watch(run, step) {
+    const rid = step.runId;
+    if (watches.has(rid)) return;
+    const check = () => {
+      const latest = store.getRun(run.id);
+      const current = latest.steps.find(s => s.id === step.id);
+      if (current?.status !== 'running') { clearWatch(rid); return; }
+      if (stopIfNeeded(latest, current)) return;
+      if (TERMINAL_RUN.has(manager.get(rid)?.status)) { clearWatch(rid); return; }
+      arm(latest);
+    };
+    const handle = {};
+    function arm(latest) {
+      clearTimeout(handle.timer);
+      const left = latest.remaining;
+      const delay = Math.min(left.timeMs, left.expiresMs, left.deadlineMs ?? Infinity, 2147483647);
+      handle.timer = setTimeout(() => { try { check(); } catch { /* 下轮重查 */ } }, Math.max(1, delay));
+      handle.timer.unref?.();
+    }
+    handle.unsubscribe = manager.subscribe?.(rid, e => {
+      if (e.type !== 'usage') return;
+      store.recordUsage(run.id, step.id, e.data?.cost);
+      check();
+    });
+    watches.set(rid, handle);
+    arm(run);
+  }
   let active = null;
   async function tick() {
-    if (active) return active;
+    if (active) {
+      // 只处理已派发任务的撤回和时限，不重复创建运行。
+      for (const run of store.workerSnapshot()) {
+        const current = run.steps.find(s => s.status === 'running' && s.runId);
+        if (current) stopIfNeeded(run, current);
+      }
+      return active;
+    }
     active = (async () => {
       const runs = store.workerSnapshot().filter(r => !TERMINAL.has(r.status) || (r.status === 'cancelled' && (r.steps || []).some(s => s.status === 'running' && s.runId)));
-      for (const run of runs) {
+      for (const snapshot of runs) {
         try {
-          if (run.waiting && run.waiting.kind !== 'offline') continue; // 等伙伴决定，worker 不绕过
-          if (run.status === 'cancelled') {
-            for (const s of run.steps || []) if (s.status === 'running' && s.runId) { try { manager.stop(s.runId); } catch {} store.markStepStopped(run.id, s.id, '伙伴已停止'); }
-            continue;
-          }
+          const run = store.getRun(snapshot.id);
+          if (run.waiting && run.waiting.kind !== 'offline') continue;
           const step = (run.steps || []).find(s => s.status === 'pending' || s.status === 'running') || null;
           if (!step) {
             // 理论由 finishStep 收尾；兜底：没有待执行步骤则补完成
@@ -418,11 +512,7 @@ export function createAutonomyHostRunner({ store, manager, createSession, getMod
             continue;
           }
           if (step.status === 'running') {
-            if (step.stopRequested) {
-              if (step.runId) { try { manager.stop(step.runId); } catch {} const r = manager.get(step.runId); if (!r || TERMINAL_RUN.has(r.status)) store.markStepStopped(run.id, step.id, '伙伴已停止'); }
-              else store.markStepStopped(run.id, step.id, '伙伴已停止');
-              continue;
-            }
+            if (stopIfNeeded(run, step)) continue;
             if (!step.runId) {
               const at = Number(step.startedAt || run.updatedAt || 0);
               if (at && now() - at > 8000) store.failStepByRunner(run.id, step.id, '执行端未关联运行，已停止重试（避免重复启动）');
@@ -431,15 +521,15 @@ export function createAutonomyHostRunner({ store, manager, createSession, getMod
             let r = null; try { r = manager.get(step.runId); } catch { r = null; }
             if (!r) {
               const at = Number(step.startedAt || run.updatedAt || 0);
-              if (at && now() - at > 15000) store.failStepByRunner(run.id, step.id, '运行记录已丢失（不自动重放，避免重复启动）');
+              if (at && now() - at > 15000) {
+                clearWatch(step.runId);
+                store.failStepByRunner(run.id, step.id, '运行记录已丢失（不自动重放，避免重复启动）');
+              }
               continue;
             }
-            if (run.online === false) { // 离线后不再继续等结果：先把正在跑的停掉，恢复在线后再重试本步（run 已扣步数，记在失败/停止里）?
-              try { manager.stop(step.runId); } catch {}
-              if (TERMINAL_RUN.has(r.status)) { store.markStepStopped(run.id, step.id, '离线先拦住：本步已停止'); store.controlRun(run.id, 'offline', { actor: hostActor() }); }
-              else continue;
-            }
+            if (!TERMINAL_RUN.has(r.status)) watch(run, step);
             if (TERMINAL_RUN.has(r.status)) {
+              clearWatch(step.runId);
               if (r.status === 'completed') { const txt = String(r.resultPreview || '').trim() || deltas(step.runId); store.finishStep(run.id, step.id, { ok: true, resultPreview: txt }); }
               else store.finishStep(run.id, step.id, { ok: false, error: r.error || `执行端状态：${r.status}` });
             }
@@ -452,13 +542,16 @@ export function createAutonomyHostRunner({ store, manager, createSession, getMod
           try {
             let sid = started.run.sessionId || '';
             if (!sid) { sid = String(await createSession(`自主·${String(run.title).slice(0, 50)}`, { group: 'workspace' }) || '').trim(); if (!sid) throw new Error('未能创建自主工作会话'); store.setSession(run.id, sid); }
+            const fresh = store.getRun(run.id);
+            if (stopIfNeeded(fresh, fresh.steps.find(s => s.id === step.id))) continue;
             const r = manager.create({
               sessionId: sid, clientRequestId: `${run.id}:${step.id}:${Number(step.startedAt || 0)}`,
               message: stepPrompt(started.run, { ...step, index: step.index }), title: `自主·${run.title}`.slice(0, 80),
               model: modelString(), stream: true, backgroundRecovery: false,
             }, { headers: {}, socket: { remoteAddress: '127.0.0.1' } });
             if (!r?.id) throw new Error('runManager 未返回 runId');
-            store.attachStepRun(run.id, step.id, r.id, { sessionId: sid });
+            const attached = store.attachStepRun(run.id, step.id, r.id, { sessionId: sid });
+            watch(attached, attached.steps.find(s => s.id === step.id));
           } catch (e) { try { store.failStepByRunner(run.id, step.id, `启动执行失败：${String(e?.message || e).slice(0, 160)}`); } catch {} }
         } catch {}
       }

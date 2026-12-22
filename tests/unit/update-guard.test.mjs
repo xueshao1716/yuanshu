@@ -5,6 +5,10 @@ import { activeWorkReasons } from '../../engine/auto-update.mjs';
 
 // 3.2.0 更新/重启前等正在执行的任务跑完：除对话轮次外，接力/自主工作/例行任务/后台作业也要等。
 
+test('自主项目在等待停止回执期间仍然阻止重启', () => {
+  assert.equal(activeWorkReasons({ autonomyRuns: [{ status: 'stopping' }] })[0]?.kind, 'autonomy');
+});
+
 test('没有活动任务时为空，不阻止更新', () => {
   assert.deepEqual(activeWorkReasons(), []);
   assert.deepEqual(activeWorkReasons({

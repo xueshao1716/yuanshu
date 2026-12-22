@@ -1817,7 +1817,8 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
       const output = n(u.output ?? u.completion_tokens ?? u.output_tokens);
       const cacheRead = n(u.cacheRead ?? u.cache_read_input_tokens ?? u.prompt_cache_hit_tokens);
       const cacheWrite = n(u.cacheWrite ?? u.cache_creation_input_tokens);
-      writer.push('usage', { input, output, cacheRead, cacheWrite, total: n(u.totalTokens) || input + output + cacheRead + cacheWrite });
+      const cost = u.cost?.total ?? u.cost;
+      writer.push('usage', { ...(Number.isFinite(cost) && cost >= 0 ? { cost } : {}), input, output, cacheRead, cacheWrite, total: n(u.totalTokens) || input + output + cacheRead + cacheWrite });
     },
     params,
     signal,

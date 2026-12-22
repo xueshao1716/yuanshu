@@ -8,9 +8,29 @@ import { once } from 'node:events'
 import { createRunStore } from '../../engine/run-store.mjs'
 import { createRunEventLog } from '../../engine/run-event-log.mjs'
 import { createRunManager } from '../../engine/run-manager.mjs'
+import { createAutonomyStore, createAutonomyHostRunner } from '../../engine/bounded-autonomy.mjs'
 import { createRunEffects, canonicalStepKey } from '../../engine/run-effects.mjs'
 
 const tick = () => new Promise(resolve => setImmediate(resolve))
+test('自主工作接收真实执行器的多轮 usage，超出预留时中止且不派发下一步', async t => {
+  const fx = fixture(async (_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    res.write('event: usage\ndata: {"cost":0.04}\n\n')
+    res.write('event: usage\ndata: {"cost":0.08}\n\n')
+    res.end()
+  })
+  t.after(fx.cleanup)
+  const store = createAutonomyStore({ wsRoot: fx.rootDir })
+  const { id } = store.createRun({ title: '用量', objective: '整理', steps: ['第一步', '第二步'],
+    grant: { maxSteps: 2, maxCostCents: 10, timeLimitMs: 60000, expiresAt: Date.now() + 60000, dataScopes: [], allowedActions: ['work'] } })
+  const runner = createAutonomyHostRunner({ store, manager: fx.manager, createSession: async () => 'metered' })
+  await runner.tick()
+  await waitFor(() => ['stopped', 'failed', 'completed'].includes(fx.manager.get('run-1')?.status))
+  await runner.tick()
+  assert.equal(fx.manager.get('run-1').status, 'stopped')
+  assert.equal(store.getRun(id).usage.costCents, 12)
+  assert.equal(store.getRun(id).steps[1].status, 'cancelled')
+})
 test('a run with unverified writes cannot finish as completed', async () => {
   const fx = fixture(async (_req, res) => res.end(), {
     checkRunDelivery: () => ({ complete: false, message: '有改动未验证' }),

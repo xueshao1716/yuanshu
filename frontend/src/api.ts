@@ -1483,6 +1483,7 @@ export const RelayApi = {
 // ── 数据保障：本地加密增量备份、可选网盘镜像、存储用量、迁移演练 ──
 export type DataGuardCategoryUsage = { key: string; label: string; files: number; bytes: number }
 export type DataGuardSnapshot = {
+  complete?: boolean
   id: string; createdAt: string; label?: string; labelText?: string; fileCount: number; bytes: number
   newObjects?: number; reusedObjects?: number; bytesAdded?: number; categories?: Record<string, number>
 }
@@ -1492,6 +1493,8 @@ export type DataGuardDrillChecks = {
   noCredentialCopied?: boolean; noDeviceAuthCopied?: boolean; noFingerprintCopied?: boolean; note?: string
 }
 export type DataGuardDrill = {
+  projectFiles?: { total: number; missing: number; invalidIndex: boolean }
+  skippedLarge?: number
   id?: string; at?: string; ok: boolean; snapshotId?: string; label?: string; snapshotCreatedAt?: string
   expectedCategories?: string[]; missingCategories?: string[]; categories?: Record<string, number>; manifestCounts?: Record<string, number>
   restoredFiles?: number; restoredBytes?: number; verifiedHashes?: number
@@ -1537,7 +1540,7 @@ export type AutonomyStep = {
   id: string; index: number; title: string; instruction: string; action: string; highRisk: boolean
   dataScopes: string[]; estimateCostCents: number
   status: 'pending' | 'running' | 'done' | 'failed' | 'cancelled'; startedAt?: number; finishedAt?: number
-  runId?: string; resultPreview?: string; error?: string; stopRequested?: boolean
+  runId?: string; resultPreview?: string; error?: string; stopRequested?: boolean; reportedUsd?: number
 }
 export type AutonomyWaiting = {
   kind: 'offline' | 'budget' | 'time_limit' | 'deadline' | 'expired' | 'data_scope' | 'action_scope' | 'high_risk' | 'revoked' | 'auth_unavailable' | string
@@ -1551,7 +1554,7 @@ export type AutonomyGrant = {
 }
 export type AutonomyRun = {
   id: string; title: string; objective: string
-  status: 'queued' | 'running' | 'waiting_partner' | 'blocked_offline' | 'completed' | 'failed' | 'cancelled'
+  status: 'queued' | 'running' | 'stopping' | 'waiting_partner' | 'blocked_offline' | 'completed' | 'failed' | 'cancelled'
   online: boolean; grant: AutonomyGrant; usage: { steps: number; costCents: number; startedAt: number }
   steps: AutonomyStep[]; waiting: AutonomyWaiting | null
   approvals: { stepId: string; action: string; at: number; by?: any; note?: string; usedAt?: number }[]

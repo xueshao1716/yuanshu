@@ -191,6 +191,117 @@ test('高风险动作：永远停下等伙伴逐次批准；每次批准只用�
   assert.equal(f.store.beginStep(run2.id, stepOf(run2).id).ok, false);
 });
 
+for (const kind of ['expiresAt', 'deadline', 'timeLimitMs', 'stop', 'offline']) {
+  test('运行中边界：' + kind + ' 等待回执，迟到的成功不能继续派发', async t => {
+    const { store, c } = fixture(t), manager = fakeManager();
+    const patch = kind === 'timeLimitMs' ? { timeLimitMs: 12000 }
+      : ['deadline', 'expiresAt'].includes(kind) ? { [kind]: c.now + 12000 } : {};
+    const { id } = store.createRun({ title: '边界', objective: '整理', steps: ['第一步', '第二步'], grant: grant(c.now, patch) });
+    const runner = createAutonomyHostRunner({ store, manager, createSession: async () => 'sid', now: () => c.now });
+    let stops = 0;
+    manager.stop = rid => { stops++; manager.get(rid).status = 'stopping'; };
+    await runner.tick();
+    c.now += 11999;
+    await runner.tick();
+    assert.equal(stops, 0);
+    if (kind === 'stop' || kind === 'offline') store.controlRun(id, kind);
+    c.now++;
+    await runner.tick();
+    await runner.tick();
+    assert.equal(stops, 1);
+    assert.equal(store.getRun(id).status, 'stopping');
+    assert.equal(store.getRun(id).finishedAt, 0);
+    assert.equal(store.getRun(id).steps[0].status, 'running');
+    assert.equal(store.getRun(id).steps[0].stopRequested, true);
+    manager.get('run1').status = 'completed';
+    await runner.tick();
+    await runner.tick();
+    assert.equal(store.getRun(id).steps[0].status, 'cancelled');
+    assert.equal(store.getRun(id).status, 'cancelled');
+    assert.ok(store.getRun(id).grant.closedAt);
+    assert.equal(manager.createCount, 1);
+  });
+}
+
+test('会话创建期间过期，不派发', async t => {
+  const { store, c } = fixture(t), manager = fakeManager();
+  store.createRun({ title: '等待', objective: '整理', grant: grant(c.now, { expiresAt: c.now + 2000 }) });
+  await createAutonomyHostRunner({ store, manager, createSession: async () => { c.now += 2000; return 'sid'; } }).tick();
+  assert.equal(manager.createCount, 0);
+});
+
+test('普通文本和显式零预估都不能跳过零预算', async t => {
+  const { store, c } = fixture(t);
+  for (const s of ['整理', { instruction: '整理', estimateCostCents: 0 }]) {
+    const { id } = store.createRun({ title: '零预算', objective: '整理', steps: [s], grant: grant(c.now, { maxCostCents: 0 }) });
+    assert.equal(store.beginStep(id).waiting?.budget, 'cost');
+    assert.equal(store.getRun(id).usage.steps, 0);
+  }
+});
+
+test('运行中按多轮回报累计费用，与预留取高，达到上限立即停止', async t => {
+  const { store, c } = fixture(t), manager = fakeManager();
+  let emit;
+  manager.subscribe = (_, listener) => { emit = listener; return () => { emit = null; }; };
+  const { id } = store.createRun({ title: '费用', objective: '整理', steps: [{ instruction: '整理', estimateCostCents: 10 }], grant: grant(c.now, { maxSteps: 1, maxCostCents: 20 }) });
+  const runner = createAutonomyHostRunner({ store, manager, createSession: async () => 'sid' });
+  await runner.tick();
+  await runner.tick();
+  emit({ type: 'usage', data: { cost: 0.04 } });
+  assert.equal(store.getRun(id).usage.costCents, 10);
+  emit({ type: 'usage', data: { cost: 0.08 } });
+  assert.equal(store.getRun(id).usage.costCents, 12);
+  emit({ type: 'usage', data: { cost: 0.08 } });
+  assert.equal(manager.get('run1').status, 'stopped');
+  await runner.tick();
+  assert.equal(store.getRun(id).usage.costCents, 20);
+  assert.equal(store.getRun(id).status, 'cancelled');
+  assert.equal(emit, null);
+});
+
+test('一条会话创建未返回时，另一条任务仍可响应伙伴撤回', async t => {
+  const { store, c } = fixture(t), manager = fakeManager();
+  const input = { title: '等待', objective: '整理', grant: grant(c.now) };
+  let release, first = true;
+  const runner = createAutonomyHostRunner({ store, manager, createSession: async () => {
+    if (first) { first = false; return 'ready'; }
+    return new Promise(resolve => { release = resolve; });
+  } });
+  const { id } = store.createRun(input);
+  await runner.tick();
+  store.createRun(input);
+  const pending = runner.tick();
+  store.controlRun(id, 'stop');
+  const second = runner.tick();
+  const state = manager.get('run1').status;
+  release('late');
+  await Promise.all([pending, second]);
+  assert.equal(state, 'stopped');
+});
+
+test('在预算内完成，以执行器时间为准，不受轮询延迟影响', async t => {
+  const { store, c } = fixture(t), manager = fakeManager();
+  const { id } = store.createRun({ title: '按时', objective: '整理', grant: grant(c.now, { timeLimitMs: 5000 }) });
+  const runner = createAutonomyHostRunner({ store, manager, createSession: async () => 'ready' });
+  await runner.tick();
+  Object.assign(manager.get('run1'), { status: 'completed', completedAt: new Date(c.now + 4300).toISOString() });
+  c.now += 5100;
+  await runner.tick();
+  assert.equal(store.getRun(id).status, 'completed');
+});
+
+test('创建会话期间撤回，后续启动失败不能覆盖撤回', async t => {
+  const { store, c } = fixture(t), manager = fakeManager();
+  const { id } = store.createRun({ title: '撤回', objective: '整理', grant: grant(c.now) });
+  const runner = createAutonomyHostRunner({ store, manager, createSession: async () => {
+    store.controlRun(id, 'stop');
+    throw Error('session failed');
+  } });
+  await runner.tick();
+  assert.equal(store.getRun(id).status, 'cancelled');
+  assert.match(store.getRun(id).error, /撤回/);
+});
+
 function fakeManager() {
   const runs = new Map(); let createCount = 0;
   return {

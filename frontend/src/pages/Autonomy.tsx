@@ -39,7 +39,7 @@ function computeExtendPatch(run: AutonomyRun): Record<string, unknown> | null {
     patch.maxSteps = Math.max(g.maxSteps, u.steps) + Math.max(1, pending)
     patch.maxCostCents = Math.max(g.maxCostCents, Number(w.needed) || 0, u.costCents + nextCost) + 100
   } else if (w.kind === 'time_limit') {
-    patch.timeLimitMs = Math.max(g.timeLimitMs * 2, g.timeLimitMs + 3600000)
+    patch.timeLimitMs = Math.max(g.timeLimitMs * 2, now - u.startedAt + 3600000)
   } else if (w.kind === 'deadline') {
     patch.deadline = Math.max(now + 3600000, (g.deadline || 0) + 3600000)
   } else if (w.kind === 'expired') {
@@ -65,6 +65,7 @@ export default function Autonomy() {
   const [scopes, setScopes] = useState<string[]>(['projects', 'memory', 'files'])
   const [actions, setActions] = useState<string[]>(['work', 'read'])
   const [maxSteps, setMaxSteps] = useState(3)
+  const [reserve, setReserve] = useState(1)
   const [maxCostCents, setMaxCostCents] = useState(100)
   const [timeLimitMin, setTimeLimitMin] = useState(30)
   const [expiresHours, setExpiresHours] = useState(24)
@@ -85,7 +86,7 @@ export default function Autonomy() {
     const deadline = deadlineLocal ? new Date(deadlineLocal).getTime() : 0
     const now = Date.now()
     const r = await AutonomyApi.create({
-      title: title.trim(), objective: objective.trim(), steps: steps.length ? steps : [objective.trim()],
+      title: title.trim(), objective: objective.trim(), steps: (steps.length ? steps : [objective.trim()]).map(instruction => ({ instruction, estimateCostCents: Math.max(1, Math.ceil(reserve)) })),
       grant: { maxSteps: Number(maxSteps), maxCostCents: Number(maxCostCents), timeLimitMs: Math.max(1, Number(timeLimitMin)) * 60000, deadline, expiresAt: now + Math.max(1, Number(expiresHours)) * 3600000, dataScopes: scopes, allowedActions: actions },
     })
     setTitle(''); setObjective(''); setStepsText('')
@@ -93,7 +94,7 @@ export default function Autonomy() {
   })
   const control = (id: string, action: 'offline' | 'online' | 'stop') => void doRun(`${action}:${id}`, async () => {
     await AutonomyApi.control(id, action)
-    toast(action === 'offline' ? '已标记离线：下一步前先拦住' : action === 'online' ? '已恢复在线：下一步前会重新校验授权' : '已停止并撤回授权', 'ok')
+    toast(action === 'offline' ? '已标记离线：下一步前先拦住' : action === 'online' ? '已恢复在线：下一步前会重新校验授权' : '已撤回授权，已请求停止', 'ok')
   })
   const approve = (run: AutonomyRun) => void doRun(`approve:${run.id}`, async () => { await AutonomyApi.partner(run.id, { decision: 'approve', note: '伙伴批准本次高风险动作' }); toast('已批准本次高风险动作（仅限这一次）', 'ok') })
   const reject = (run: AutonomyRun) => {
@@ -111,10 +112,8 @@ export default function Autonomy() {
       <div className="max-w-[1180px] mx-auto px-4 sm:px-6 py-5 space-y-4">
         <PageHeader title="自主工作" description="目标与有效授权一起立项；离线先拦住；预算、时限、数据范围或高风险动作触发时停下等伙伴。" />
         <p className="text-xs text-pi-dim leading-relaxed">
-          立项时必须同时给出有效授权：允许的数据范围、允许的动作、步数/费用预算、时间预算、到期时间。每一步执行前都会过闸：
-          <strong className="text-pi-text">离线先拦住</strong>，恢复在线后重新校验授权；
-          <strong className="text-pi-text">做一半触发预算、时限、数据范围、动作范围或高风险动作时停下等伙伴</strong>。
-          高风险动作（{Object.values(HIGH_RISK).join('、')}）永远不能被写进授权绕过，必须停下逐次批准。
+          每一步都要在授权范围内。<strong className="text-pi-text">离线先拦住</strong>，高风险动作逐次等你批准。
+          已派发的任务离线、超时或达到回报费用上限时会请求停止，不自动重试。
         </p>
 
         <div className="grid lg:grid-cols-[minmax(0,1fr)_360px] gap-4">
@@ -126,7 +125,7 @@ export default function Autonomy() {
             <ul className="space-y-3">
               {runs.map(run => {
                 const w = run.waiting
-                const terminal = TERMINAL.has(run.status)
+                const terminal = TERMINAL.has(run.status) || run.status === 'stopping'
                 const pct = run.steps.length ? Math.round((run.steps.filter(s => s.status === 'done').length / run.steps.length) * 100) : 0
                 const badgeClass = run.status === 'waiting_partner' || run.status === 'blocked_offline' ? 'border-pi-warning/50 text-pi-text' : terminal ? (run.status === 'completed' ? 'border-pi-success/50 text-pi-success' : 'border-pi-border text-pi-dim') : 'border-pi-accent/40 text-pi-text'
                 return <li key={run.id} className="panel p-4 space-y-3">
@@ -136,18 +135,18 @@ export default function Autonomy() {
                       <p className="text-[11px] text-pi-dim2 mt-0.5 break-all">{run.id} · 创建 {fmtTime(run.createdAt)} · 数据范围 {run.grant.dataScopes.map(s => DATA_SCOPES.find(x => x[0] === s)?.[1] || s).join('/') || '无'} · 动作 {run.grant.allowedActions.map(a => NORMAL_ACTIONS.find(x => x[0] === a)?.[1] || a).join('/') || '无'}</p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className={`text-[11px] px-2 py-0.5 rounded-pi-pill border ${badgeClass}`}>{STATUS_LABEL[run.status] || run.status}</span>
+                      <span className={`text-[11px] px-2 py-0.5 rounded-pi-pill border ${badgeClass}`}>{run.steps.some(s => s.status === 'running' && s.stopRequested) ? '正在停止，等待回执' : STATUS_LABEL[run.status] || run.status}</span>
                       {run.online === false && <span className="text-[11px] text-pi-warning inline-flex items-center gap-1"><WifiOff size={12} aria-hidden="true" />离线已拦住</span>}
                     </div>
                   </div>
                   <p className="text-xs text-pi-dim whitespace-pre-wrap break-words">{run.objective}</p>
                   <div className="text-[11px] text-pi-dim2 flex flex-wrap gap-x-3 gap-y-1">
                     <span>步数 {run.usage.steps}/{run.grant.maxSteps}</span>
-                    <span>费用 {run.usage.costCents}/{run.grant.maxCostCents} 分</span>
+                    <span>预算占用 {run.usage.costCents}/{run.grant.maxCostCents} 美分</span>
                     <span>时间预算 {fmtMin(run.grant.timeLimitMs)}</span>
                     {run.grant.deadline ? <span>时限 {fmtTime(run.grant.deadline)}</span> : null}
                     <span>授权到期 {fmtTime(run.grant.expiresAt)}</span>
-                    {run.remaining && !terminal ? <span>剩余步数 {run.remaining.steps} · 剩余预算 {run.remaining.costCents} 分</span> : null}
+                    {run.remaining && !terminal ? <span>剩余步数 {run.remaining.steps} · 剩余预算 {run.remaining.costCents} 美分</span> : null}
                   </div>
                   <div>
                     <div className="h-1.5 w-full rounded overflow-hidden bg-pi-bg2" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label="步骤进度"><div className="h-full bg-pi-accent transition-[width] duration-500" style={{ width: `${pct}%` }} /></div>
@@ -157,7 +156,7 @@ export default function Autonomy() {
                     {w.kind === 'high_risk' && <div className="text-pi-dim">待批准动作：<strong className="text-pi-text">{HIGH_RISK[w.action || ''] || w.action}</strong>{w.instruction ? ` · ${w.instruction}` : ''}</div>}
                     {w.kind === 'data_scope' && w.requiredScopes?.length ? <div className="text-pi-dim">缺少的数据范围：{w.requiredScopes.map(s => DATA_SCOPES.find(x => x[0] === s)?.[1] || s).join('、')}</div> : null}
                     {w.kind === 'action_scope' && w.requiredAction ? <div className="text-pi-dim">缺少的动作：{w.requiredAction}</div> : null}
-                    {w.kind === 'budget' && <div className="text-pi-dim">已用 {w.used}/{w.limit}{w.budget === 'cost' && w.needed != null ? `；下一步预计需要到 ${w.needed} 分` : ''}</div>}
+                    {w.kind === 'budget' && <div className="text-pi-dim">已用 {w.used}/{w.limit}{w.budget === 'cost' && w.needed != null ? `；下一步预计需要到 ${w.needed} 美分` : ''}</div>}
                     <div className="flex flex-wrap gap-2 pt-1">
                       {w.kind === 'high_risk' && <>
                         <button type="button" className="btn-primary min-h-9 px-3 text-xs inline-flex items-center gap-1" disabled={!!busy} onClick={() => approve(run)}><ShieldCheck size={13} aria-hidden="true" />批准本次高风险动作</button>
@@ -184,7 +183,7 @@ export default function Autonomy() {
                         {s.status === 'pending' && <span className="text-[11px] text-pi-dim2">待执行</span>}
                         {s.status === 'done' && <CheckCircle2 size={12} aria-hidden="true" />}
                         {s.status === 'failed' && <AlertTriangle size={12} aria-hidden="true" />}
-                        <span className="text-[10px] text-pi-dim2 ml-auto">动作 {s.action}{s.dataScopes.length ? ` · 数据 ${s.dataScopes.join('/')}` : ''}{s.estimateCostCents ? ` · 预算 ${s.estimateCostCents} 分` : ''}</span>
+                        <span className="text-[10px] text-pi-dim2 ml-auto">动作 {s.action}{s.dataScopes.length ? ` · 数据 ${s.dataScopes.join('/')}` : ''}{s.estimateCostCents ? ` · 预留 ${s.estimateCostCents} 美分` : ''}{s.reportedUsd != null && ` · 已回报 ${Number((s.reportedUsd * 100).toPrecision(6))} 美分`}</span>
                       </div>
                       {s.resultPreview && <p className="text-[11px] text-pi-dim mt-1 whitespace-pre-wrap break-words">{s.resultPreview}</p>}
                       {s.error && <p className="text-[11px] text-pi-danger mt-1 break-words">{s.error}</p>}
@@ -218,10 +217,14 @@ export default function Autonomy() {
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <label className="text-[11px] text-pi-dim2">步数预算<input type="number" min={1} max={200} className="input-pi min-h-10 w-full text-xs mt-1" value={maxSteps} onChange={e => setMaxSteps(Number(e.target.value))} /></label>
-                <label className="text-[11px] text-pi-dim2">费用预算（分）<input type="number" min={0} max={100000000} className="input-pi min-h-10 w-full text-xs mt-1" value={maxCostCents} onChange={e => setMaxCostCents(Number(e.target.value))} /></label>
+                <label className="text-[11px] text-pi-dim2">费用预算（美分）<input type="number" min={0} max={100000000} className="input-pi min-h-10 w-full text-xs mt-1" value={maxCostCents} onChange={e => setMaxCostCents(Number(e.target.value))} /></label>
                 <label className="text-[11px] text-pi-dim2">时间预算（分钟）<input type="number" min={1} max={43200} className="input-pi min-h-10 w-full text-xs mt-1" value={timeLimitMin} onChange={e => setTimeLimitMin(Number(e.target.value))} /></label>
                 <label className="text-[11px] text-pi-dim2">授权有效期（小时）<input type="number" min={1} max={720} className="input-pi min-h-10 w-full text-xs mt-1" value={expiresHours} onChange={e => setExpiresHours(Number(e.target.value))} /></label>
               </div>
+              <label className="text-[11px] text-pi-dim2 block">每步预留（美分）
+                <input type="number" min={1} className="input-pi min-h-10 w-full text-xs mt-1" value={reserve} onChange={e => setReserve(Number(e.target.value))} onBlur={() => setReserve(Math.max(1, Math.ceil(reserve)))} />
+              </label>
+              <p className="text-xs text-pi-dim">每步按预留与模型回报取较高值。部分模型不回报费用，预算不能替代服务商账单或限额。</p>
               <label className="text-[11px] text-pi-dim2 block">截止时限（可选）<input type="datetime-local" className="input-pi min-h-10 w-full text-xs mt-1" value={deadlineLocal} onChange={e => setDeadlineLocal(e.target.value)} /></label>
               <button type="button" className="btn-primary min-h-11 px-4 text-sm inline-flex items-center gap-1.5 w-full justify-center" disabled={!!busy || !title.trim() || !objective.trim()} onClick={create}><Play size={14} aria-hidden="true" />{busy === 'create' ? '立项中…' : '立项并开始'}</button>
               <p className="text-[11px] text-pi-dim2">授权与目标一起生效；没有有效授权不能立项。步骤里出现「发布/删除/花钱/合并/对外发送/改人格/宪法/凭据/隧道」会自动判为高风险动作，即使授权允许普通动作也必须逐次停下等你批准。步骤里出现「记忆/项目/会话/文件/网络」会自动要求对应数据范围。</p>

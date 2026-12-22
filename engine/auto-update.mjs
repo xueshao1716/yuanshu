@@ -115,7 +115,7 @@ export function activeWorkReasons({ runs = [], relayJobs = [], autonomyRuns = []
   if (liveRuns.length) reasons.push({ kind: "runs", count: liveRuns.length, label: `${liveRuns.length} 个对话/任务轮次` });
   const relayRunning = (Array.isArray(relayJobs) ? relayJobs : []).filter(j => j && String(j.status || "") === "running");
   if (relayRunning.length) reasons.push({ kind: "relay", count: relayRunning.length, label: `${relayRunning.length} 个多端接力任务` });
-  const autonomyRunning = (Array.isArray(autonomyRuns) ? autonomyRuns : []).filter(r => r && String(r.status || "") === "running");
+  const autonomyRunning = (Array.isArray(autonomyRuns) ? autonomyRuns : []).filter(r => r && ["running", "stopping"].includes(r.status));
   if (autonomyRunning.length) reasons.push({ kind: "autonomy", count: autonomyRunning.length, label: `${autonomyRunning.length} 个自主工作项目` });
   const routineRunning = (Array.isArray(timeTasks) ? timeTasks : []).filter(t => t && t.running === true);
   if (routineRunning.length) reasons.push({ kind: "routines", count: routineRunning.length, label: `${routineRunning.length} 个例行任务` });
