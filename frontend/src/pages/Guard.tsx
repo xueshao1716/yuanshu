@@ -41,6 +41,7 @@ export default function Guard() {
   const doBackup = () => void run('backup', async () => {
     const r = await DataGuardApi.backup({ label: label.trim(), passphrase: passphrase.trim() || undefined })
     setLabel('')
+    if (!r.ok) return toast(`备份不完整：${r.warnings?.[0] || '请运行迁移演练查看报告'}`, 'error')
     const mirrorNote = r.mirror ? (r.mirror.ok ? ` · 网盘镜像 ${r.mirror.copiedObjects ?? 0} 个对象` : ` · 网盘镜像失败：${r.mirror.error || ''}`) : ''
     toast(`备份完成：新增 ${r.backup.newObjects} 个对象，复用 ${r.backup.reusedObjects} 个，共 ${fmtBytes(r.backup.totalBytes)}${mirrorNote}`, r.mirror && !r.mirror.ok ? 'error' : 'ok')
   })
@@ -132,6 +133,9 @@ export default function Guard() {
             </div>
             {!!latestDrill.missingCategories?.length && <p className="text-xs text-pi-warning">源数据里本来就没有这些类别（演练不影响）：{latestDrill.missingCategories.map(k => labels[k] || k).join('、')}</p>}
             <ul className="text-xs text-pi-text space-y-1">
+              {latestDrill.projectFiles?.invalidIndex && <li className="text-pi-danger">项目索引无法核对，请检查原工作区的记忆/项目.json。</li>}
+              {latestDrill.projectFiles && <li>项目引用文件 {latestDrill.projectFiles.total} 个，缺失 {latestDrill.projectFiles.missing} 个。</li>}
+              {!!latestDrill.skippedLarge && <li className="text-pi-danger">备份时跳过了 {latestDrill.skippedLarge} 个超过 100 MiB 的文件，请单独迁移。</li>}
               <li>{checkOk(checks.noCredentialCopied, checks.credentialsCopied === false) ? '✓' : '✗'} 凭据/token 不照搬（凭据不进入备份与恢复目标）</li>
               <li>{checkOk(checks.noDeviceAuthCopied, checks.deviceAuthorizationCopied === false) ? '✓' : '✗'} 设备授权不照搬（设备令牌/配对日志不进入恢复目标）</li>
               <li>{checkOk(checks.noFingerprintCopied, checks.fingerprintCopied === false) ? '✓' : '✗'} 指纹/设备标识不照搬</li>
@@ -145,6 +149,7 @@ export default function Guard() {
             <ul className="space-y-1">
               {st.snapshots.slice().reverse().map(s => <li key={s.id} className="rounded-pi-md border border-pi-border-soft p-2.5 text-xs flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="text-pi-text break-all">{s.label || '自动备份'}</span>
+                {s.complete === false && <span className="text-pi-danger">备份不完整</span>}
                 <span className="text-pi-dim2">{fmtTime(s.createdAt)}</span>
                 <span className="text-pi-dim2">{s.fileCount} 个文件 / {fmtBytes(s.bytes)}</span>
                 {s.newObjects != null && <span className="text-pi-dim2">新增对象 {s.newObjects} · 复用 {s.reusedObjects ?? 0}</span>}
@@ -156,7 +161,7 @@ export default function Guard() {
           <section className="panel p-4 space-y-2 text-xs text-pi-dim" aria-label="备份范围与排除">
             <h3 className="text-sm font-semibold text-pi-text">备份范围（七类）</h3>
             <div className="flex flex-wrap gap-1.5">{(st.categories || []).map(c => <span key={c.key} className="px-2 py-0.5 rounded-pi-pill border border-pi-border-soft text-pi-dim">{c.label}</span>)}</div>
-            <p>项目与任务记录、记忆、会话（.jsonl）、偏好、技能、公仔（companion.json + portraits）、定时任务；不备份大体积媒体/构建产物。</p>
+            <p>项目与任务记录、记忆、会话（.jsonl）、偏好、技能、公仔（companion.json + portraits）、定时任务。除项目目录外，仅按项目引用收集交付、workshop-out、生成物、工程、素材中的文件。单文件超过 100 MiB 请单独迁移。</p>
             <h3 className="text-sm font-semibold text-pi-text pt-1">明确不备份（换机恢复不会照搬）</h3>
             <p>{st.excluded.join(' · ')}</p>
             <p className="text-pi-dim2">恢复/迁移请用 CLI：<code>node scripts/data-guard.mjs restore --target-workspace DIR --target-sessions DIR --target-agent DIR</code>（目标必须为空目录；密钥/口令需同一份）。</p>

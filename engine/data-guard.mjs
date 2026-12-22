@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { atomicWriteText } from './atomic-io.mjs';
+import { PROJECT_INDEX, projectRefs, permittedProjectFile, statWithoutLinks, checkProjectRefs, readProjectIndex } from './data-guard-projects.mjs';
 
 export const BACKUP_CATEGORIES = Object.freeze([
   { key: 'projects', label: '项目' }, { key: 'memory', label: '记忆' }, { key: 'sessions', label: '会话' },
@@ -34,7 +34,7 @@ const FORBIDDEN_NAME = /(^|[._-])(token|secret|secrets|credential|credentials|au
 
 export function isForbiddenName(rel) {
   const parts = normalize(rel).split('/');
-  return parts.some(x => FORBIDDEN_NAME.test(x));
+  return parts.some(x => FORBIDDEN_NAME.test(x) || /^(?:\.env(?:\..*)?|settings\.json|\.npmrc|\.ssh|id_rsa|id_ed25519)$|\.(?:pem|pfx|p12)$/i.test(x));
 }
 function safeRelPath(p) {
   const s = normalize(p);
@@ -148,7 +148,7 @@ const TASK_FILES = ['记忆/承诺兑现.json', '记忆/跟进.json', '记忆/�
 export function categoryForWorkspace(rel) {
   const p = safeRelPath(rel);
   if (p === '.yuanshu/companion.json' || p.startsWith('.yuanshu/portraits/')) return 'companion';
-  if (p === '记忆/项目.json' || p.startsWith('项目/')) return 'projects';
+  if (p === PROJECT_INDEX || p.startsWith('项目/')) return 'projects';
   if (WORKSPACE_PREF_FILES.includes(p)) return 'preferences';
   if (TASK_FILES.includes(p) || p.startsWith('记忆/流程/')) return 'tasks';
   if (p === '记忆.md' || p.startsWith('记忆/')) return 'memory';
@@ -173,7 +173,7 @@ function walkFiles(baseDir, { skipDirs = SKIP_DIRS, maxDepth = 14 } = {}) {
       }
     }
   };
-  walk(base, '', 0);
+  try { if (fs.lstatSync(base).isDirectory()) walk(base, '', 0); } catch {}
   return out;
 }
 
@@ -192,17 +192,22 @@ export function collectCandidates({ workspaceRoot, sessionsDir, agentDir, catego
   const addSingle = (scope, base, rel, category) => {
     const safe = safeRelPath(rel);
     const abs = path.join(base, ...safe.split('/'));
-    try { const st = fs.statSync(abs); if (st.isFile()) add(scope, safe, category, abs, st.size, st.mtimeMs); } catch {}
+    try { const st = statWithoutLinks(base, safe); if (st?.isFile()) add(scope, safe, category, abs, st.size, st.mtimeMs); } catch {}
   };
   // 工作区：只扫白名单位置（不扫整个工作区，避免把缓存/构建/媒体/密钥卷进来）
-  addSingle('workspace', ws, '记忆/项目.json', 'projects');
+  const { refs, index } = !want || want.has('projects') ? readProjectIndex(ws, MAX_FILE_BYTES) : { refs: projectRefs() };
+  if (index) list.set('workspace:' + PROJECT_INDEX, { scope: 'workspace', rel: PROJECT_INDEX, category: 'projects', ...index });
+  for (const rel of refs.paths) {
+    if (isForbiddenName(rel)) { forbiddenSkipped++; continue; }
+    if (permittedProjectFile(rel, SKIP_DIRS)) addSingle('workspace', ws, rel, 'projects');
+  }
   for (const rel of WORKSPACE_PREF_FILES) addSingle('workspace', ws, rel, 'preferences');
   for (const rel of TASK_FILES) addSingle('workspace', ws, rel, 'tasks');
   addSingle('workspace', ws, '记忆.md', 'memory');
   addSingle('workspace', ws, '.yuanshu/companion.json', 'companion');
   for (const dir of ['.yuanshu/portraits', '项目', '技能', 'skills']) {
     const base = path.join(ws, ...dir.split('/'));
-    if (!fs.existsSync(base)) continue;
+    try { if (!statWithoutLinks(ws, dir)?.isDirectory()) continue; } catch { continue; }
     for (const f of walkFiles(base)) {
       const rel = `${dir}/${f.rel}`;
       const cat = categoryForWorkspace(rel);
@@ -211,6 +216,7 @@ export function collectCandidates({ workspaceRoot, sessionsDir, agentDir, catego
   }
   for (const f of walkFiles(path.join(ws, '记忆'), { skipDirs: new Set([...SKIP_DIRS, '运行时']) })) {
     const rel = `记忆/${f.rel}`;
+    if (rel === PROJECT_INDEX) continue;
     add('workspace', rel, categoryForWorkspace(rel), f.abs, f.size, f.mtimeMs);
   }
   // 会话：只收 .jsonl；目录下的 token 等其他文件不收
@@ -222,7 +228,7 @@ export function collectCandidates({ workspaceRoot, sessionsDir, agentDir, catego
   }
   // agent：只收定时任务这个白名单文件；auth/models/设备令牌/指纹等一概不收
   if (agentDir) addSingle('agent', agentDir, 'time-tasks.json', 'tasks');
-  return { entries: [...list.values()].sort((a, b) => (a.scope + a.rel).localeCompare(b.scope + b.rel)), forbiddenSkipped };
+  return { entries: [...list.values()].sort((a, b) => (a.scope + a.rel).localeCompare(b.scope + b.rel)), forbiddenSkipped, refs };
 }
 
 export function dataUsage({ workspaceRoot, sessionsDir, agentDir, backupRoot } = {}) {
@@ -336,7 +342,7 @@ export async function backupNow({
   const at = iso(now);
   const stamp = at.replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-').slice(0, 15);
   const id = `bk_${stamp}-${crypto.randomBytes(2).toString('hex')}`;
-  const { entries: cands, forbiddenSkipped } = collectCandidates({ workspaceRoot, sessionsDir, agentDir, categories });
+  const { entries: cands, forbiddenSkipped, refs } = collectCandidates({ workspaceRoot, sessionsDir, agentDir, categories });
   const entries = [];
   const counts = Object.fromEntries(REQUIRED_CATEGORIES.map(k => [k, 0]));
   const bytesByCat = Object.fromEntries(REQUIRED_CATEGORIES.map(k => [k, 0]));
@@ -345,7 +351,17 @@ export async function backupNow({
   const warnings = [];
   for (const c of cands) {
     if (c.size > MAX_FILE_BYTES) { skippedLarge++; warnings.push(`文件超过单文件上限，已跳过：${c.scope}:${c.rel}`); continue; }
-    const content = fs.readFileSync(c.abs);
+    let content;
+    if (c.scope === 'workspace' && refs.paths.has(c.rel) && c.rel !== PROJECT_INDEX) {
+      // 收集与读取之间可能隔着许多大文件，重新核对链接及大小。失效引用统一在下方统计。
+      try {
+        const stat = statWithoutLinks(path.resolve(workspaceRoot || ''), c.rel);
+        if (!stat?.isFile()) continue;
+        if (stat.size > MAX_FILE_BYTES) { skippedLarge++; continue; }
+        content = fs.readFileSync(c.abs);
+        c.size = content.length;
+      } catch { continue; }
+    } else content = c.content ?? fs.readFileSync(c.abs);
     const hash = sha256(content);
     const objRel = `objects/${hash.slice(0, 2)}/${hash}.bin`;
     const objAbs = path.join(root, ...objRel.split('/'));
@@ -358,7 +374,10 @@ export async function backupNow({
     bytesByCat[c.category] = (bytesByCat[c.category] || 0) + c.size;
     totalBytes += c.size;
   }
+  const projectFiles = checkProjectRefs(refs, new Set(entries.filter(e => e.scope === 'workspace').map(e => e.path)), warnings);
+  const complete = !skippedLarge && !projectFiles.missing && !projectFiles.invalidIndex;
   const manifest = {
+    projectFiles,
     version: 1, id, createdAt: at, label: String(label || '').slice(0, 120) || `自动备份 ${at.slice(0, 16).replace('T', ' ')}`,
     encryption: { algorithm: BACKUP_ALG, kdf: 'scrypt' }, entries,
     categories: Object.fromEntries(BACKUP_CATEGORIES.map(c => [c.key, { count: counts[c.key], bytes: bytesByCat[c.key] }])),
@@ -368,7 +387,7 @@ export async function backupNow({
   writeAtomic(path.join(root, 'snapshots', `${id}.enc`), manifestEnc);
   const idx = readIndex(root);
   const snap = {
-    id, createdAt: at, label: manifest.label, fileCount: entries.length, bytes: totalBytes,
+    id, createdAt: at, label: manifest.label, fileCount: entries.length, bytes: totalBytes, complete,
     newObjects, reusedObjects, bytesAdded, categories: counts, manifest: `snapshots/${id}.enc`,
   };
   idx.snapshots.push(snap); idx.updatedAt = at;
@@ -384,8 +403,9 @@ export async function backupNow({
   const cfg = readConfig(root);
   const mirror = mirrorRepo(root, cfg.mirrorDir || '', newObjectRels, id);
   return {
-    ok: true,
+    ok: complete,
     backup: {
+      complete, projectFiles,
       id, createdAt: at, label: manifest.label, fileCount: entries.length, totalBytes,
       newObjects, reusedObjects, bytesAdded, skippedLarge, forbiddenSkipped,
       categories: manifest.categories, manifest: snap.manifest, backupRoot: root,
@@ -422,6 +442,8 @@ export async function restoreBackup({
   }
   const counts = Object.fromEntries(REQUIRED_CATEGORIES.map(k => [k, 0]));
   let restoredFiles = 0, restoredBytes = 0, verifiedHashes = 0, skippedForbidden = 0;
+  const written = new Set();
+  let refs = projectRefs();
   for (const e of manifest.entries || []) {
     const rel = safeRelPath(e.path);
     if (isForbiddenName(rel)) { skippedForbidden++; continue; } // 双保险：即使 manifest 被篡改也不写凭据
@@ -435,6 +457,10 @@ export async function restoreBackup({
     if (sha256(plain) !== e.sha256) throw bad(`备份对象校验失败：${rel}`, 422);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, plain);
+    if (e.scope === 'workspace') {
+      written.add(rel);
+      if (rel === PROJECT_INDEX) refs = projectRefs(plain);
+    }
     verifiedHashes++;
     restoredFiles++; restoredBytes += plain.length;
     if (e.category && counts[e.category] !== undefined) counts[e.category]++;
@@ -453,8 +479,12 @@ export async function restoreBackup({
     verifiedAbsent: presentForbidden, skippedForbidden,
     note: '凭据、设备授权与指纹不在备份范围；恢复后不会照搬到新电脑。',
   };
+  if (manifest.projectFiles?.invalidIndex) refs.invalidIndex = true;
+  const projectFiles = checkProjectRefs(refs, written);
+  const skippedLarge = manifest.totals?.skippedLarge || 0;
   return {
-    ok: true, snapshotId: snap.id, createdAt: snap.createdAt, label: snap.label,
+    ok: !skippedLarge && !skippedForbidden && !projectFiles.missing && !projectFiles.invalidIndex,
+    projectFiles, skippedLarge, snapshotId: snap.id, createdAt: snap.createdAt, label: snap.label,
     restoredFiles, restoredBytes, verifiedHashes, skippedForbidden, categories: counts,
     target: targets, checks,
   };
@@ -487,7 +517,8 @@ export async function runMigrationDrill({ backupRoot, keyFile, passphrase, snaps
   const integrityOk = restored.verifiedHashes === (snap.fileCount || 0) && restored.restoredFiles === (snap.fileCount || 0);
   const zeroForbidden = restored.checks.credentialsCopied === false && restored.checks.deviceAuthorizationCopied === false && restored.checks.fingerprintCopied === false && restored.checks.verifiedAbsent.length === 0 && restored.skippedForbidden === 0;
   const report = {
-    ok: countsMatch && integrityOk && zeroForbidden,
+    ok: restored.ok && countsMatch && integrityOk && zeroForbidden,
+    projectFiles: restored.projectFiles, skippedLarge: restored.skippedLarge,
     at: iso(now), snapshotId: snap.id, label: snap.label, snapshotCreatedAt: snap.createdAt,
     expectedCategories: expected, missingCategories,
     categories: restored.categories, manifestCounts: Object.fromEntries(BACKUP_CATEGORIES.map(c => [c.key, Number(snap.categories?.[c.key] || 0)])),
