@@ -157,16 +157,18 @@ export default function Themes() {
   useEffect(() => {
     const cancelPending = () => {
       window.clearTimeout(pending.current)
+      pending.current = undefined
       setSyncState('idle')
     }
     window.addEventListener('pi-theme-prefs-restored', cancelPending)
     return () => {
       window.removeEventListener('pi-theme-prefs-restored', cancelPending)
-      window.clearTimeout(pending.current)
+      if (pending.current !== undefined) void saveAll(false)
     }
   }, [])
   const saveAll = async (notify = true) => {
     window.clearTimeout(pending.current)
+    pending.current = undefined
     const { theme, accent } = currentTheme()
     const wallpaper = currentWallpaper(), densities = themeDensities()
     try {

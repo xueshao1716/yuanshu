@@ -8,6 +8,14 @@ import * as wallpaper from '../src/theme/wallpaper.mjs'
 import * as shell from '../src/theme/colorcard-shell.mjs'
 import { COLOR_CARDS } from '../src/theme/colorcards.mjs'
 
+test('离开外观页只提交尚未同步的用户编辑，水合及手动同步都重置标记', () => {
+  const page = readFileSync(new URL('../src/pages/Themes.tsx', import.meta.url), 'utf8')
+  const sync = page.slice(page.indexOf('const pending ='), page.indexOf('const setDensity ='))
+  assert.ok(sync.includes('if (pending.current !== undefined) void saveAll(false)'))
+  assert.ok(sync.slice(0, sync.indexOf('const saveAll')).includes('pending.current = undefined'))
+  assert.ok(sync.slice(sync.indexOf('const saveAll')).includes('pending.current = undefined'))
+})
+
 function fixture() {
   const saved = new Map([['pi_theme', 'mist'], ['pi_theme_migrated_20260910', '1']])
   const exports = {}
