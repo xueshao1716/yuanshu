@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ThemeApi, ColorApi } from '../api'
 import { restoreThemePreferences } from '../theme/apply'
+import { restoreScene, sceneVersion } from '../theme/scene'
 import { applyColorCardShell, currentColorCardShell, persistColorCardShell } from '../theme/colorcard-shell.mjs'
 
 // Hydrate before either client mounts its controls; reading preferences must never save them.
@@ -17,11 +18,26 @@ export function useThemePreferences(authed: boolean) {
     const colorReady = ColorApi.get()
       .then(prefs => { if (alive && prefs) persistColorCardShell(prefs.colorCardId || '') })
       .catch(() => {})
-    const themeReady = ThemeApi.get()
-      .then(preferences => { if (alive && preferences) restoreThemePreferences(preferences) })
+    let request = 0
+    let hydrated = false
+    const hydrate = () => {
+      const version = sceneVersion(), id = ++request
+      return ThemeApi.get().then(preferences => {
+        if (alive && preferences && request === id) {
+          if (!hydrated) {
+            restoreThemePreferences(preferences)
+            hydrated = true
+          }
+          restoreScene(preferences.immersion, version)
+        }
+      })
       .catch(() => {})
+    }
+    const themeReady = hydrate()
+    const resume = () => { if (!document.hidden) void hydrate() }
+    document.addEventListener('visibilitychange', resume)
     Promise.all([colorReady, themeReady]).finally(() => { if (alive) setReady(true) })
-    return () => { alive = false }
+    return () => { alive = false; document.removeEventListener('visibilitychange', resume) }
   }, [authed])
   return ready
 }

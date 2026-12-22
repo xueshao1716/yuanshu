@@ -630,7 +630,9 @@ export type SelfModel = {
 export const SelfApi = { get: () => api<SelfModel>('/api/self') }
 export type ThemeAutoPrefs = { mode: 'off' | 'system' | 'time'; light: string; dark: string; from: string; to: string }
 export const ThemeApi = {
-  get: () => api<{ theme: string; accent: string; wallpaper: string; densities?: Record<string, number>; auto?: ThemeAutoPrefs }>('/api/theme-prefs', { timeoutMs: 2500 }),
+  get: () => api<{ theme: string; accent: string; wallpaper: string; densities?: Record<string, number>; auto?: ThemeAutoPrefs; immersion?: unknown }>('/api/theme-prefs', { timeoutMs: 2500 }),
+  saveScene: (immersion: import('./theme/scene').Scene) =>
+    api<{ immersion?: unknown }>('/api/theme-prefs', { method: 'POST', body: { immersion } }),
   save: (theme: string, accent: string, wallpaper?: string, densities?: Record<string, number>) => {
     const body: { theme: string; accent: string; wallpaper?: string; densities?: Record<string, number> } = { theme, accent }
     if (wallpaper !== undefined) body.wallpaper = wallpaper

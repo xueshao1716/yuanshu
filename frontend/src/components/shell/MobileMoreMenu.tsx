@@ -125,17 +125,21 @@ export default function MobileMoreMenu({ open, onClose, route, nav, onOpenPanel,
       >
         <header className="flex min-h-12 items-center gap-3 border-b border-pi-border-soft px-4">
           <h2 id="mobile-more-title" className="text-[15px] font-semibold text-pi-text">更多功能</h2>
-          <button className="mobile-more-action ml-auto !min-w-11 gap-1.5 px-2 text-sm rounded-pi-md text-pi-dim hover:bg-pi-bg3 hover:text-pi-text" aria-label="账号管理" title="账号管理" onClick={() => setAccountsOpen(true)}>
-            <UserRound className="h-[18px] w-[18px]" />
-            <span>账号管理</span>
-          </button>
-          <button ref={closeButtonRef} className="mobile-more-action !min-w-11 rounded-pi-md text-pi-dim hover:bg-pi-bg3 hover:text-pi-text" aria-label="关闭更多菜单" onClick={onClose}>
+          <button ref={closeButtonRef} className="mobile-more-action ml-auto !min-w-11 rounded-pi-md text-pi-dim hover:bg-pi-bg3 hover:text-pi-text" aria-label="关闭更多菜单" onClick={onClose}>
             <X className="h-[18px] w-[18px]" />
           </button>
         </header>
 
         <div className="max-h-[min(68vh,560px)] overflow-y-auto px-4 py-3">
-          {groupRoutes(MORE_ROUTES).map(group => (
+          <div className="grid grid-cols-2 gap-2 mb-3">
+            <button className="mobile-more-action gap-2 rounded-pi-md bg-pi-bg2 text-sm" onClick={() => setAccountsOpen(true)}>
+              <UserRound size={17} />登录管理
+            </button>
+            <button className="mobile-more-action gap-2 rounded-pi-md bg-pi-bg2 text-sm" onClick={() => openRoute('models')}>
+              <BrainCircuit size={17} />模型管理
+            </button>
+          </div>
+          {groupRoutes(MORE_ROUTES.filter(item => item.route !== 'models')).map(group => (
             <section key={group.label} className="mb-3">
               <h3 className="px-2 pb-1 text-xs font-medium text-pi-dim">{group.label}</h3>
               <div className="grid grid-cols-2 gap-x-2">

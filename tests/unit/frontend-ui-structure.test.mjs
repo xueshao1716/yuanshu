@@ -120,10 +120,11 @@ test('更多菜单承载设置路由和辅助面板，并提供可访问状态',
   assert.equal((menu.match(/route: '/g) || []).length, 22, '目标与跟进共用入口，自动补丁并入灵魂培养，项目/多端接力/数据保障/自主工作/助手独立入口')
   assert.ok(!menu.includes("route: 'plugins'"), '技能商店已并入能力，不再单列')
   for (const route of ['canvas', 'soul', 'agents', 'sop']) assert.ok(menu.includes(`route: '${route}'`), `更多菜单缺少 ${route}`)
-  assert.ok(menu.includes('aria-label="账号管理"'), '账号管理入口必须保留（在标题栏）')
+  assert.ok(menu.includes('onClick={() => setAccountsOpen(true)}'), '登录管理必须打开账号面板')
   // 2026-11-21：账号管理不能再渲染在带 transform/overflow 的菜单面板里（被裁掉看不见），菜单里也要有看得见的一行入口
   assert.match(menu, /if \(accountsOpen\) return <ProfileManager/)
-  assert.match(menu, /<span>账号管理<\/span>/)
+  assert.ok(menu.includes('>登录管理') && menu.includes('>模型管理'), '两个管理入口必须显示文字')
+  assert.ok(menu.indexOf('>登录管理') < menu.indexOf('{groupRoutes('), '管理入口在分组列表之前')
   for (const panel of ['workspace', 'deliveries', 'terminal', 'activity', 'tui']) {
     assert.ok(menu.includes(`panel: '${panel}'`), `更多菜单缺少 ${panel} 面板入口`)
   }

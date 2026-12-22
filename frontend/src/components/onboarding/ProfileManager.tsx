@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import PairLoginCard from '../cards/PairLoginCard'
 import { Check, Plus, RefreshCw, Trash2, UserRound, X } from 'lucide-react'
 import { getApiBase, getToken, setApiBase, setToken } from '../../api'
 import { resolveSwitchTarget } from '../../lib/switch-target.mjs'
@@ -27,6 +28,7 @@ export default function ProfileManager({ open, onClose, onLogout }: { open: bool
   const [label, setLabel] = useState('')
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
+  const [showDevices, setShowDevices] = useState(false)
   const currentApiBase = getApiBase()
   const currentToken = getToken()
   const currentId = useMemo(() => `${currentApiBase}#${(currentToken || '').slice(0, 8)}`, [currentApiBase, currentToken])
@@ -85,13 +87,21 @@ export default function ProfileManager({ open, onClose, onLogout }: { open: bool
 
   return (
     <div className="profile-mask" onClick={e => { if (e.target === e.currentTarget) onClose() }} role="presentation">
-      <section className="profile-sheet" role="dialog" aria-modal="true" aria-label="账号管理">
+      <section className="profile-sheet" role="dialog" aria-modal="true" aria-label="登录管理" onKeyDown={e => {
+        if (e.key === 'Escape') { e.stopPropagation(); onClose() }
+      }}>
         <header className="flex items-center justify-between px-4 py-3 border-b border-pi-border-soft">
-          <h2 className="text-sm font-semibold text-pi-text inline-flex items-center gap-2"><UserRound className="w-4 h-4" />账号管理 · 多元枢切换</h2>
-          <button type="button" className="btn-tool !px-2" onClick={onClose} aria-label="关闭账号管理"><X className="w-4 h-4" /></button>
+          <h2 className="text-sm font-semibold text-pi-text inline-flex items-center gap-2"><UserRound className="w-4 h-4" />登录管理</h2>
+          <button type="button" autoFocus className="btn-tool !px-2 min-h-11 min-w-11" onClick={onClose} aria-label="关闭登录管理"><X className="w-4 h-4" /></button>
         </header>
 
         <div className="px-4 py-3 space-y-3 overflow-y-auto">
+          <details className="border-b border-pi-border-soft pb-2" onToggle={e => setShowDevices(e.currentTarget.open)}>
+            <summary className="cursor-pointer py-3 text-sm">手机扫码登录与已登录设备</summary>
+            {showDevices && <PairLoginCard />}
+          </details>
+          <p className="text-xs text-pi-dim">访问令牌可在「系统 → 访问令牌」中查看或修改。</p>
+          <h3 className="text-sm font-medium">账号管理 · 多元枢切换</h3>
           <div className="rounded-pi-md border border-pi-border-soft p-3 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[12px] text-pi-dim">当前登录</span>

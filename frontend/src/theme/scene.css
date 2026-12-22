@@ -1,0 +1,89 @@
+.scene-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr);
+  align-items: center;
+  gap: clamp(18px, 3vw, 40px);
+}
+.scene-preview {
+  position: relative;
+  isolation: isolate;
+  aspect-ratio: 1.8;
+  overflow: hidden;
+  border-radius: var(--pi-radius-lg, 16px);
+  background: var(--pi-bg2);
+}
+.scene-preview img {
+  position: absolute;
+  width: 100%; height: 100%;
+  object-fit: cover; object-position: 65% 30%;
+  z-index: -1;
+}
+.scene-preview span {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 12% 7% 6%;
+  color: #fff;
+  background: linear-gradient(transparent, #03091abb);
+  font: 400 clamp(24px, 2.4vw, 36px)/1.2 STSong, SimSun, serif;
+}
+.scene-options { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 10px }
+.scene-options :is(button,label) {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 14px; min-height: 44px; padding: 0 10px; border-radius: 10px;
+}
+.scene-options button:is(:hover,[aria-pressed="true"]) {
+  background: var(--pi-bg3); color: var(--pi-accent);
+}
+.scene-options button[aria-pressed="true"] { box-shadow: inset 0 -2px var(--pi-accent) }
+@media (max-width: 740px) { .scene-picker { grid-template-columns: 1fr } }
+
+.desktop-rail { overflow-y: auto; scrollbar-width: thin }
+.desktop-rail > * { flex-shrink: 0 }
+:root[data-scene] { color-scheme: dark }
+:root[data-scene] body #pi-wallpaper { display: none }
+:root[data-scene] body :is(.col-canvas,.mobile-app-root) {
+  background: linear-gradient(color-mix(in srgb,var(--pi-bg) 87%,transparent) 0 100%),
+    var(--scene-art) 64% 28% / cover no-repeat, var(--pi-bg);
+}
+:root[data-scene] body :is(.col-sidebar,.mobile-tab-bar,.mobile-composer,.profile-sheet,.mobile-more-sheet) {
+  background: var(--pi-bg1);
+}
+:root[data-scene] .desktop-rail-item[aria-current=page] {
+  color: var(--pi-accent); background: var(--pi-bg3);
+}
+:root[data-scene] body .chat-workstart {
+  position: relative;
+  isolation: isolate;
+  background: linear-gradient(90deg, #061026ed, #0713259c 42%, transparent 76%),
+    var(--scene-art) 66% 22% / cover no-repeat, var(--pi-bg);
+}
+:root[data-scene] body .chat-workstart > .chat-reading-column {
+  margin-inline: 2% auto;
+  width: min(46%, 440px);
+  grid-template-columns: minmax(0,1fr);
+  gap: 20px;
+  background: transparent; box-shadow: none; border: 0;
+}
+:root[data-scene] .workstart-identity h1 {
+  font: 400 clamp(32px,4vw,56px)/1.3 STSong, SimSun, serif; color: var(--pi-text);
+}
+:root[data-scene] .workstart-command { background: color-mix(in srgb, var(--pi-bg1) 86%, transparent) }
+@container (max-width: 765px) {
+  :root[data-scene] body .chat-workstart > .chat-reading-column {
+    width: 100%; margin-inline: 0; padding-top: clamp(130px, 34vh, 330px);
+  }
+}
+@media (max-width: 850px) {
+  :root[data-scene] body .chat-workstart {
+    background: linear-gradient(transparent 8vh, var(--pi-bg) 42vh),
+      var(--scene-art) 72% top / auto 46vh no-repeat, var(--pi-bg);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-scene][data-scene-motion=system]:not([data-lite]) .chat-workstart::before {
+    content: ''; position: absolute; inset: 0; pointer-events: none; z-index: -1;
+    background: radial-gradient(ellipse at 24% 18%, color-mix(in srgb, var(--pi-accent) 14%,transparent), transparent 36%);
+    animation: yuanshu-tide 8s ease-in-out infinite alternate;
+  }
+}
+@keyframes yuanshu-tide { from { opacity: .16 } to { opacity: .86 } }

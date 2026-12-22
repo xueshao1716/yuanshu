@@ -538,10 +538,14 @@ export default function AppLayout() {
           </T.Root>
         ))}
         <DesktopMoreMenu items={RAIL_MORE.map(railItem)} route={route} nav={nav} />
-        <div className="mt-auto mb-2 flex flex-col gap-1.5">
+        <div className="mt-auto mb-2 flex flex-col gap-1.5 w-full">
           <ThemeSwitcher />
-          <button className="w-9 h-9 rounded-pi-md flex items-center justify-center text-pi-dim2 hover:text-pi-text hover:bg-pi-bg3 transition-colors" title="模型与通道" aria-label="模型与通道" onClick={() => nav('models')}><Settings2 className="w-[18px] h-[18px]" strokeWidth={1.8} /></button>
-          <button className="w-9 h-9 rounded-pi-md flex items-center justify-center text-pi-dim2 hover:text-pi-text hover:bg-pi-bg3 transition-colors" title="账号管理" aria-label="账号管理" onClick={() => setAccountsOpen(true)}><UserRound className="w-[18px] h-[18px]" strokeWidth={1.8} /></button>
+          <button className="desktop-rail-item rounded-pi-md flex items-center gap-2 text-pi-dim hover:bg-pi-bg3" aria-current={route === 'models' ? 'page' : undefined} title="模型与通道" onClick={() => nav('models')}>
+            <Settings2 size={18} /><span className="desktop-rail-label">模型管理</span>
+          </button>
+          <button className="desktop-rail-item rounded-pi-md flex items-center gap-2 text-pi-dim hover:bg-pi-bg3" title="账号管理与设备登录" onClick={() => setAccountsOpen(true)}>
+            <UserRound size={18} /><span className="desktop-rail-label">登录管理</span>
+          </button>
         </div>
       </nav>
 

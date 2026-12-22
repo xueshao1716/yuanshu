@@ -7,6 +7,8 @@ import 'virtual:uno.css'
 import './styles.css'
 // 质感层：必须排在 styles.css 之后，才能覆盖层级/字阶/边界（2026-10-19）
 import './premium.css'
+import './theme/scene.css'
+import { bootScene } from './theme/scene'
 import App from './App'
 import { bootTheme } from './theme/apply'
 import { startThemeAuto } from './theme/auto'
@@ -24,6 +26,7 @@ if (fonts) {
 // 省电显示：软件渲染（没显卡驱动）时关毛玻璃和常驻动画；必须在首次渲染前定，组件挂载时会读
 applyLiteMode()
 applyTypography()
+bootScene()
 bootTheme()
 // 自动深色（2026-11-17）：bootTheme 恢复出手动主题后再接管——顺序不能反，
 // 否则自动决策会被随后的 bootTheme 覆盖成手动主题

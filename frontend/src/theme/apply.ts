@@ -33,7 +33,12 @@ export function applyThemeVars(theme: string, accent: string) {
   const seed: ThemeSeed = (SEEDS as any)[theme] || (SEEDS as any).mist
   const c = accent || seed.accent
   const step = themeDensities()[theme]
-  const v = generateTheme({ ...seed, accent: c, ...(step > 0 ? { step } : {}) })
+  const scene = el.dataset.scene
+  const v = scene
+    ? generateTheme({ bg: scene === 'coast' ? '#0b1629' : '#211927', text: '#f5f6ff',
+        accent: scene === 'coast' ? '#a7daff' : '#ffc9a4', step: 0.042 })
+    : generateTheme({ ...seed, accent: c, ...(step > 0 ? { step } : {}) })
+  if (scene) delete el.dataset.theme
   for (const [k, val] of Object.entries(v)) el.style.setProperty(k, val as string)
   // 2026-11-06：浏览器也要"主题覆盖状态栏"。
   // 手机浏览器的地址栏/状态栏区域由 theme-color 决定；桌面 PWA 用它决定窗口标题栏颜色。

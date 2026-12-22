@@ -10,6 +10,7 @@ import { THEME_CATALOG } from '../theme/palettes'
 import { getAutoConfig, updateAutoConfig, autoState, themeDir, type AutoMode, type AutoConfig } from '../theme/auto'
 import { ThemeApi, ColorApi } from '../api'
 import PageHeader from '../components/PageHeader'
+import ScenePicker from '../theme/ScenePicker'
 import SectionHeader from '../components/SectionHeader'
 import { toast } from '../components/shell/Toast'
 import LiteModePanel from '../components/panels/LiteModePanel'
@@ -214,10 +215,11 @@ export default function Themes() {
       <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
         <PageHeader
           title="主题系统"
-          description="选择一套外观基底，再精调主色、层级密度、壁纸与字体排版；修改会即时应用，保存后同步到所有端。"
-          meta={<span className="text-[11px] text-pi-dim2">当前：{THEME_BY_ID[theme]?.name || theme}</span>}
+          description="先预览场景，点「应用」后切换。"
+          meta={<span className="text-[11px] text-pi-dim2">经典配色：{THEME_BY_ID[theme]?.name || theme}</span>}
         />
 
+        <ScenePicker />
         <section data-slot="theme-auto" className="mb-8">
           <SectionHeader title="自动深色" description="到点或跟随系统在浅色/深色之间切换。你手动挑的主题只覆盖当前这一档，条件一变就交回自动。" />
           <div className="panel !p-4 space-y-4">
