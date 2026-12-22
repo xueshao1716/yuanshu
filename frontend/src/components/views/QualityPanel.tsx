@@ -51,7 +51,7 @@ function IssueList({ issues }: { issues: QualityIssue[] }) {
 
 function summaryLine(r: QualityReport) {
   const s: any = r.summary || {}
-  if (r.kind === 'video') return `时长 ${s.durationSec != null ? Number(s.durationSec).toFixed(1) + 's' : '?'} · ${s.width || '?'}×${s.height || '?'} · 黑帧 ${s.blackCount ?? 0} · 重复/冻结 ${s.freezeCount ?? 0} · 静音 ${s.silenceCount ?? 0} · 字幕 ${s.subtitleCount || s.sidecarSubtitle || '无'}`
+  if (r.kind === 'video') return `时长 ${s.durationSec != null ? Number(s.durationSec).toFixed(1) + 's' : '?'} · ${s.width || '?'}×${s.height || '?'} · 黑帧 ${s.blackCount ?? 0} · 重复 ${s.repeatCount ?? 0} · 冻结 ${s.freezeCount ?? 0} · 静音 ${s.silenceCount ?? 0} · 字幕 ${s.subtitleCount || s.sidecarSubtitle || '无'}`
   if (r.kind === 'deck') return `共 ${r.pages ?? s.pages ?? '?'} 页 · 溢出 ${s.overflowCount ?? 0} 处 · 检测方式 ${s.detection === 'browser' ? 'Chromium 实测 1280×720' : '静态估算（浏览器不可用）'}`
   if (r.kind === 'image') return `${s.width || '?'}×${s.height || '?'}${s.sizeBytes ? ` · ${Math.round(Number(s.sizeBytes) / 1024)} KB` : ''}`
   return `文件类型 ${s.extension || '?'}`
