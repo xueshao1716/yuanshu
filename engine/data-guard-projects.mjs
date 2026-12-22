@@ -2,12 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const PROJECT_INDEX = '记忆/项目.json';
+// 只折叠 Windows 的比较键，清单和警告保留原路径。Linux 同名不同大小写必须分别收录。
+export const workspacePathKey = rel => process.platform === 'win32' ? rel.toLowerCase() : rel;
 // 仅扩展到项目逐项引用的工作文件，绝不递归收集这些目录。
 const PROJECT_ROOTS = new Set(['项目', '交付', 'workshop-out', '生成物', '工程', '素材', '作品']);
 
 export function permittedProjectFile(rel, skipDirs) {
   const parts = rel.split('/');
-  return rel.length <= 500 && parts.length > 1 && PROJECT_ROOTS.has(parts[0])
+  return rel.length <= 500 && parts.length > 1 && PROJECT_ROOTS.has(workspacePathKey(parts[0]))
     && parts.every(p => p && !p.startsWith('.') && !/[:\0]|[. ]$/.test(p) && !skipDirs.has(p.toLowerCase()));
 }
 
@@ -23,14 +25,16 @@ export function statWithoutLinks(base, rel) {
 }
 
 export function projectRefs(content) {
-  const paths = new Set();
+  const paths = new Map();
   if (content === undefined) return { paths, invalidIndex: false };
   try {
     const { projects } = JSON.parse(content.toString('utf8'));
     if (!Array.isArray(projects)) throw new Error();
     const add = raw => {
       if (typeof raw !== 'string' || !raw) throw new Error();
-      paths.add(raw.replace(/\\/g, '/'));
+      const rel = raw.replace(/\\/g, '/');
+      const key = workspacePathKey(rel);
+      if (!paths.has(key)) paths.set(key, rel);
     };
     for (const project of projects) {
       if (!project || typeof project !== 'object' || Array.isArray(project)) throw new Error();
@@ -51,14 +55,14 @@ export function readProjectIndex(ws, maxBytes) {
   let stat;
   try {
     stat = statWithoutLinks(ws, PROJECT_INDEX);
-    if (!stat?.isFile()) return { refs: { paths: new Set(), invalidIndex: true } };
+    if (!stat?.isFile()) return { refs: { paths: new Map(), invalidIndex: true } };
     const abs = path.join(ws, PROJECT_INDEX);
     const content = stat.size <= maxBytes ? fs.readFileSync(abs) : undefined;
     const refs = projectRefs(content);
     if (!content) refs.invalidIndex = true;
     return { refs, index: { abs, size: content?.length ?? stat.size, mtimeMs: stat.mtimeMs, content } };
   } catch (e) {
-    return { refs: { paths: new Set(), invalidIndex: !!stat || e.code !== 'ENOENT' } };
+    return { refs: { paths: new Map(), invalidIndex: !!stat || e.code !== 'ENOENT' } };
   }
 }
 
@@ -67,8 +71,8 @@ export function readProjectIndex(ws, maxBytes) {
 export function checkProjectRefs({ paths, invalidIndex }, written, warnings) {
   if (invalidIndex) warnings?.push('项目索引无法读取或格式错误，无法核对项目文件');
   let missing = 0;
-  for (const rel of paths) {
-    if (written.has(rel)) continue;
+  for (const [key, rel] of paths) {
+    if (written.has(key)) continue;
     missing++;
     warnings?.push('项目文件缺失、超限或不在允许范围：' + rel.slice(0, 500));
   }

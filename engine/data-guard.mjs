@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { PROJECT_INDEX, projectRefs, permittedProjectFile, statWithoutLinks, checkProjectRefs, readProjectIndex } from './data-guard-projects.mjs';
+import { PROJECT_INDEX, projectRefs, permittedProjectFile, statWithoutLinks, checkProjectRefs, readProjectIndex, workspacePathKey } from './data-guard-projects.mjs';
 
 export const BACKUP_CATEGORIES = Object.freeze([
   { key: 'projects', label: '项目' }, { key: 'memory', label: '记忆' }, { key: 'sessions', label: '会话' },
@@ -185,7 +185,7 @@ export function collectCandidates({ workspaceRoot, sessionsDir, agentDir, catego
   const add = (scope, rel, category, abs, size, mtimeMs) => {
     if (!category || (want && !want.has(category))) return;
     if (isForbiddenName(rel)) { forbiddenSkipped++; return; }
-    const key = `${scope}:${rel}`;
+    const key = `${scope}:${scope === 'workspace' ? workspacePathKey(rel) : rel}`;
     if (list.has(key)) return;
     list.set(key, { scope, rel, category, abs, size: Number(size) || 0, mtimeMs: Number(mtimeMs) || 0 });
   };
@@ -197,10 +197,6 @@ export function collectCandidates({ workspaceRoot, sessionsDir, agentDir, catego
   // 工作区：只扫白名单位置（不扫整个工作区，避免把缓存/构建/媒体/密钥卷进来）
   const { refs, index } = !want || want.has('projects') ? readProjectIndex(ws, MAX_FILE_BYTES) : { refs: projectRefs() };
   if (index) list.set('workspace:' + PROJECT_INDEX, { scope: 'workspace', rel: PROJECT_INDEX, category: 'projects', ...index });
-  for (const rel of refs.paths) {
-    if (isForbiddenName(rel)) { forbiddenSkipped++; continue; }
-    if (permittedProjectFile(rel, SKIP_DIRS)) addSingle('workspace', ws, rel, 'projects');
-  }
   for (const rel of WORKSPACE_PREF_FILES) addSingle('workspace', ws, rel, 'preferences');
   for (const rel of TASK_FILES) addSingle('workspace', ws, rel, 'tasks');
   addSingle('workspace', ws, '记忆.md', 'memory');
@@ -216,8 +212,14 @@ export function collectCandidates({ workspaceRoot, sessionsDir, agentDir, catego
   }
   for (const f of walkFiles(path.join(ws, '记忆'), { skipDirs: new Set([...SKIP_DIRS, '运行时']) })) {
     const rel = `记忆/${f.rel}`;
-    if (rel === PROJECT_INDEX) continue;
+    if (workspacePathKey(rel) === PROJECT_INDEX) continue;
     add('workspace', rel, categoryForWorkspace(rel), f.abs, f.size, f.mtimeMs);
+  }
+  // 已按原类别扫描到的文件优先保留磁盘大小写；只为未收录的项目引用补查白名单路径。
+  for (const [key, rel] of refs.paths) {
+    if (list.has('workspace:' + key)) continue;
+    if (isForbiddenName(rel)) { forbiddenSkipped++; continue; }
+    if (permittedProjectFile(rel, SKIP_DIRS)) addSingle('workspace', ws, rel, 'projects');
   }
   // 会话：只收 .jsonl；目录下的 token 等其他文件不收
   if (sessionsDir && fs.existsSync(sessionsDir)) {
@@ -352,7 +354,7 @@ export async function backupNow({
   for (const c of cands) {
     if (c.size > MAX_FILE_BYTES) { skippedLarge++; warnings.push(`文件超过单文件上限，已跳过：${c.scope}:${c.rel}`); continue; }
     let content;
-    if (c.scope === 'workspace' && refs.paths.has(c.rel) && c.rel !== PROJECT_INDEX) {
+    if (c.scope === 'workspace' && refs.paths.has(workspacePathKey(c.rel)) && c.rel !== PROJECT_INDEX) {
       // 收集与读取之间可能隔着许多大文件，重新核对链接及大小。失效引用统一在下方统计。
       try {
         const stat = statWithoutLinks(path.resolve(workspaceRoot || ''), c.rel);
@@ -374,7 +376,7 @@ export async function backupNow({
     bytesByCat[c.category] = (bytesByCat[c.category] || 0) + c.size;
     totalBytes += c.size;
   }
-  const projectFiles = checkProjectRefs(refs, new Set(entries.filter(e => e.scope === 'workspace').map(e => e.path)), warnings);
+  const projectFiles = checkProjectRefs(refs, new Set(entries.filter(e => e.scope === 'workspace').map(e => workspacePathKey(e.path))), warnings);
   const complete = !skippedLarge && !projectFiles.missing && !projectFiles.invalidIndex;
   const manifest = {
     projectFiles,
@@ -476,8 +478,8 @@ export async function restoreBackup({
       fs.writeFileSync(dest, plain, { flag: 'wx' });
     }
     if (e.scope === 'workspace') {
-      written.add(rel);
-      if (rel === PROJECT_INDEX) refs = projectRefs(plain);
+      written.add(workspacePathKey(rel));
+      if (workspacePathKey(rel) === PROJECT_INDEX) refs = projectRefs(plain);
     }
     verifiedHashes++;
     restoredFiles++; restoredBytes += plain.length;

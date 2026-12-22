@@ -45,6 +45,47 @@ test('按项目索引精确收集所有版本和素材，不扩大目录扫描�
   assert.equal((await backupNow(cfg)).backup.reusedObjects, 6);
 });
 
+test('Windows 项目扫描与多条大小写不同的版本、素材引用只收一次，可独占写入恢复', { skip: process.platform !== 'win32' }, async t => {
+  const { cfg, targets, write, asset, version, id } = fixture(t);
+  write('项目/Test.mp4'); version('项目/test.mp4'); asset('项目/TEST.mp4');
+  write('workshop-out/Clip.mp4'); version('WORKSHOP-OUT/clip.mp4'); asset('workshop-out/CLIP.mp4');
+  const result = await backupNow(cfg);
+  assert.equal((await runMigrationDrill(cfg)).ok, true);
+  assert.equal(result.ok, true);
+  assert.equal((await restoreBackup({ ...cfg, ...targets })).ok, true);
+  assert.equal(result.backup.categories.projects.count, 3);
+  assert.equal(result.backup.projectFiles.total, 2);
+  assert.equal(dataUsage(cfg).categories.find(c => c.key === 'projects').files, 3);
+  assert.deepEqual(fs.readdirSync(path.join(targets.targetWorkspace, '项目')), ['Test.mp4']);
+  assert.deepEqual(createProjectStore({ wsRoot: targets.targetWorkspace }).getProject(id).missingAssets, []);
+});
+
+test('Linux 上大小写不同的文件必须分别保留', { skip: process.platform !== 'linux' }, async t => {
+  const { cfg, targets, write, asset, version } = fixture(t);
+  write('项目/Test.mp4'); version('项目/Test.mp4');
+  write('项目/test.mp4'); asset('项目/test.mp4');
+  const result = await backupNow(cfg);
+  assert.equal(result.backup.projectFiles.total, 2);
+  assert.equal((await restoreBackup({ ...cfg, ...targets })).ok, true);
+  for (const rel of ['项目/Test.mp4', '项目/test.mp4']) assert.equal(fs.readFileSync(path.join(targets.targetWorkspace, rel), 'utf8'), rel);
+});
+
+test('由其他类别收录的引用可正常核对，不单独拓展项目白名单', async t => {
+  const { cfg, targets, write, asset } = fixture(t);
+  write('记忆/脚本.md');
+  asset(process.platform === 'win32' ? '记忆/脚本.MD' : '记忆/脚本.md');
+  const result = await backupNow(cfg);
+  assert.equal(result.ok, true);
+  assert.equal(result.backup.categories.memory.count, 1);
+  assert.equal(result.backup.categories.projects.count, 1);
+  assert.equal((await runMigrationDrill(cfg)).ok, true);
+  assert.equal((await restoreBackup({ ...cfg, ...targets })).projectFiles.missing, 0);
+  const partial = await backupNow({ ...cfg, categories: ['projects'] });
+  assert.equal(partial.ok, false);
+  assert.equal(partial.backup.projectFiles.missing, 1);
+  assert.equal(partial.backup.fileCount, 1);
+});
+
 test('缺失、禁止、未授权目录、目录链接都不可当作完整项目；排除项目类别时不误报', async t => {
   const { root, cfg, targets, write, asset, version } = fixture(t);
   version('交付/missing.mp4');
