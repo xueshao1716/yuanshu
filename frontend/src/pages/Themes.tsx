@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Check, ChevronDown, Code2, Download, RotateCcw, Trash2, Upload } from 'lucide-react'
 import { generateTheme, SEEDS } from '../theme/generate.mjs'
-import { applyTheme, applyThemeVars, currentTheme, themeDensities, persistDensity } from '../theme/apply'
+import { applyTheme, applyThemeVars, persistTheme, currentTheme, themeDensities, persistDensity } from '../theme/apply'
 import { currentScene, observeScene } from '../theme/scene'
 import { persistWallpaper, currentWallpaper } from '../theme/wallpaper.mjs'
 import { COLOR_CARDS, CARD_FAMILIES, colorCardGradient, colorCardOn, resolveColorCard } from '../theme/colorcards.mjs'
 import { persistColorCardShell } from '../theme/colorcard-shell.mjs'
 import FloatPill from '../components/FloatPill'
 import { THEME_CATALOG } from '../theme/palettes'
-import { getAutoConfig, updateAutoConfig, autoState, themeDir, type AutoMode, type AutoConfig } from '../theme/auto'
+import { getAutoConfig, updateAutoConfig, evaluateAuto, autoState, themeDir, type AutoMode, type AutoConfig } from '../theme/auto'
 import { ThemeApi, ColorApi } from '../api'
 import PageHeader from '../components/PageHeader'
 import ScenePicker from '../theme/ScenePicker'
@@ -138,7 +138,12 @@ export default function Themes() {
 
   // AppLayout owns remote hydration; this page only applies explicit edits.
   const selectTheme = (next: string) => { setTheme(next); applyTheme(next, accent) }
-  const selectAccent = (next: string) => { setAccent(next); applyTheme(theme, next) }
+  const selectAccent = (next: string) => {
+    setAccent(next)
+    // 只改主色；跟随系统的临时配色不能成为手动选择。
+    persistTheme(currentTheme().theme, next)
+    if (!evaluateAuto()) applyThemeVars(currentTheme().theme, next)
+  }
   useEffect(() => {
     const onExt = (e: Event) => {
       const detail = (e as CustomEvent).detail || {}

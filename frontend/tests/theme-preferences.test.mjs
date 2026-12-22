@@ -16,6 +16,13 @@ test('离开外观页只提交尚未同步的用户编辑，水合及手动同�
   assert.ok(sync.slice(sync.indexOf('const saveAll')).includes('pending.current = undefined'))
 })
 
+test('自动配色下改主色不更换手动主题或触发手动覆盖', () => {
+  const page = readFileSync(new URL('../src/pages/Themes.tsx', import.meta.url), 'utf8')
+  const edit = page.slice(page.indexOf('const selectAccent ='), page.indexOf('const onExt ='))
+  assert.ok(edit.includes('persistTheme(currentTheme().theme, next)'))
+  assert.ok(edit.includes('evaluateAuto()') && !edit.includes('applyTheme('))
+})
+
 function fixture() {
   const saved = new Map([['pi_theme', 'mist'], ['pi_theme_migrated_20260910', '1']])
   const exports = {}
