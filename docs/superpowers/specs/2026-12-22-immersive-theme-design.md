@@ -4,7 +4,7 @@
 
 ## 一次选择，按页面分配注意力
 
-保留经典界面，已有用户升级不换肤。新装默认「星海相遇 · 插画」，可改选真人。场景和画风是两个独立选项，不把四种组合硬编码成四套页面。场景负责光线、色彩和环境动态，画风只替换相应的角色及背景素材。可在主题与外观预览、应用、取消、退回经典；切换不能重载页面或丢失对话草稿、滚动位置和进行中的工作。
+保留经典界面，已明确选择模式的用户升级后沿用原选择。新装和未选模式的旧用户默认「星海相遇 · 插画」，可改选真人。场景和画风是两个独立选项，不把四种组合硬编码成四套页面。场景负责光线、色彩和环境动态，画风只替换相应的角色及背景素材。可在主题与外观预览、应用、取消、退回经典；切换不能重载页面或丢失对话草稿、滚动位置和进行中的工作。
 
 - 星海相遇：靛蓝、月光、海面，小语回望。轻微星光，低频流星。
 - 窗边晚读：蓝紫暮光、暖灯、翻开的书，小语低头读书。仅有柔和灯影，不叠流星。
@@ -40,7 +40,7 @@
 
 ## 偏好与资源
 
-沿用 engine/theme-prefs.mjs、/api/theme-prefs、useThemePreferences、theme/apply.ts 和 theme/auto.ts。新增可选 immersion 对象：mode 为 classic 或 scene，scene 为 coast 或 reading，style 为 photo 或 ink，motion 为 system 或 off。新装缺省 scene / coast / ink / system。已有旧主题文件未指定 immersion 时保留 classic。服务端按字段校验与合并；旧客户端只写配色时不得覆盖场景，未知值回退，不能把任意资源 URL 当场景。保留原 theme、accent、wallpaper、densities 和 auto。经典模式恢复原壁纸和自动深浅色；沉浸期间不让自动切换覆盖场景，也不删除自动配置。
+沿用 engine/theme-prefs.mjs、/api/theme-prefs、useThemePreferences、theme/apply.ts 和 theme/auto.ts。新增可选 immersion 对象：mode 为 classic 或 scene，scene 为 coast 或 reading，style 为 photo 或 ink，motion 为 system 或 off。新装缺省 scene / coast / ink / system。旧主题文件未指定 immersion 时也使用该缺省值，显式 classic 仍有效。字体和缩放两种模式共用。服务端按字段校验与合并；旧客户端只写配色时不得覆盖场景，未知值回退，不能把任意资源 URL 当场景。保留原 theme、accent、wallpaper、densities 和 auto。经典模式恢复原壁纸和自动深浅色；沉浸期间不让自动切换覆盖场景，也不删除自动配置。
 
 首屏先读本地缓存，打开或恢复前台时拉取服务端偏好；远端恢复不触发回写，未提交预览不广播。保存中禁止旧响应覆盖较新选择，失败明确显示仅本机生效并提供重试。跨端同步的是外观偏好，不同步悬浮权限、临时停止状态或当前草稿。
 

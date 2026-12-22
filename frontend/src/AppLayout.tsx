@@ -404,7 +404,7 @@ export default function AppLayout() {
   /* ── 页面容器（非 chat 路由共用）── */
   // min-w-0：flex 子项默认 min-width:auto，内部宽表格会把整页撑出横向滚动（M3 手机审计修复）
   const pageArea = (route !== 'chat') && (
-    <div key={route} className="flex-1 flex flex-col min-h-0 min-w-0 overflow-x-hidden page-enter">
+    <div key={route} data-workspace={route} className="flex-1 flex flex-col min-h-0 min-w-0 overflow-x-hidden page-enter">
       <Suspense fallback={<PageLoader />}>
         <PageErrorBoundary page={PAGE_BY_ROUTE[route]?.label || route}>
           <PageBody route={route} />
@@ -539,7 +539,7 @@ export default function AppLayout() {
         ))}
         <DesktopMoreMenu items={RAIL_MORE.map(railItem)} route={route} nav={nav} />
         <div className="mt-auto mb-2 flex flex-col gap-1.5 w-full">
-          <ThemeSwitcher />
+          <ThemeSwitcher onOpenTheme={() => nav('themes')} active={route === 'themes'} />
           <button className="desktop-rail-item rounded-pi-md flex items-center gap-2 text-pi-dim hover:bg-pi-bg3" aria-current={route === 'models' ? 'page' : undefined} title="模型与通道" onClick={() => nav('models')}>
             <Settings2 size={18} /><span className="desktop-rail-label">模型管理</span>
           </button>

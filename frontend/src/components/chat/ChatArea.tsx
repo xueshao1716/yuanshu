@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import BrandMark from '../BrandMark'
+import SceneGreeting from './SceneGreeting'
 import useSWR from 'swr'
 import { useApp } from '../../store'
 import { MessagesSquare, BrainCircuit, Wrench, FolderClosed, Plus, SquareTerminal, Command, ChevronDown, ChevronRight, PanelRight, ShieldAlert, Monitor, ImagePlus, Presentation, Clock4, Database, Download, FileText, Code2 } from 'lucide-react'
@@ -1297,6 +1298,7 @@ export default function ChatArea({ compactHeader, rightPanel, onRightPanel, onVo
     <div className="chat-welcome chat-workstart">
       <div className="chat-reading-column">
         <div className="workstart-hero">
+          <SceneGreeting />
           <div className="workstart-identity">
             <span className="workstart-mark"><BrandMark size={48} /></span>
             <h1>元枢</h1>
