@@ -19,8 +19,13 @@ test('fresh install gets coast illustration; a saved classic theme stays classic
   assert.equal(loadThemePrefs().auto.mode,'system')
   saveThemePrefs({immersion:{mode:'classic'}})
   assert.equal(loadThemePrefs().immersion.mode,'classic')
-  writeFileSync(join(dir,'prefs.json'),JSON.stringify({theme:'wood',wallpaper:'existing'}))
-  assert.equal(loadThemePrefs().immersion.mode,'classic')
+  const legacy = {theme:'wood',accent:'#abcd00',wallpaper:'existing',densities:{wood:0.06},auto:{mode:'time'}}
+  writeFileSync(join(dir,'prefs.json'),JSON.stringify(legacy))
+  assert.deepEqual(loadThemePrefs().immersion,initial)
+  assert.deepEqual(JSON.parse(readFileSync(join(dir,'prefs.json'),'utf8')),legacy)
+  const classic = saveThemePrefs({immersion:{mode:'classic'}})
+  assert.deepEqual(classic,{...legacy,auto:classic.auto,immersion:{...initial,mode:'classic'}})
+  assert.equal(classic.auto.mode,'time')
  } finally {rmSync(dir,{recursive:true,force:true})}
 })
 test('failed scene persistence cannot be reported as synchronized', () => {
@@ -47,4 +52,24 @@ test('scene picker, boot and remote hydration use the same scene setting',()=>{
  assert.ok(src('pages/Themes.tsx').includes('<ScenePicker'))
  assert.ok(src('main.tsx').includes('bootScene()'))
  assert.ok(src('hooks/useThemePreferences.ts').includes('restoreScene('))
+})
+test('theme settings never repaint the root or autosave on hydration', () => {
+ const page = src('pages/Themes.tsx')
+ assert.ok(!page.includes('document.documentElement'))
+ assert.ok(!page.includes('firstSync'))
+ assert.ok(page.includes("addEventListener('pi-theme-prefs-restored', cancelPending)"))
+ assert.ok(page.includes('applyThemeVars('))
+ assert.ok(!src('theme/scene.ts').includes("getItem('pi_theme')"))
+})
+test('only classic mode exposes palette, wallpaper, automatic and CSS controls', () => {
+ const page = src('pages/Themes.tsx')
+ assert.ok(page.includes('useSyncExternalStore(observeScene, currentScene)'))
+ for (const slot of ['theme-auto','theme-gallery','theme-workbench']) {
+   assert.ok(page.split('\n').some(line => line.includes('{classic && <section') && line.includes('data-slot="'+slot+'"')),slot)
+ }
+ assert.ok(page.includes('{classic && <details'))
+ assert.ok(page.includes('{classic && <button type="button" aria-pressed={isWall}'))
+ for (const slot of ['theme-typography','theme-lite','color-card-studio']) {
+   assert.ok(page.split('\n').some(line => line.trim().startsWith('<section data-slot="'+slot+'"')),slot)
+ }
 })

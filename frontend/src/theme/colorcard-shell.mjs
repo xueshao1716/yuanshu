@@ -15,7 +15,7 @@ export function applyColorCardShell(cardId) {
   if (typeof document === 'undefined') return
   const el = document.documentElement
   for (const key of KEYS) el.style.removeProperty(key)
-  const card = resolveColorCard(cardId)
+  const card = el.dataset.scene ? null : resolveColorCard(cardId)
   if (!card) {
     document.body.classList.remove('has-color-card')
     delete el.dataset.colorCard

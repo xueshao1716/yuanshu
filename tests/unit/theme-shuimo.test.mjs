@@ -33,8 +33,7 @@ test("主题收成 5 个：目录只剩 液态玻璃/晨雾/水墨/曜石/舰桥
   }
   assert.ok(/resolveThemeId\(/.test(apply), "apply 读写主题前要先迁移旧 id");
   assert.ok(themes.includes("THEME_CATALOG"), "主题页必须读统一目录");
-  // 2026-11-06：ThemeSwitcher 已移入 components/shell/，相对上一层
-  assert.ok(switcher.includes("import { applyTheme, currentTheme } from '../../theme/apply'"), "ThemeSwitcher 必须走 apply 同源，避免 data-theme 列表分叉");
+  assert.ok(!switcher.includes("applyTheme") && switcher.includes('aria-label="切换主题"'), "侧栏只负责导航，不得直接覆写主题");
 });
 
 test("舰桥：科幻主题进目录/种子/apply，有 HUD 特化且不破坏弹层定位", () => {

@@ -9,7 +9,7 @@ export function wallpaperCssImage(value) {
 
 export function applyWallpaper(value) {
   if (typeof document === "undefined") return;
-  const img = wallpaperCssImage(value);
+  const img = document.documentElement.dataset.scene ? "" : wallpaperCssImage(value);
   const wp = document.getElementById("pi-wallpaper");
   if (wp) {
     if (img) {

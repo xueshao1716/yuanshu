@@ -1,6 +1,8 @@
 import { ThemeApi } from '../api'
 import { bootTheme } from './apply'
 import { evaluateAuto } from './auto'
+import { applyWallpaper, currentWallpaper } from './wallpaper.mjs'
+import { applyColorCardShell, currentColorCardShell } from './colorcard-shell.mjs'
 
 export type Scene = {
   mode: 'scene' | 'classic'
@@ -60,13 +62,14 @@ export function bootScene() {
   try {
     const saved = localStorage.getItem(cacheKey)
     if (saved) return display(normalize(JSON.parse(saved)))
-    const legacy = localStorage.getItem('pi_theme') || localStorage.getItem('pi_wallpaper')
-    display(legacy ? { ...initial, mode: 'classic' } : initial)
+    display(initial)
   } catch { display(initial) }
   try { localStorage.setItem(cacheKey, JSON.stringify(current)) } catch {}
 }
 function update(s: Scene) {
   display(s)
+  applyWallpaper(currentWallpaper())
+  applyColorCardShell(currentColorCardShell())
   try { localStorage.setItem(cacheKey, JSON.stringify(s)) } catch {}
   if (!evaluateAuto()) bootTheme()
   window.dispatchEvent(new Event(key))

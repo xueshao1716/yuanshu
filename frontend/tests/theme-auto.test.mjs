@@ -37,27 +37,52 @@ function load() {
     dispatchEvent: e => { for (const fn of listeners.get(e.type) || []) fn(e) },
   }
   const fire = (type, detail) => window.dispatchEvent({ type, detail })
+  const dataset = {}
   vm.runInNewContext(code, {
     module: { exports: exported },
     exports: exported,
     localStorage,
     window,
-    document: { documentElement: { dataset: {}, style: { setProperty: noop } } },
+    document: { documentElement: { dataset, style: { setProperty: noop } } },
     setInterval: () => 0,
     clearInterval: noop,
     CustomEvent: class {},
     require: name => stubs[name],
   })
-  return { t: exported, saved, applied, fire }
+  return { t: exported, saved, applied, fire, dataset }
 }
 
 const at = (h, m = 0) => new Date(2026, 10, 17, h, m, 0)
+
+test('场景暂停自动深色，返回经典立即按当前时段接管；同配置水合也要重新应用', () => {
+  const { t, dataset, applied, fire } = load()
+  dataset.scene = 'reading'
+  t.setAutoClock(() => at(22))
+  t.updateAutoConfig({ mode: 'time' }, false)
+  t.startThemeAuto()
+  assert.equal(t.evaluateAuto(at(12)), null)
+  assert.deepEqual(applied, [])
+  delete dataset.scene
+  assert.equal(t.evaluateAuto().theme, 'obsidian')
+  applied.length = 0
+  fire('pi-theme-prefs-restored', { auto: t.getAutoConfig() })
+  assert.equal(applied.at(-1)?.theme, 'obsidian')
+})
 
 test('normalizeAuto 把垃圾配置收回默认值', () => {
   const { t } = load()
   assert.deepEqual({ ...t.normalizeAuto({ mode: 'nonsense', from: '25:99', to: 'ab' }) }, {
     mode: 'off', light: 'mist', dark: 'obsidian', from: '19:00', to: '07:00',
   })
+})
+
+test('经典模式关闭自动切换时立即恢复手动配色', () => {
+  const { t, applied } = load()
+  t.setAutoClock(() => at(22))
+  t.updateAutoConfig({ mode: 'time' }, false)
+  assert.equal(applied.at(-1).theme, 'obsidian')
+  t.updateAutoConfig({ mode: 'off' }, false)
+  assert.equal(applied.at(-1).theme, 'mist')
 })
 
 test('inDarkWindow 处理跨午夜与 from===to', () => {

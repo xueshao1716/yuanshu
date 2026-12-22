@@ -92,6 +92,7 @@ export type AutoState = { mode: AutoMode; dir: AutoDir; theme: string; overridde
 
 // 应用一次自动决策；off 模式返回 null（表示不该接管）
 export function evaluateAuto(now = _now()): AutoState | null {
+  if (document.documentElement.dataset.scene) return null
   const cfg = getAutoConfig()
   if (cfg.mode === 'off') { writeOverride(null); return null }
   const natural = naturalDir(cfg, now)
@@ -123,7 +124,13 @@ export function updateAutoConfig(patch: Partial<AutoConfig>, sync = true): AutoC
   writeAuto(next)
   writeOverride(null)
   if (sync) ThemeApi.saveAuto(next).catch(() => {})
-  evaluateAuto()
+  if (next.mode === 'off' && !document.documentElement.dataset.scene) {
+    const manual = currentTheme()
+    applyThemeVars(manual.theme, manual.accent)
+    window.dispatchEvent(new CustomEvent('pi-theme-changed', { detail: manual }))
+  } else {
+    evaluateAuto()
+  }
   try { window.dispatchEvent(new CustomEvent('pi-theme-auto-changed', { detail: next })) } catch {}
   return next
 }
@@ -164,15 +171,15 @@ export function startThemeAuto() {
   // 服务端水合到别的端的配置 → 跟随
   window.addEventListener('pi-theme-prefs-restored', (e: Event) => {
     const a = (e as CustomEvent).detail?.auto
-    if (!a) return
-    const next = normalizeAuto(a)
     const cur = getAutoConfig()
+    const next = a ? normalizeAuto(a) : cur
     if (JSON.stringify(next) !== JSON.stringify(cur)) {
       writeAuto(next)
       writeOverride(null)
-      evaluateAuto()
       try { window.dispatchEvent(new CustomEvent('pi-theme-auto-changed', { detail: next })) } catch {}
     }
+    // 水合先恢复了手动主题，即使自动配置相同也需要重新接管。
+    evaluateAuto()
   })
 }
 

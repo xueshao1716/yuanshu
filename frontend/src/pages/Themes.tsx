@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Check, ChevronDown, Code2, Download, RotateCcw, Trash2, Upload } from 'lucide-react'
 import { generateTheme, SEEDS } from '../theme/generate.mjs'
-import { applyTheme, currentTheme, themeDensities, persistDensity } from '../theme/apply'
+import { applyTheme, applyThemeVars, currentTheme, themeDensities, persistDensity } from '../theme/apply'
+import { currentScene, observeScene } from '../theme/scene'
 import { persistWallpaper, currentWallpaper } from '../theme/wallpaper.mjs'
 import { COLOR_CARDS, CARD_FAMILIES, colorCardGradient, colorCardOn, resolveColorCard } from '../theme/colorcards.mjs'
 import { persistColorCardShell } from '../theme/colorcard-shell.mjs'
@@ -82,14 +83,14 @@ function ThemeCard({ id, active, onApply }: { id: string; active: boolean; onApp
 }
 
 export default function Themes() {
+  const classic = useSyncExternalStore(observeScene, currentScene).mode === 'classic'
   const init = useRef(currentTheme())
-  const [theme, setTheme] = useState(init.current.theme)
+  const [theme, setTheme] = useState(() => autoState()?.theme ?? init.current.theme)
   const [accent, setAccent] = useState(init.current.accent)
   // 密度按主题分别记，存服务端；没调过的主题用种子默认值
   const [densities, setDensities] = useState<Record<string, number>>(() => themeDensities())
   const density = densities[theme] || ((SEEDS as any)[theme]?.step) || 0.043
-  const setDensity = (step: number) => setDensities(persistDensity(theme, step))
-  const [wallpaper, setWallpaper] = useState(() => currentWallpaper())
+  const [wallpaper, showWallpaper] = useState(() => currentWallpaper())
   // 全局创作配色卡：服务端一份，所有出图/出片入口共用（项目要单独覆盖在项目里指定）
   const [colorCardId, setColorCardId] = useState('')
   // 两套卡（高级灰 / 高饱和）用切换而不是一次全铺：18 组平铺会把这一栏拉得很长，排版也乱
@@ -128,7 +129,7 @@ export default function Themes() {
       setColorCardId(next)
       // 壳层（左栏/右栏/面板头）跟着换色纱：不这么做，"全局"就只有出图变了
       persistColorCardShell(next)
-      toast(next ? `创作配色已保存：左栏/右栏与所有出图/出片都按「${resolveColorCard(next)?.name || next}」走` : '已取消创作配色，左右栏与出图回到主题默认', 'ok')
+      toast(next ? `创作配色已保存：${resolveColorCard(next)?.name || next}` : '已取消创作配色', 'ok')
     } catch {
       setColorCardId(prev)
       toast('配色保存失败', 'error')
@@ -143,41 +144,55 @@ export default function Themes() {
       const detail = (e as CustomEvent).detail || {}
       if (detail.theme) setTheme(detail.theme)
       if (typeof detail.accent === 'string') setAccent(detail.accent)
-      setDensities(themeDensities()) // 别的端同步过来的密度
+      setDensities(themeDensities())
+      showWallpaper(currentWallpaper())
     }
     window.addEventListener('pi-theme-changed', onExt)
     return () => window.removeEventListener('pi-theme-changed', onExt)
   }, [])
 
-  useEffect(() => {
-    const vars = seedVars(theme, accent, density)
-    const el = document.documentElement as any
-    for (const [k, v] of Object.entries(vars)) el.style.setProperty(k, v)
-  }, [theme, accent, density])
-
-  useEffect(() => {
-    const saved = persistWallpaper(wallpaper)
-    if (!saved.ok && wallpaper.startsWith('data:')) toast('图片太大，浏览器存不下。请改用较小的图或填 URL。', 'error')
-  }, [wallpaper])
-
-  // 主题/主色一点就同步（applyTheme 里存）；壁纸和密度以前要手动点保存，忘了点就丢——改成停手 0.8 秒自动同步
+  // 只有用户编辑才排队同步。挂载、水合、自动明暗切换只读，不把运行时主题写成手动偏好。
   const [syncState, setSyncState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
-  const firstSync = useRef(true)
+  const pending = useRef<number | undefined>(undefined)
   useEffect(() => {
-    if (firstSync.current) { firstSync.current = false; return }
-    setSyncState('saving')
-    const t = setTimeout(() => {
-      ThemeApi.save(theme, accent, wallpaper, densities).then(() => setSyncState('saved'), () => setSyncState('error'))
-    }, 800)
-    return () => clearTimeout(t)
-  }, [wallpaper, densities]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const saveAll = async () => {
+    const cancelPending = () => {
+      window.clearTimeout(pending.current)
+      setSyncState('idle')
+    }
+    window.addEventListener('pi-theme-prefs-restored', cancelPending)
+    return () => {
+      window.removeEventListener('pi-theme-prefs-restored', cancelPending)
+      window.clearTimeout(pending.current)
+    }
+  }, [])
+  const saveAll = async (notify = true) => {
+    window.clearTimeout(pending.current)
+    const { theme, accent } = currentTheme()
+    const wallpaper = currentWallpaper(), densities = themeDensities()
     try {
       await ThemeApi.save(theme, accent, wallpaper, densities)
       setSyncState('saved')
-      toast('已同步到所有端', 'ok')
-    } catch { setSyncState('error'); toast('同步失败', 'error') }
+      if (notify) toast('已同步到所有端', 'ok')
+    } catch { setSyncState('error'); if (notify) toast('同步失败', 'error') }
+  }
+  const queueSync = () => {
+    setSyncState('saving')
+    window.clearTimeout(pending.current)
+    pending.current = window.setTimeout(() => void saveAll(false), 800)
+  }
+  const setDensity = (step: number) => {
+    setDensities(persistDensity(theme, step))
+    applyThemeVars(theme, currentTheme().accent)
+    queueSync()
+  }
+  const setWallpaper = (value: string) => {
+    if (currentScene().mode !== 'classic') return
+    if (!persistWallpaper(value).ok) {
+      toast('无法保存壁纸，请改用较小的图或填 URL。', 'error')
+      return
+    }
+    showWallpaper(value)
+    queueSync()
   }
 
   const handleReset = () => {
@@ -216,11 +231,11 @@ export default function Themes() {
         <PageHeader
           title="主题系统"
           description="先预览场景，点「应用」后切换。"
-          meta={<span className="text-[11px] text-pi-dim2">经典配色：{THEME_BY_ID[theme]?.name || theme}</span>}
+          meta={classic && <span className="text-[11px] text-pi-dim2">经典配色：{THEME_BY_ID[theme]?.name || theme}</span>}
         />
 
         <ScenePicker />
-        <section data-slot="theme-auto" className="mb-8">
+        {classic && <section data-slot="theme-auto" className="mb-8">
           <SectionHeader title="自动深色" description="到点或跟随系统在浅色/深色之间切换。你手动挑的主题只覆盖当前这一档，条件一变就交回自动。" />
           <div className="panel !p-4 space-y-4">
             <div className="flex flex-wrap gap-2">
@@ -268,7 +283,7 @@ export default function Themes() {
             )}
 
             <div className="text-[11px]" style={{ color: 'var(--pi-dim2)' }}>
-              {!autoActive && '自动已关闭：工作台只用上方主题画廊里手选的那套。'}
+              {!autoActive && '自动已关闭：工作台只用下方主题画廊里手选的那套。'}
               {autoActive && !autoNow!.overridden && (
                 <>当前应由自动接管为<b className="mx-1" style={{ color: 'var(--pi-text)' }}>{autoNow!.dir === 'dark' ? '深色' : '浅色'}</b>
                   （{autoNow!.mode === 'time' ? `${autoCfg.from}–${autoCfg.to}` : '跟随系统'}），主题「{THEME_BY_ID[autoNow!.theme]?.name || autoNow!.theme}」。</>
@@ -278,7 +293,7 @@ export default function Themes() {
               )}
             </div>
           </div>
-        </section>
+        </section>}
 
         <section data-slot="theme-typography" className="mb-8">
           <SectionHeader title="字体排版" description="调字号、字间距和行高，拖动即时生效。" />
@@ -294,7 +309,7 @@ export default function Themes() {
           </div>
         </section>
 
-        <section data-slot="theme-gallery" className="mb-8">
+        {classic && <section data-slot="theme-gallery" className="mb-8">
           <SectionHeader title="主题画廊" description="选择基底会立即应用；每套主题的层级密度各自记住。" />
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {ids.map(id => (
@@ -306,9 +321,9 @@ export default function Themes() {
               />
             ))}
           </div>
-        </section>
+        </section>}
 
-        <section data-slot="theme-workbench" className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.05fr)_minmax(320px,0.95fr)] gap-5 items-start mb-8">
+        {classic && <section data-slot="theme-workbench" className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.05fr)_minmax(320px,0.95fr)] gap-5 items-start mb-8">
           <div>
             <SectionHeader title="实时预览" description="预览使用当前主题变量，精调结果会同步反映在整个工作台。" />
             <div className="rounded-pi-lg border border-pi-border overflow-hidden lg:sticky lg:top-6">
@@ -440,19 +455,19 @@ export default function Themes() {
                 <button type="button" onClick={handleReset} className="btn-ghost text-xs px-3 py-1.5 inline-flex items-center gap-1.5">
                   <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />重置
                 </button>
-                <button type="button" onClick={saveAll} className="btn-primary text-xs px-3.5 py-1.5 inline-flex items-center gap-1.5">
+                <button type="button" onClick={() => void saveAll()} className="btn-primary text-xs px-3.5 py-1.5 inline-flex items-center gap-1.5">
                   <Check className="w-3.5 h-3.5" aria-hidden="true" />立即同步
                 </button>
               </div>
             </div>
           </div>
-        </section>
+        </section>}
 
         {/* 创作配色卡单独一块（2026-11-17）：它是「全局出图色调」，点一下就存，和上面的主题精调不是一回事；
             以前挤在精调里、同一组卡还列两遍（药丸一遍、壁纸网格一遍），整栏拉得老长。
             现在每张卡只出现一次，卡上直接给「套成壁纸 / 取主色」。 */}
         <section data-slot="color-card-studio" className="mb-8">
-          <SectionHeader title="创作配色卡" description="全局生效：选中后所有出图/出片（绘画、视频、连续创作）都按它写「色调」，左右栏也带上这套色纱。点一下即保存。" />
+          <SectionHeader title="创作配色卡" description="选择绘画、视频和连续创作的默认色调，点一下即保存。" />
           <div className="panel !p-4">
             <div className="flex flex-wrap items-center gap-2 mb-1.5">
               <div role="group" aria-label="配色卡系列" className="inline-flex p-0.5 rounded-pi-md bg-pi-bg3">
@@ -504,8 +519,8 @@ export default function Themes() {
                       <span className="w-4 h-4 rounded-pi-sm border border-pi-border-soft flex-shrink-0" style={{ background: gradient }} title={`${card.top} → ${card.bottom}`} aria-hidden="true" />
                       <span className="text-[11px] text-pi-dim2 font-mono truncate">{card.bottom}</span>
                       <span className="flex-1" />
-                      <button type="button" aria-pressed={isWall} onClick={() => setWallpaper(isWall ? '' : gradient)} aria-label={`${isWall ? '取消' : ''}把 ${card.name} 套成壁纸`} className={action(isWall)}>套成壁纸</button>
-                      <button type="button" aria-pressed={isAccent} onClick={() => selectAccent(isAccent ? '' : card.top)} aria-label={`${isAccent ? '取消' : ''}用 ${card.name} 的深端 ${card.top} 作主色`} className={action(isAccent)}>取主色</button>
+                      {classic && <button type="button" aria-pressed={isWall} onClick={() => setWallpaper(isWall ? '' : gradient)} aria-label={`${isWall ? '取消' : ''}把 ${card.name} 套成壁纸`} className={action(isWall)}>套成壁纸</button>}
+                      {classic && <button type="button" aria-pressed={isAccent} onClick={() => selectAccent(isAccent ? '' : card.top)} aria-label={`${isAccent ? '取消' : ''}用 ${card.name} 的深端 ${card.top} 作主色`} className={action(isAccent)}>取主色</button>}
                     </div>
                   </div>
                 )
@@ -514,7 +529,7 @@ export default function Themes() {
           </div>
         </section>
 
-        <details className="panel !p-0 overflow-hidden mb-4">
+        {classic && <details className="panel !p-0 overflow-hidden mb-4">
           <summary className="px-4 py-3 cursor-pointer select-none flex items-center justify-between gap-3">
             <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-pi-text">
               <Code2 className="w-4 h-4 text-pi-accent" aria-hidden="true" />开发者选项
@@ -559,7 +574,7 @@ export default function Themes() {
               <Download className="w-3.5 h-3.5" aria-hidden="true" />导出 CSS
             </button>
           </div>
-        </details>
+        </details>}
       </div>
     </div>
   )

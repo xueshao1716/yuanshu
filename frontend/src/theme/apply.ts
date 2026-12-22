@@ -3,9 +3,9 @@ import { ThemeApi } from '../api'
 import { persistWallpaper } from './wallpaper.mjs'
 import { syncNativeTheme } from './native-sync'
 
-// ── 主题应用单一真源（08-29 从 ThemeSwitcher 抽出，ThemesPage/ThemeSwitcher 共用）──
+// ── 主题应用单一真源：手选、自动模式与场景切换共用 ──
 // 流程：seed(+accent 覆盖) → generateTheme 派生全量变量 → 写 CSS 变量 + data-theme + localStorage
-// 广播 pi-theme-changed 事件 → 常驻 ThemeSwitcher 同步 state（避免双组件状态漂移）
+// 广播 pi-theme-changed 事件 → 主题页同步当前配色
 
 export type ThemeSeed = { bg: string; text: string; accent: string; step: number; light?: boolean; overrides?: Record<string, string> }
 
@@ -27,7 +27,7 @@ export function persistDensity(theme: string, step: number): Record<string, numb
 export function applyThemeVars(theme: string, accent: string) {
   theme = resolveThemeId(theme)
   const el = document.documentElement as any
-  if (['mist', 'shuimo', 'liquid-glass', 'bridge', 'obsidian'].includes(theme)) el.dataset.theme = theme
+  if (!el.dataset.scene && ['mist', 'shuimo', 'liquid-glass', 'bridge', 'obsidian'].includes(theme)) el.dataset.theme = theme
   else delete el.dataset.theme
 
   const seed: ThemeSeed = (SEEDS as any)[theme] || (SEEDS as any).mist
@@ -38,7 +38,6 @@ export function applyThemeVars(theme: string, accent: string) {
     ? generateTheme({ bg: scene === 'coast' ? '#0b1629' : '#211927', text: '#f5f6ff',
         accent: scene === 'coast' ? '#a7daff' : '#ffc9a4', step: 0.042 })
     : generateTheme({ ...seed, accent: c, ...(step > 0 ? { step } : {}) })
-  if (scene) delete el.dataset.theme
   for (const [k, val] of Object.entries(v)) el.style.setProperty(k, val as string)
   // 2026-11-06：浏览器也要"主题覆盖状态栏"。
   // 手机浏览器的地址栏/状态栏区域由 theme-color 决定；桌面 PWA 用它决定窗口标题栏颜色。
@@ -77,7 +76,7 @@ export function applyTheme(theme: string, accent: string) {
 }
 
 export function restoreThemePreferences(preferences: { theme?: string; accent?: string; wallpaper?: string; densities?: Record<string, number>; auto?: unknown }) {
-  // 2026-11-17：服务端可能还存着已合并的旧主题（牛皮纸/墨黑…），换成新的并回写一次
+  // 水合只在本地映射旧主题名；读请求返回时不能把旧快照写回服务端。
   const stored = preferences.theme || currentTheme().theme
   const theme = resolveThemeId(stored)
   const accent = typeof preferences.accent === 'string' ? preferences.accent : currentTheme().accent
@@ -91,7 +90,6 @@ export function restoreThemePreferences(preferences: { theme?: string; accent?: 
   } catch {}
   // An explicit empty wallpaper clears a choice made on another client.
   if (typeof preferences.wallpaper === 'string') persistWallpaper(preferences.wallpaper)
-  if (stored !== theme) ThemeApi.save(theme, accent).catch(() => {})
   window.dispatchEvent(new CustomEvent('pi-theme-changed', { detail: { theme, accent } }))
   // 2026-11-17 自动深色：配置跨端同步（本端改了，另一端启动/水合时跟上）
   try { window.dispatchEvent(new CustomEvent('pi-theme-prefs-restored', { detail: { auto: preferences.auto } })) } catch {}

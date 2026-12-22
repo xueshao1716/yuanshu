@@ -48,7 +48,7 @@ export function loadThemePrefs() {
     if (_file && fs.existsSync(_file)) {
       const o = JSON.parse(fs.readFileSync(_file, "utf8"))
       const auto = cleanAuto(o.auto)
-      const immersion = cleanScene(o.immersion ?? { mode: "classic" })
+      const immersion = cleanScene(o.immersion)
       return { theme: String(o.theme || "mist"), accent: String(o.accent || ""), wallpaper: String(o.wallpaper || ""), densities: cleanDensities(o.densities), immersion, ...(auto ? { auto } : {}) }
     }
   } catch {}

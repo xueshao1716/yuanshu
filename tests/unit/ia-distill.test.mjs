@@ -71,12 +71,13 @@ test('工作台突出最近会话，快捷入口与已有导航去重，空交�
   assert.ok(board.includes('去创作'), '空交付必须指向创作')
 })
 
-test('主题切换器与主题页共用 THEME_CATALOG，不再各写一套', () => {
+test('侧栏直达主题页，主题页使用统一 THEME_CATALOG', () => {
   const palettes = read('theme', 'palettes.ts')
   const switcher = read('components', 'shell', 'ThemeSwitcher.tsx')
   const themes = read('pages', 'Themes.tsx')
   assert.ok(palettes.includes('export const THEME_CATALOG'), '色板必须导出 THEME_CATALOG')
-  assert.ok(switcher.includes('THEME_CATALOG'), '切换器必须读目录')
+  assert.ok(switcher.includes('主题外观') && switcher.includes('onClick={onOpenTheme}'))
+  assert.ok(!switcher.includes('THEME_CATALOG'), '侧栏不得重复陈列配色目录')
   assert.ok(themes.includes('THEME_CATALOG'), '主题页必须读目录')
   assert.ok(!themes.includes('const THEME_META'), '主题页不得再手写一份 META')
   // 2026-11-17：褐纱/苔原/远岚已并入曜石（主题收成 5 个）
