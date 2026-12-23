@@ -17,9 +17,9 @@
   position: relative; gap: 9px; min-width: 42px; min-height: 44px; font-size: 14px;
   color: inherit; justify-content: center; border-radius: 10px;
 }
-.ys-mast .ys-wordmark { gap: 12px; font: 600 23px/1.2 STSong,SimSun,serif; letter-spacing: .16em }
+.ys-mast .ys-wordmark { gap: 10px; font: 400 1.5rem/1.2 KaiTi, "Kaiti SC", STKaiti, "LXGW WenKai", var(--pi-font-sans); letter-spacing: .03em }
 .ys-mast nav { gap: clamp(12px,2.6vw,54px) }
-.ys-mast nav button { font-size: 15px; letter-spacing: .06em; opacity: .82 }
+.ys-mast nav button { font-size: 15px; opacity: .82 }
 .ys-mast button:hover, .ys-mast button[aria-current=page] { opacity: 1; color: var(--pi-accent) }
 .ys-mast[data-cover] button:is(:hover,[aria-current=page]) { color: var(--ys-gold) }
 .ys-mast nav button[aria-current=page]::after {

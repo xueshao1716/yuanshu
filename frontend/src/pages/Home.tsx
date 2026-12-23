@@ -78,7 +78,7 @@ export default function Home({ draft, pending, nav, launchRef }: {
     {scene.mode === 'scene' && <div className="ys-sky"><img src={sceneArt(scene)} alt="" fetchPriority="high" /></div>}
     <div className="ys-intro">
       <div className="ys-date"><Glyph size={18}/>{date.format(now)}<i/><time>{clock.format(now)}</time></div>
-      <h1>{greeting}<span>。</span></h1>
+      <h1>{greeting}。</h1>
       <p>{question}</p>
       <form onSubmit={e => { e.preventDefault(); void submit() }}>
         {file && <button className="ys-file" type="button" disabled={busy} onClick={() => changeFile()} aria-label="移除附件"><X size={15}/>{file.name}</button>}

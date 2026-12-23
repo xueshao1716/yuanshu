@@ -3,6 +3,24 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 const src = file => readFileSync(new URL('../../frontend/src/' + file, import.meta.url), 'utf8')
 
+test('沉浸模式字标独用楷体，首页和工作区标题跟随系统正文栈', () => {
+  const mast = src('theme/studio.css').split('\n')
+  const wordmark = mast.find(line => line.startsWith('.ys-mast .ys-wordmark {'))
+  assert.ok(wordmark.includes('KaiTi') && wordmark.includes('var(--pi-font-sans)'))
+  assert.ok(src('theme/scene.css').includes('--scene-display: var(--pi-font-sans)'))
+  assert.ok(src('theme/landing.css').includes('var(--pi-font-sans)'))
+  assert.ok(src('theme/apply.ts').includes("'--pi-font-display': 'var(--pi-font-sans)'"))
+})
+
+test('问候标点随正文，日期和导航不额外拉开字距', () => {
+  const home = src('theme/landing.css')
+  assert.ok(!home.includes('.ys-intro h1 span'))
+  for (const [css, name] of [[home, '.ys-date {'], [src('theme/studio.css'), '.ys-mast nav button {']]) {
+    const rule = css.split('\n').find(line => line.startsWith(name))
+    assert.ok(rule && !rule.includes('letter-spacing:'), name)
+  }
+})
+
 test('图谱缺失核心节点时局部重试，刷新后原节点不存在时回到核心', () => {
   const graph = src('soul/SoulGraph.tsx')
   assert.ok(graph.includes('Array.isArray(graph?.nodes)') && graph.includes('Array.isArray(graph.links)'))

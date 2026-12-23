@@ -1,7 +1,6 @@
 :root[data-scene] [data-workspace] .page-header {
   border: none; margin-bottom: 14px; padding-block: clamp(10px,2vh,26px) 6px;
 }
-:root[data-scene] [data-workspace] .page-header h1 { font-size: clamp(26px,2.7vw,38px); letter-spacing: .03em }
 :root[data-scene] .page-header__meta { color: var(--pi-dim); font-size: 13px }
 :root[data-scene] [data-workspace] .panel {
   background: #ffffff94; border: 1px solid var(--scene-hairline); border-radius: 14px; box-shadow: none;
@@ -27,7 +26,7 @@
   grid-template-columns: minmax(0,1.75fr) minmax(0,1fr); border: none; padding: 0;
   gap: clamp(32px,5vw,72px); background: transparent;
 }
-:root[data-scene] .board-home .board-focus h2 { font: 600 21px/1.5 var(--scene-display); letter-spacing: .03em }
+:root[data-scene] .board-home .board-focus h2 { font: 600 1.25rem/1.5 var(--scene-display); letter-spacing: normal }
 :root[data-scene] .board-home .board-row { min-height: 64px; font-size: 14px }
 :root[data-scene] .board-row time { font: 500 15px/1.5 ui-monospace,monospace; color: var(--pi-accent); margin-right: 8px }
 :root[data-scene] .board-row:has(.ys-thumb:not([hidden])) { flex-wrap: wrap }
@@ -42,7 +41,7 @@
 :root[data-scene] .soul-page .soul-nav button[aria-current] {
   background: transparent; color: var(--pi-accent); border-color: transparent; box-shadow: inset 2px 0 currentColor;
 }
-:root[data-scene] .soul-page .soul-section-heading h2 { font: 600 25px/1.4 var(--scene-display) }
+:root[data-scene] .soul-page .soul-section-heading h2 { font: 600 1.25rem/1.4 var(--scene-display) }
 :root[data-scene] .soul-page .soul-subtabs { gap: 10px; flex-wrap: wrap }
 :root[data-scene] .soul-page .soul-subtabs button { min-height: 40px; border-radius: 22px; padding-inline: 16px }
 :root[data-scene] .soul-page .soul-subtabs button[aria-pressed=true] { color: var(--pi-on-accent); background: var(--pi-accent) }

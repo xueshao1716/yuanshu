@@ -36,7 +36,8 @@ export function applyThemeVars(theme: string, accent: string) {
   const scene = el.dataset.scene
   const v = scene
     ? generateTheme({ bg: '#faf9f5', text: '#223b38', light: true, accent: '#28564d', step: 0.017,
-        overrides: { '--pi-dim': '#536660', '--pi-dim2': '#62716b', '--pi-bg1': '#fffefa',
+        overrides: { '--pi-font-display': 'var(--pi-font-sans)',
+          '--pi-dim': '#536660', '--pi-dim2': '#62716b', '--pi-bg1': '#fffefa',
           '--pi-bg2': '#f1f1ea', '--pi-bg3': '#e5eae1', '--pi-accent-glow': 'transparent' } })
     : generateTheme({ ...seed, accent: c, ...(step > 0 ? { step } : {}) })
   for (const [k, val] of Object.entries(v)) el.style.setProperty(k, val as string)

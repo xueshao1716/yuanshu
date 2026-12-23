@@ -24,14 +24,14 @@
 }
 .ys-intro { width: clamp(456px,39vw,620px); margin: auto 0 auto 5.4vw; padding-block: 18px 5vh }
 .ys-date, .ys-landing :is(button,label,footer,.ys-tools,.ys-quick) { display: flex; align-items: center }
-.ys-date { gap: 12px; color: var(--gold); font-size: 14px; line-height: 1.5; letter-spacing: .09em; font-variant-numeric: tabular-nums }
-.ys-date i { width: 24px; height: 1px; background: currentColor; opacity: .62 }
+.ys-date { gap: 8px; color: var(--pi-dim); font-size: 13px; line-height: 1.5; font-variant-numeric: tabular-nums }
+:root[data-scene] .ys-date { color: #f6f7fad9 }
+.ys-date i { width: 12px; height: 1px; background: currentColor; opacity: .62 }
 .ys-intro h1 {
-  margin-block: clamp(18px,3.3vh,36px) 6px; color: inherit;
-  font: 400 clamp(60px,5.5vw,94px)/1.24 "Songti SC",STSong,SimSun,serif; letter-spacing: .055em;
+  margin-block: 18px 8px; color: inherit; text-wrap: balance;
+  font: 500 clamp(2.5rem,3.4vw,3.5rem)/1.28 var(--pi-font-sans);
 }
-.ys-intro h1 span { color: var(--gold) }
-.ys-intro > p { font-size: clamp(17px,1.4vw,23px); letter-spacing: .07em; color: #fff9eeed }
+.ys-intro > p { font-size: 1rem; line-height: 1.55; color: #f6f7fae0 }
 .ys-intro form {
   margin-top: clamp(24px,4.8vh,54px); padding: 18px 14px 12px;
   border: 1px solid #ffffff47; border-radius: 22px; background: #142234b8;
@@ -73,9 +73,9 @@
   .ys-sky img { height: 68%; object-position: 84% 30% }
   .ys-sky::after { background: linear-gradient(#040f2180,transparent 22%,#0a17294a 34%,#0a1729 67%) }
   .ys-intro { width: min(100%,540px); margin: auto; padding-block: 16px 12px }
-  .ys-date { font-size: 12px; gap: 8px }
-  .ys-intro h1 { font-size: clamp(42px,11vw,60px); margin-block: 10px 2px }
-  .ys-intro > p { font-size: 16px }
+  .ys-date { font-size: 12px }
+  .ys-intro h1 { font-size: 2.125rem; margin-block: 12px 5px }
+  .ys-intro > p { font-size: .9375rem }
   .ys-intro form { margin-top: 20px; padding: 12px 9px 6px; border-radius: 18px }
   .ys-intro form textarea { min-height: 42px; font-size: 16px }
   .ys-quick { margin: 8px auto 0 }

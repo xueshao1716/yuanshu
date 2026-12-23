@@ -24,7 +24,7 @@
   padding: 12% 7% 6%;
   color: #fff;
   background: linear-gradient(transparent, #03091abb);
-  font: 400 clamp(24px, 2.4vw, 36px)/1.2 STSong, SimSun, serif;
+  font: 500 clamp(1.25rem, 2vw, 1.75rem)/1.3 var(--pi-font-sans);
 }
 .scene-options { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 10px }
 .scene-options :is(button,label) {
@@ -43,7 +43,7 @@
   color-scheme: light;
   --scene-paper: color-mix(in srgb, var(--pi-bg1) 86%, transparent);
   --scene-hairline: color-mix(in srgb, var(--pi-text) 13%, transparent);
-  --scene-display: 'Songti SC', STSong, SimSun, serif;
+  --scene-display: var(--pi-font-sans);
   --scene-fade: color-mix(in srgb, var(--pi-bg) 94%, transparent);
 }
 :root[data-scene] body #pi-wallpaper { display: none }
@@ -83,7 +83,7 @@
   border-bottom: 1px solid var(--scene-hairline);
 }
 :root[data-scene] .page-header h1 {
-  font: 500 clamp(24px, 2.2vw, 34px)/1.3 var(--scene-display); letter-spacing: .045em;
+  font: 600 clamp(1.5rem, 2vw, 1.875rem)/1.35 var(--scene-display); letter-spacing: normal;
 }
 :root[data-scene] :is([data-workspace="soul"],[data-workspace="assistant"],[data-workspace="aboutme"],[data-workspace="autopatch"]) .page-header {
   padding-block: 12px 18px;
@@ -118,9 +118,9 @@
 }
 .scene-greeting { display: none }
 :root[data-scene] .scene-greeting { display: block }
-:root[data-scene] .scene-greeting time { color: var(--pi-accent); letter-spacing: .12em; font-size: 13px }
+:root[data-scene] .scene-greeting time { color: var(--pi-dim); font-size: 13px; font-variant-numeric: tabular-nums }
 :root[data-scene] .scene-greeting h1 {
-  font: 400 clamp(30px, 3.4vw, 54px)/1.35 var(--scene-display);
+  font: 500 clamp(1.75rem, 2.5vw, 2.5rem)/1.35 var(--scene-display);
   margin-top: 14px; text-wrap: balance;
 }
 :root[data-scene] .workstart-identity { display: none }
