@@ -8,9 +8,15 @@
   <script type="module" src="connect.mjs"></script>
 </head>
 <body>
-  <main>
+  <main id="reconnect" hidden>
+    <h1 id="status" role="status">正在连接工作台…</h1>
+    <p id="destination"></p>
+    <button type="button" id="retry" hidden>重试</button>
+    <button type="button" id="change">更换地址</button>
+  </main>
+  <main id="setup">
     <h1>连接元枢</h1>
-    <p>填写电脑上元枢工作台的地址，连接后令牌只提交给这个地址。</p>
+    <p>填写电脑上的工作台地址，下次打开会自动连接。</p>
     <form id="connect-form">
       <label for="workspace-url">工作台地址</label>
       <input id="workspace-url" name="url" type="url" inputmode="url" autocomplete="url" placeholder="https://example.com 或 http://电脑IP:8787" required>
