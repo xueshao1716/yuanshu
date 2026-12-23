@@ -1,0 +1,41 @@
+#air,#air>* { position:absolute; inset:0; width:100%; height:100%; pointer-events:none }
+#air { z-index:-1; overflow:hidden }
+#air img { object-fit:cover; object-position:68% 22% }
+#air:after { content:""; position:absolute; inset:0; background:linear-gradient(90deg,#031127e0,#08152991 39%,transparent 74%),linear-gradient(#031020a6,transparent 24% 68%,#031020bd) }
+#lamp { background:radial-gradient(ellipse at 83% 55%,#ffdc8a33,transparent 43%); animation:glow 8s ease-in-out infinite alternate }
+#world[data-place=reading] { --ink:#1a1824; --gold:#ffcf96 }
+[data-place=reading] #lamp { background:radial-gradient(ellipse at 69% 58%,#ffb75357,transparent 46%) }
+[data-place=reading] #trail { display:none }
+[data-place=reading] #glint i { color:#ffdfac; translate:0 24cqh; animation:dust 11s ease-in-out infinite alternate }
+[data-place=reading] #glint i:nth-child(odd) { display:none }
+#glint i { position:absolute; background:currentColor; width:2px; height:2px; border-radius:50%; box-shadow:0 0 6px currentColor; animation:shine 4.8s ease-in-out infinite alternate }
+#air #trail { top:8%; left:58%; height:1px; width:16%; background:linear-gradient(90deg,#fff,transparent); opacity:0; animation:shoot 17s linear infinite }
+#wave { display:flex; gap:3px; align-items:center; height:25px }
+#wave i { height:8px; width:2px; background:var(--gold); animation:sound 3s ease-in-out infinite alternate }
+#wave i:nth-child(2) { height:14px; animation-delay:-.7s }
+#wave i:nth-child(3) { height:21px; animation-delay:-1.6s }
+#wave i:nth-child(4) { height:12px; animation-delay:-2.2s }
+[data-state=working] #wave i { animation-duration:1.25s }
+[data-state=working] #lamp { background:radial-gradient(ellipse at 65% 68%,#91d7ff54,transparent 50%) }
+[data-state=working] #notice span { position:relative }
+[data-state=working] #notice span:after { content:""; position:absolute; left:0; bottom:-4px; height:1px; width:100%; background:linear-gradient(90deg,transparent,var(--gold),transparent) 0 0/50% 100% no-repeat; animation:writing 3s ease-in-out infinite alternate }
+[data-state=ready] #lamp { background:radial-gradient(ellipse at 76% 42%,#ffdb8e69,transparent 56%) }
+:is([data-state=ready],[data-state=decision]) #notice b:before { content:""; display:inline-block; background:var(--gold); width:6px; height:6px; margin:0 7px 2px 0; border-radius:50%; box-shadow:0 0 10px var(--gold) }
+@container (max-width:810px) {
+ #air img { height:72%; object-position:84% 30% }
+ #air:after { background:linear-gradient(#050f23ad,transparent 19%,#08102024 30%,#0a162bbd 49%,var(--ink) 71%) }
+ #glint { height:52% }
+ [data-place=reading] #glint i { translate:0 10cqh }
+}
+@keyframes glow { from { opacity:.42 } to { opacity:1 } }
+@keyframes shine { from { opacity:.12 } to { opacity:.93 } }
+@keyframes sound { from { transform:scaleY(.46) } to { transform:scaleY(1) } }
+@keyframes dust { from { opacity:.04; transform:translateY(12px) } to { opacity:.65; transform:translateY(-9px) } }
+@keyframes writing { to { background-position:100% 0 } }
+@keyframes shoot {
+ 0%,89% { opacity:0; transform:rotate(-26deg) }
+ 91% { opacity:.94 }
+ 95%,100% { opacity:0; transform:translate(-27cqw,13cqw) rotate(-26deg) }
+}
+#world.still *, #world.still *:after { animation:none !important }
+@media(prefers-reduced-motion:reduce) { #world *, #world *:after { animation:none !important } }

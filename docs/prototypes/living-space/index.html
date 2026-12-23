@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>元枢 · 共生空间 | 双端体验稿</title>
+<link rel="stylesheet" href="space.css">
+<link rel="stylesheet" href="light.css">
+<script defer src="presence.js"></script>
+<script defer src="preview.js"></script>
+</head>
+<body>
+<aside aria-label="样稿控制">
+  <strong>共生空间</strong><small>演示</small>
+  <div><button data-mode="idle">等待</button><button data-mode="working">工作中</button><button data-mode="ready">完成</button><button data-mode="decision">待确认</button></div>
+  <button id="phone">手机预览</button>
+</aside>
+<main id="world" data-place="coast" data-state="idle">
+  <div id="air" aria-hidden="true">
+    <img src="../../../frontend/src/theme/scenes/star-tide.webp" alt="">
+    <div id="glint"></div><i id="trail"></i><div id="lamp"></div>
+  </div>
+  <header>
+    <div class="name">
+      <svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="21.5" stroke-width="3.4" stroke-dasharray="104 31" transform="rotate(-52 32 32)"/><circle cx="32" cy="32" r="7.6" fill="currentColor"/><circle cx="49" cy="15" r="4.4" fill="var(--gold)" stroke="none"/></svg>
+      元枢
+    </div>
+    <button id="mood"><span id="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span id="feel"></span></button>
+    <button id="motion" aria-label="暂停动效"></button>
+  </header>
+  <section>
+    <time></time>
+    <h1></h1>
+    <div class="line" aria-live="polite"><button id="notice" hidden><span></span><b></b></button></div>
+    <form>
+      <input aria-label="演示消息" placeholder="想和我聊点什么？" autocomplete="off" maxlength="200">
+      <button id="send" aria-label="发送演示消息"><svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
+    </form>
+    <div id="quick"><button data-view="chat">继续对话</button><button data-view="board">今日安排</button><button data-view="create">开始创作</button></div>
+  </section>
+  <footer><button id="place">星海相遇</button><span id="caption"></span></footer>
+  <nav aria-label="主导航">
+    <button id="home" aria-current="page"><svg viewBox="0 0 24 24"><path d="M3 10 12 3l9 7v11h-6v-7H9v7H3Z"/></svg>首页</button>
+    <button data-view="chat"><svg viewBox="0 0 24 24"><path d="M4 4h16v13H9l-5 4Z M8 9h8M8 13h5"/></svg>对话</button>
+    <button data-view="board"><svg viewBox="0 0 24 24"><path d="M3 4h18v16H3Z M3 10h18M10 10v10"/></svg>工作台</button>
+    <button data-view="create" class="wide">创作</button>
+    <button data-view="more"><svg viewBox="0 0 24 24"><path d="M4 12h.4M12 12h.4M20 12h.4" stroke-width="4"/></svg>更多</button>
+  </nav>
+</main>
+<dialog aria-labelledby="heading">
+  <small>元枢 · 演示数据</small><h2 id="heading"></h2>
+  <div id="body"></div><button id="close">回到首页</button>
+</dialog>
+</body>
+</html>
