@@ -1,0 +1,95 @@
+/* 叠在主图与 .ys-sky::after 的文字遮罩之间，窄屏跟随主图裁切。 */
+.ys-atmosphere {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--pi-text);
+}
+@media (max-width: 899px) {
+  .ys-atmosphere { height: 68% }
+}
+
+.ys-landing[data-period=morning] .ys-atmosphere { --ys-lamp: #ffe1bb }
+.ys-landing[data-period=day] .ys-atmosphere { --ys-lamp: #fff1d7 }
+.ys-landing[data-period=dusk] .ys-atmosphere { --ys-lamp: #ffb753 }
+.ys-landing[data-period=night] .ys-atmosphere { --ys-lamp: #ffce85 }
+.ys-landing[data-presence=idle] .ys-atmosphere { --ys-light: .15 }
+.ys-landing[data-presence=working] .ys-atmosphere { --ys-light: .19 }
+.ys-landing[data-presence=ready] .ys-atmosphere { --ys-light: .25 }
+.ys-landing[data-presence=decision] .ys-atmosphere { --ys-light: .21 }
+
+.ys-atmosphere::before {
+  content: "";
+  position: absolute;
+  width: 68%;
+  height: 74%;
+  left: 49%;
+  top: 18%;
+  background: radial-gradient(ellipse closest-side, var(--ys-lamp, var(--gold)), transparent);
+  opacity: var(--ys-light, .15);
+}
+.ys-landing[data-presence=idle] .ys-atmosphere:not([data-tide=neutral])::before {
+  background: radial-gradient(ellipse closest-side, color-mix(in srgb, var(--sea) 32%, var(--ys-lamp)), transparent);
+}
+:root[data-scene=coast] .ys-landing[data-presence=working] .ys-atmosphere::before {
+  left: 31%;
+  top: 31%;
+  background: radial-gradient(ellipse closest-side, color-mix(in srgb, #91d7ff 78%, var(--ys-lamp)), transparent);
+}
+:root[data-scene=reading] .ys-atmosphere::before { left: 35%; top: 21% }
+.ys-atmosphere i {
+  position: absolute;
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: .46;
+}
+:root[data-scene=reading] .ys-atmosphere i {
+  color: var(--ys-lamp, var(--gold));
+  translate: 0 18vh;
+}
+@media (max-width: 899px) {
+  :root[data-scene=reading] .ys-atmosphere i { translate: 0 10vh }
+}
+:root[data-scene=reading] .ys-atmosphere i:nth-child(odd) { display: none }
+
+/* 默认静止。系统、主题、轻量模式及页面可见性均放行才创建动画。 */
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-scene-motion=system]:not([data-lite]) .ys-atmosphere[data-active]::before {
+    animation: ys-lamplight 8s ease-in-out infinite alternate;
+  }
+  :root[data-scene=coast][data-scene-motion=system]:not([data-lite]) .ys-atmosphere[data-active] i {
+    animation: ys-twinkle 4.8s ease-in-out infinite alternate;
+  }
+  :root[data-scene=reading][data-scene-motion=system]:not([data-lite]) .ys-atmosphere[data-active] i {
+    animation: ys-dust 11s ease-in-out infinite alternate;
+  }
+  :root[data-scene=coast][data-scene-motion=system]:not([data-lite]) .ys-atmosphere[data-active]::after {
+    content: "";
+    position: absolute;
+    top: 8%;
+    left: 58%;
+    height: 1px;
+    width: 16%;
+    background: linear-gradient(90deg, currentColor, transparent);
+    animation: ys-meteor 17s linear infinite;
+  }
+}
+@keyframes ys-lamplight {
+  from { opacity: calc(var(--ys-light, .15) * .54) }
+}
+@keyframes ys-twinkle {
+  from { opacity: .14 }
+  to { opacity: .86 }
+}
+@keyframes ys-dust {
+  from { opacity: .08; transform: translateY(12px) }
+  to { opacity: .58; transform: translateY(-9px) }
+}
+@keyframes ys-meteor {
+  0%, 89% { opacity: 0; transform: rotate(-26deg) }
+  91% { opacity: .82 }
+  95%, 100% { opacity: 0; transform: translate(-168%, 13vw) rotate(-26deg) }
+}

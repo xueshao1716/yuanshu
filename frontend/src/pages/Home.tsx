@@ -1,24 +1,29 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
-import { ArrowRight, ArrowUp, CalendarDays, ChevronDown, Feather, History, Image, Moon, Paperclip, Sun, Sunrise, Sunset, X } from 'lucide-react'
+import { ArrowRight, ArrowUp, CalendarDays, ChevronDown, Feather, History, Image, Moon, Paperclip, Pause, Play, Sun, Sunrise, Sunset, X } from 'lucide-react'
 import { SessionsApi, WsApi } from '../api'
+import HomeArtwork from '../components/HomeArtwork'
+import { useHomePresence } from '../hooks/useHomePresence'
+import { homePeriod, type Decision } from '../lib/home-presence.mjs'
 import { useApp } from '../store'
 import { currentScene, saveScene, sceneArt } from '../theme/scene'
 import { chooseResumeSession } from '../lib/board-home-state.mjs'
 import type { Route } from '../hooks/useHashRoute'
 import type { FileAttachment } from '../components/chat/SendBox'
 import { toast } from '../components/shell/Toast'
+import { useSalutation } from '../hooks/useSalutation'
 import '../theme/landing.css'
 
 export type Launch = { sessionId: string; text: string; files: FileAttachment[] }
 export type Draft = { text: string; file?: File }
 const date = new Intl.DateTimeFormat('zh-CN', { month:'long', day:'numeric', weekday:'long' })
 const clock = new Intl.DateTimeFormat('zh-CN', { hour:'2-digit', minute:'2-digit', hour12:false })
-const periods = [
-  [Sunrise, '早上好', '今天，想从哪件事开始？'],
-  [Sun, '下午好', '歇一会儿，聊聊吧。'],
-  [Sunset, '傍晚好', '趁天还没黑，聊一会儿吧。'],
-  [Moon, '晚上好', '今天过得怎么样？'],
-] as const
+const periods = {
+  morning: [Sunrise, '今天，想从哪件事开始？'],
+  day: [Sun, '歇一会儿，聊聊吧。'],
+  dusk: [Sunset, '趁天还没黑，聊一会儿吧。'],
+  night: [Moon, '今天过得怎么样？'],
+} as const
+const experienceKey = 'yuanshu-home-living'
 
 async function attach(file: File, sessionId: string) {
   const bytes = new Uint8Array(await file.arrayBuffer())
@@ -29,8 +34,8 @@ async function attach(file: File, sessionId: string) {
   return { path, content: (await WsApi.read(path)).content || '' }
 }
 
-export default function Home({ draft, pending, nav, launchRef }: {
-  draft: Draft; pending: number; nav: (page: Route) => void; launchRef: RefObject<Launch | null>
+export default function Home({ draft, decision, nav, launchRef }: {
+  draft: Draft; decision: Decision | null | undefined; nav: (page: Route) => void; launchRef: RefObject<Launch | null>
 }) {
   const { currentSessionId, sessions, selectSession, refreshSessions, models, currentModel, setCurrentModel } = useApp()
   const [now, setNow] = useState(() => new Date())
@@ -42,7 +47,29 @@ export default function Home({ draft, pending, nav, launchRef }: {
   const scene = currentScene()
   const coast = scene.scene === 'coast'
   const hour = now.getHours()
-  const [Glyph, greeting, question] = periods[hour < 5 ? 3 : hour < 12 ? 0 : hour < 17 ? 1 : hour < 19 ? 2 : 3]
+  const greeting = useSalutation(hour)
+  const period = homePeriod(hour)
+  const [Glyph, question] = periods[period]
+  const [enabled, setEnabled] = useState(() => {
+    try { return localStorage.getItem(experienceKey) !== 'off' } catch { return true }
+  })
+  const living = enabled && scene.mode === 'scene'
+  const depth = living && coast && scene.style === 'ink'
+  const presence = useHomePresence(living, decision, sessions)
+  const openPresence = () => {
+    if (presence.kind === 'decision') {
+      const { goal, insight } = presence
+      location.hash = '#/goals?' + new URLSearchParams({ goal, insight })
+    } else if (presence.kind === 'working') {
+      selectSession(presence.session)
+      nav('chat')
+    }
+  }
+  const toggleExperience = () => {
+    try { localStorage.setItem(experienceKey, enabled ? 'off' : 'on') } catch {}
+    setEnabled(!enabled)
+  }
+  const motionLabel = scene.motion === 'off' ? '开启动效' : '暂停动效'
   const resize = () => {
     if (!field.current) return
     field.current.style.height = 'auto'
@@ -73,13 +100,19 @@ export default function Home({ draft, pending, nav, launchRef }: {
     } finally { if (alive.current) setBusy(false) }
   }
   const changeFile = (value?: File) => { draft.file = value; setFile(value) }
-  return <main className="ys-landing">
+  return <main className="ys-landing" data-presence={living ? presence.kind : undefined} data-period={living ? period : undefined}>
     <div className="ys-cover">
-    {scene.mode === 'scene' && <div className="ys-sky"><img src={sceneArt(scene)} alt="" fetchPriority="high" /></div>}
+    {scene.mode === 'scene' && <HomeArtwork wide={sceneArt(scene)} living={living} depth={depth}/>}
     <div className="ys-intro">
       <div className="ys-date"><Glyph size={18}/>{date.format(now)}<i/><time>{clock.format(now)}</time></div>
-      <h1>{greeting}。</h1>
-      <p>{question}</p>
+      <h1 title={living ? greeting : undefined}>{greeting}</h1>
+      {living ? <div className="ys-presence" aria-live="polite">
+        {presence.kind !== 'idle' && <button type="button" onClick={openPresence}>
+          <span aria-hidden="true"/>
+          {presence.kind === 'decision' ? '有 ' + presence.count + ' 件事想和你商量' : '正在处理你的对话，查看进度'}
+          <ArrowRight size={16} aria-hidden="true"/>
+        </button>}
+      </div> : <p>{question}</p>}
       <form onSubmit={e => { e.preventDefault(); void submit() }}>
         {file && <button className="ys-file" type="button" disabled={busy} onClick={() => changeFile()} aria-label="移除附件"><X size={15}/>{file.name}</button>}
         <textarea ref={field} rows={1} disabled={busy} defaultValue={draft.text} aria-label="输入消息" placeholder="想和我聊点什么？"
@@ -109,7 +142,14 @@ export default function Home({ draft, pending, nav, launchRef }: {
       </div>
     </div>
     <footer>
-      {pending ? <button onClick={()=>nav('goals')}><i/>有 {pending} 件事等你确认 <ArrowRight/></button> : <span/>}
+      {!living && decision ? <button onClick={()=>nav('goals')}><i/>有 {decision.count} 件事等你确认 <ArrowRight/></button> : <span/>}
+      {scene.mode === 'scene' && <div className="ys-view">
+        <button type="button" onClick={toggleExperience}>{living ? '切回 A 版' : '共生空间'}</button>
+        {living && <button type="button" aria-label={motionLabel} title={motionLabel}
+          onClick={()=>void saveScene({...scene, motion:scene.motion === 'off' ? 'system' : 'off'}).catch(()=>toast('动效仅在本机切换，未同步到服务端','error'))}>
+          {scene.motion === 'off' ? <Play/> : <Pause/>}
+        </button>}
+      </div>}
       {scene.mode === 'classic' ? <button onClick={()=>nav('themes')}><Image/>外观与主题</button> :
       <button onClick={()=>void saveScene({...scene,scene:coast?'reading':'coast'}).catch(()=>toast('场景已在本机切换，未同步到服务端','error'))} title="切换场景">
         <Image/>{coast?'星海相遇':'窗边晚读'}<span className="ys-dots"><i/><i/></span>

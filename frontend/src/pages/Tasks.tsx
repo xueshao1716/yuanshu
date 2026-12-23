@@ -268,6 +268,7 @@ export default function Tasks() {
 
   const activeCount = tasks.filter(t => t.state === 'active').length
   const runningCount = tasks.filter(t => t.running).length
+  const [filter, setFilter] = useState('all')
   const groups = groupTasks(tasks)
   const attentionCount = groups.find(g => g.key === 'attention')?.items.length || 0
 
@@ -288,7 +289,16 @@ export default function Tasks() {
 
         {/* 任务列表 */}
         <section className="mb-8">
-          <SectionHeader title="任务列表" description="查看调度状态、立即执行或展开最近的运行记录。" />
+          <SectionHeader title="任务列表" />
+          <div role="group" aria-label="任务状态" className="flex gap-2 flex-wrap mb-3">
+            {[{ key: 'all', label: '全部', items: tasks }, ...groups].map(g =>
+              <button key={g.key} aria-pressed={filter === g.key} onClick={() => setFilter(g.key)}
+                className={`px-3 min-h-11 text-sm rounded-pi-md ${filter === g.key ? 'bg-pi-bg3 text-pi-accent' : 'text-pi-dim'}`}>
+                {g.label} {g.items.length}
+              </button>)}
+          </div>
+          {!isLoading && tasks.length > 0 && filter !== 'all' && !groups.some(g => g.key === filter && g.items.length > 0) &&
+            <p className="text-pi-dim py-4">暂无此状态的任务</p>}
           <div className="space-y-2.5">
           {isLoading && <div className="text-center text-pi-dim2 text-[13px] py-8">加载中…</div>}
           {!isLoading && !tasks.length && (
@@ -299,7 +309,7 @@ export default function Tasks() {
               action={{ label: '创建第一个任务', onClick: focusCreateForm }}
             />
           )}
-          {groups.filter(g => g.items.length > 0).map(g => (
+          {groups.filter(g => g.items.length > 0 && (filter === 'all' || filter === g.key)).map(g => (
             <section key={g.key} aria-label={`任务分组：${g.label}`} className="space-y-2.5">
               <div className="flex items-center gap-2 pt-1">
                 <h3 className={`text-xs font-semibold ${g.key === 'attention' ? 'text-pi-danger' : 'text-pi-dim'}`}>{g.label} <span className="ml-0.5 text-[10px] font-normal text-pi-dim2">{g.items.length}</span></h3>

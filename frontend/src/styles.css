@@ -1803,13 +1803,22 @@ button:focus:not(:focus-visible) { outline: none; }
   .toast-stack { bottom: calc(58px + var(--pi-safe-bottom)); }
 }
 
-@media (max-width: 768px) {
+@media (max-width: 899px) {
   .mobile-composer {
     /* adjustResize 与 visualViewport 两种模式都由 mobile-app-root 负责缩短；这里只处理刘海/手势条。 */
     padding-bottom: max(0.625rem, env(safe-area-inset-bottom, 0px));
   }
   html.keyboard-open .mobile-tab-bar {
     display: none;
+  }
+  /* 公仔挂在 body 下，隐藏按钮后，固定尺寸的外层也要让点击穿透。 */
+  html.keyboard-open .xiaoyu-widget { visibility: hidden; }
+  html.keyboard-open .xiaoyu-companion { pointer-events: none; }
+  html.keyboard-open .xiaoyu-companion > :is(.xiaoyu-panel, .companion-bubble) { pointer-events: auto; }
+  /* 横屏键盘下，消息区的默认 84px 底部留白会把输入区挤出可见视口。 */
+  html.keyboard-open .mobile-chat-root .chat-scroll-region {
+    padding-block: 8px;
+    scroll-padding-bottom: 8px;
   }
   html.keyboard-open .mobile-composer {
     padding-bottom: 0.5rem;
@@ -1823,6 +1832,30 @@ button:focus:not(:focus-visible) { outline: none; }
 /* WebView 和浏览器可能同时报告手势区，只留一份。 */
 :root {
   --pi-safe-bottom: max(var(--pi-native-bottom, 0px), env(safe-area-inset-bottom, 0px));
+}
+.mobile-sessions-mask {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--pi-z-dialog) - 2);
+  background: rgb(0 0 0 / .32);
+}
+.mobile-sessions-drawer {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: calc(var(--pi-z-dialog) - 1);
+  width: min(86vw, 360px);
+  display: flex;
+  flex-direction: column;
+  padding-bottom: var(--pi-safe-bottom);
+  padding-left: env(safe-area-inset-left, 0px);
+  background: var(--pi-bg1);
+  color: var(--pi-text);
+}
+.mobile-sessions-drawer .session-sidebar { flex: 1; width: 100%; }
+.mobile-chat-root .chat-topbar .status-pill { flex: none; white-space: nowrap; }
+@media (prefers-reduced-motion: no-preference) {
+  .mobile-sessions-drawer[data-state="open"] { animation: sessions-enter 180ms ease-out; }
+  @keyframes sessions-enter { from { transform: translateX(-100%); } }
 }
 .mobile-tab-bar {
   min-height: calc(58px + var(--pi-safe-bottom));

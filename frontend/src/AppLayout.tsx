@@ -1,13 +1,12 @@
 import { useMemo, useSyncExternalStore } from 'react'
-import useSWR from 'swr'
+import * as Dialog from '@radix-ui/react-dialog'
 import { House } from 'lucide-react'
-import { GoalLoopApi } from './api'
+import { useHomeDecision } from './hooks/useHomePresence'
 import { currentScene, observeScene } from './theme/scene'
-import { summarizePendingDecisions } from './lib/board-home-state.mjs'
 import StudioHeader from './components/shell/StudioHeader'
 import Home, { type Launch, type Draft } from './pages/Home'
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react'
-import { Bot, Puzzle, Film, MessagesSquare, BrainCircuit, Images, Clock4, Download, LayoutGrid, LayoutDashboard, Settings2, FolderClosed, FolderKanban, PanelLeftOpen, Sparkles, Factory, MonitorCog, Cpu, Palette, Database, GitCompare, LogOut, Ellipsis, Globe2, ShieldCheck, Workflow, PenLine, LayoutTemplate, UserRound, Plug, Network, Activity, Target, ListTodo, RefreshCw } from 'lucide-react'
+import { Bot, Puzzle, Film, MessagesSquare, BrainCircuit, Images, Clock4, Download, LayoutGrid, LayoutDashboard, Settings2, FolderKanban, PanelLeftOpen, Sparkles, Factory, MonitorCog, Cpu, Palette, Database, GitCompare, LogOut, Ellipsis, Globe2, ShieldCheck, Workflow, PenLine, LayoutTemplate, UserRound, Plug, Network, Activity, Target, ListTodo, RefreshCw } from 'lucide-react'
 import { useApp } from './store'
 import { useIsMobile } from './hooks/useIsMobile'
 import { useHashRoute, PageErrorBoundary, type Route } from './hooks/useHashRoute'
@@ -26,7 +25,8 @@ import CommandPalette from './components/shell/CommandPalette'
 import MobileMoreMenu, { type UtilityPanelKey } from './components/shell/MobileMoreMenu'
 import DesktopMoreMenu from './components/shell/DesktopMoreMenu'
 import UtilityPanel from './components/panels/UtilityPanel'
-import { RAIL_MORE, RAIL_PRIMARY, ROUTE_LABELS, railOwner } from './nav'
+import { useStudioNav } from './hooks/useStudioNav'
+import { RAIL_MORE, RAIL_PRIMARY, ROUTE_LABELS, STUDIO_PRIMARY, railOwner } from './nav'
 import * as T from '@radix-ui/react-tooltip'
 import { applyWallpaper, currentWallpaper } from './theme/wallpaper.mjs'
 import { installVisualViewportHeight } from './lib/viewport'
@@ -298,14 +298,15 @@ export default function AppLayout() {
   const [route, nav] = useHashRoute(APP_ROUTES)
   const scene = useSyncExternalStore(observeScene, currentScene)
   const studio = scene.mode === 'scene'
+  const shortcuts = useStudioNav(route)
+  const chatDrafts = useMemo(() => new Map<string, string>(), [token])
   const draft = useMemo<Draft>(() => ({ text: '' }), [token])
   const launchRef = useRef<Launch | null>(null)
   useEffect(() => {
     launchRef.current = null
   }, [token])
-  const { data: goalSnapshot } = useSWR(authed && (studio || route === 'home') ? 'goal-loop-history' : null,
-    GoalLoopApi.history, { refreshInterval: 60000, shouldRetryOnError: false })
-  const pending = summarizePendingDecisions(goalSnapshot?.goals || []).count
+  const decision = useHomeDecision(authed && (studio || route === 'home'))
+  const pending = decision?.count ?? 0
   // 桌面会话栏折叠（08-26）：持久化到 localStorage
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try { return localStorage.getItem('pi_sidebar_collapsed') === '1' } catch { return false }
@@ -314,18 +315,26 @@ export default function AppLayout() {
     try { localStorage.setItem('pi_sidebar_collapsed', v ? '0' : '1') } catch {}
     return !v
   })
-  const [rightPanel, setRightPanel] = useState<'chat' | UtilityPanelKey>(() => {
+  const [mobilePanel, setMobilePanel] = useState<'chat' | UtilityPanelKey>('chat')
+  useEffect(() => {
+    if (route !== 'chat') setMobilePanel('chat')
+  }, [route])
+  const [desktopPanel, setDesktopPanel] = useState<'chat' | UtilityPanelKey>(() => {
     try {
       const saved = localStorage.getItem('pi_right_panel')
+      if (!saved && studio && window.innerWidth >= 1180) return 'deliveries'
       if (saved && ['inspect', 'workspace', 'deliveries', 'terminal', 'activity', 'tui'].includes(saved)) return saved as UtilityPanelKey
     } catch {}
     return 'chat'
   })
+  const rightPanel = isMobile ? mobilePanel : desktopPanel
+  const setRightPanel = isMobile ? setMobilePanel : setDesktopPanel
+  const swipe = useRef<{ x: number; y: number } | null>(null)
   const [panelExpanded, setPanelExpanded] = useState(false)
   const [voiceViewOpen, setVoiceViewOpen] = useState(false)
-  const [compactDesktop, setCompactDesktop] = useState(() => window.matchMedia('(max-width: 1320px)').matches)
+  const [compactDesktop, setCompactDesktop] = useState(() => window.matchMedia('(max-width: 1179px)').matches)
   useEffect(() => {
-    const query = window.matchMedia('(max-width: 1320px)')
+    const query = window.matchMedia('(max-width: 1179px)')
     const update = () => setCompactDesktop(query.matches)
     query.addEventListener('change', update)
     return () => query.removeEventListener('change', update)
@@ -334,9 +343,11 @@ export default function AppLayout() {
   const [accountsOpen, setAccountsOpen] = useState(false)
   const [modelOpen, setModelOpen] = useState(false)
   // 移动端：sessions 抽屉与统一“更多”菜单
-  const [mobileDrawer, setMobileDrawer] = useState<'none' | 'sessions'>('none')
+  const [sessionsOpen, setSessionsOpen] = useState(false)
+  const closeSessions = useCallback(() => setSessionsOpen(false), [])
+  useEffect(closeSessions, [closeSessions, isMobile, route, voiceViewOpen, rightPanel, token])
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false)
-  const mobilePanelOpen = !voiceViewOpen && isMobile && route === 'chat' && mobileDrawer === 'none' && rightPanel !== 'chat'
+  const mobilePanelOpen = !voiceViewOpen && isMobile && route === 'chat' && rightPanel !== 'chat'
   const mobileMoreTriggerRef = useRef<HTMLButtonElement>(null)
   // 2026-11-06：点在输入区、抬手指时却落到导航栏 → 一次点击触发发送+打开更多。
   // 只记"按下点的 Y"，导航栏的 click 里比对：起点在导航栏上方就一律忽略。
@@ -357,8 +368,8 @@ export default function AppLayout() {
   useEffect(() => installVisualViewportHeight(), [])
 
   useEffect(() => {
-    try { localStorage.setItem('pi_right_panel', rightPanel) } catch {}
-  }, [rightPanel])
+    if (!isMobile) try { localStorage.setItem('pi_right_panel', rightPanel) } catch {}
+  }, [rightPanel, isMobile])
 
   // Theme hydration runs before either shell mounts its wallpaper element.
   useEffect(() => {
@@ -422,15 +433,15 @@ export default function AppLayout() {
 
   /* ── 页面容器（非 chat 路由共用）── */
   // min-w-0：flex 子项默认 min-width:auto，内部宽表格会把整页撑出横向滚动（M3 手机审计修复）
-  const header = studio && (!isMobile || (route === 'home' && mobileDrawer === 'none')) && !voiceViewOpen && (
-    <StudioHeader route={route} nav={nav} pending={pending} accounts={() => setAccountsOpen(true)}
+  const header = studio && (!isMobile || route === 'home') && !voiceViewOpen && (
+    <StudioHeader pins={shortcuts.visible} route={route} nav={nav} pending={pending} accounts={() => setAccountsOpen(true)}
       search={() => setPaletteOpen(true)}
       sessions={route === 'chat' && (sidebarCollapsed || sidebarAutoHidden) ? () => {
         if (sidebarAutoHidden) setRightPanel('chat')
         if (sidebarCollapsed) toggleSidebar()
       } : undefined}
-      more={<DesktopMoreMenu studio route={route} nav={nav} items={[
-        ...RAIL_PRIMARY.filter(key => key !== 'chat' && key !== 'board').map(railItem),
+      more={<DesktopMoreMenu studio shortcuts={shortcuts} accounts={() => setAccountsOpen(true)} route={route} nav={nav} items={[
+        ...RAIL_PRIMARY.filter(key => !STUDIO_PRIMARY.some(main => main === key)).map(railItem),
         ...RAIL_MORE.map(railItem),
         ...['canvas', 'themes', 'models'].map(key => PAGE_BY_ROUTE[key]),
       ]}/>} />
@@ -439,13 +450,13 @@ export default function AppLayout() {
     <div key={route} data-workspace={route} className="flex-1 flex flex-col min-h-0 min-w-0 overflow-x-hidden page-enter">
       <Suspense fallback={<PageLoader />}>
         <PageErrorBoundary page={PAGE_BY_ROUTE[route]?.label || route}>
-          {route === 'home' ? <Home draft={draft} launchRef={launchRef} nav={nav} pending={pending}/> : <PageBody route={route} />}
+          {route === 'home' ? <Home draft={draft} launchRef={launchRef} nav={nav} decision={decision}/> : <PageBody route={route} />}
         </PageErrorBoundary>
       </Suspense>
     </div>
   )
 
-  /* 移动端统一五入口，资产与任务在更多中。 */
+  /* 手机会话列表覆盖在对话页上，保留聊天和输入状态。 */
   if (isMobile) {
     return (
       <div data-voice-view={voiceViewOpen || undefined} className={`mobile-app-root mobile-safe-top flex flex-col text-pi-text relative ${route === 'chat' ? 'mobile-chat-root' : ''}`}>
@@ -455,14 +466,41 @@ export default function AppLayout() {
         {/* 删除装饰性径向渐变背景 */}
         {/* 主内容层 */}
         <div className="flex-1 flex min-h-0 relative z-10" inert={mobilePanelOpen}>
-          {mobileDrawer === 'sessions' ? (
-            <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-              <Sidebar onNavigated={() => { setMobileDrawer('none'); nav('chat') }} onCollapse={() => setMobileDrawer('none')} />
-            </div>
-          ) : route === 'chat' ? (
-            <div className="flex-1 flex flex-col min-w-0 min-h-0">
+          {route === 'chat' ? (
+            <div className="flex-1 flex flex-col min-w-0 min-h-0"
+              onTouchStart={e => {
+                swipe.current = null
+                if (sessionsOpen || voiceViewOpen || e.touches.length !== 1 ||
+                    (e.target as Element).closest('input,textarea,button,a,pre,video,[contenteditable]')) return
+                const { clientX: x, clientY: y } = e.touches[0]
+                if (x <= 36 || (studio && window.innerWidth - x <= 36)) swipe.current = { x, y }
+              }}
+              onTouchEnd={e => {
+                const start = swipe.current
+                swipe.current = null
+                if (!start || voiceViewOpen || e.touches.length) return
+                const dx = e.changedTouches[0].clientX - start.x
+                if (Math.abs(dx) < 72 || Math.abs(e.changedTouches[0].clientY - start.y) > Math.abs(dx) / 2) return
+                if (start.x <= 36 && dx > 0) setSessionsOpen(true)
+                if (start.x > 36 && dx < 0) setRightPanel('workspace')
+              }}>
               <PageErrorBoundary page="对话">
-                <ChatArea compactHeader launchRef={launchRef} onVoiceViewChange={setVoiceViewOpen} />
+                <Dialog.Root open={sessionsOpen} onOpenChange={setSessionsOpen}>
+                  <ChatArea compactHeader studio={studio} chatDrafts={chatDrafts} rightPanel={rightPanel} onRightPanel={studio ? setRightPanel : undefined}
+                    launchRef={launchRef} onVoiceViewChange={setVoiceViewOpen}
+                    sessionsTrigger={
+                      <Dialog.Trigger className="ys-chat-tool" aria-label="打开会话列表">
+                        <PanelLeftOpen size={19} />
+                      </Dialog.Trigger>
+                    } />
+                  <Dialog.Portal>
+                    <Dialog.Overlay className="mobile-sessions-mask" />
+                    <Dialog.Content className="mobile-sessions-drawer mobile-safe-top" aria-describedby={undefined}>
+                      <Dialog.Title className="sr-only">会话列表</Dialog.Title>
+                      <Sidebar onNavigated={closeSessions} onCollapse={closeSessions} />
+                    </Dialog.Content>
+                  </Dialog.Portal>
+                </Dialog.Root>
               </PageErrorBoundary>
             </div>
           ) : pageArea}
@@ -478,11 +516,14 @@ export default function AppLayout() {
           }
         }} className="mobile-tab-bar flex flex-shrink-0 relative z-20 border-t border-pi-border" aria-label="主要导航" inert={mobilePanelOpen}>
           {([
-            { key: 'home', icon: House, label: '首页', active: !mobileMoreOpen && route === 'home' && mobileDrawer === 'none', onClick: () => { setMobileMoreOpen(false); setMobileDrawer('none'); nav('home') } },
-            { key: 'chat', icon: MessagesSquare, label: '对话', active: !mobileMoreOpen && route === 'chat' && mobileDrawer === 'none', onClick: () => { setMobileMoreOpen(false); setMobileDrawer('none'); nav('chat') } },
-            { key: 'sessions', icon: FolderClosed, label: '会话', active: !mobileMoreOpen && mobileDrawer === 'sessions', onClick: () => { setMobileMoreOpen(false); setMobileDrawer('sessions') } },
-            { key: 'board', icon: LayoutDashboard, label: '工作台', active: !mobileMoreOpen && railOwner(route) === 'board' && mobileDrawer === 'none', onClick: () => { setMobileMoreOpen(false); setMobileDrawer('none'); nav('board') } },
-            { key: 'more', icon: Ellipsis, label: '更多', active: mobileMoreOpen || (mobileDrawer === 'none' && !['home','chat','board'].includes(railOwner(route))), onClick: () => { setMobileDrawer('none'); setMobileMoreOpen(open => !open) } },
+            { key: 'home', icon: House, label: '首页', active: !mobileMoreOpen && route === 'home', onClick: () => { setMobileMoreOpen(false); nav('home') } },
+            { key: 'chat', icon: MessagesSquare, label: '对话', active: !mobileMoreOpen && route === 'chat', onClick: () => {
+              setMobileMoreOpen(false)
+              if (route === 'chat' && !mobileMoreOpen) setSessionsOpen(true)
+              else nav('chat')
+            } },
+            { key: 'board', icon: LayoutDashboard, label: '工作台', active: !mobileMoreOpen && railOwner(route) === 'board', onClick: () => { setMobileMoreOpen(false); nav('board') } },
+            { key: 'more', icon: Ellipsis, label: '更多', active: mobileMoreOpen || !['home','chat','board'].includes(railOwner(route)), onClick: () => setMobileMoreOpen(open => !open) },
           ] as const).map(item => (
             <button
               key={item.key}
@@ -514,13 +555,13 @@ export default function AppLayout() {
           </UtilityPanel>
         )}
 
-        <MobileMoreMenu
+        <MobileMoreMenu shortcuts={studio ? shortcuts : undefined}
           open={mobileMoreOpen}
           onClose={closeMobileMore}
           route={route}
-          nav={(nextRoute) => { setMobileDrawer('none'); nav(nextRoute) }}
-          onOpenPanel={(panel) => { setMobileDrawer('none'); nav('chat'); setRightPanel(panel) }}
-          onOpenTheme={() => { setMobileDrawer('none'); nav('themes') }}
+          nav={nav}
+          onOpenPanel={(panel) => { nav('chat'); setRightPanel(panel) }}
+          onOpenTheme={() => nav('themes')}
           onLogout={logout}
         />
 
@@ -591,7 +632,8 @@ export default function AppLayout() {
       <div className={`flex-1 flex flex-col min-w-0 min-h-0 relative z-10 col-canvas ${route === 'chat' ? 'chat-canvas' : ''}`}>
         {route === 'chat' ? (
           <PageErrorBoundary page="对话">
-            <ChatArea launchRef={launchRef} rightPanel={rightPanel} onRightPanel={setRightPanel} onVoiceViewChange={setVoiceViewOpen} />
+            <ChatArea studio={studio} sidebarHidden={sidebarCollapsed || sidebarAutoHidden}
+              chatDrafts={chatDrafts} launchRef={launchRef} rightPanel={rightPanel} onRightPanel={setRightPanel} onVoiceViewChange={setVoiceViewOpen} />
           </PageErrorBoundary>
         ) : pageArea}
       </div>

@@ -1,9 +1,9 @@
 @import "./workspaces.css";
 .ys-mast {
-  --ys-gold: #a28146; --mast-height: 72px;
+  --ys-gold: var(--pi-accent); --mast-height: 64px;
   height: var(--mast-height); flex: none; position: relative; z-index: 25;
   display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
-  padding-inline: clamp(20px,4.6vw,94px); color: var(--pi-text); background: var(--pi-bg);
+  padding-inline: clamp(14px,2.6vw,64px); color: var(--pi-text); background: var(--pi-bg);
   border-bottom: 1px solid var(--pi-border);
 }
 .ys-mast[data-cover] {
@@ -18,7 +18,31 @@
   color: inherit; justify-content: center; border-radius: 10px;
 }
 .ys-mast .ys-wordmark { gap: 10px; font: 400 1.5rem/1.2 KaiTi, "Kaiti SC", STKaiti, "LXGW WenKai", var(--pi-font-sans); letter-spacing: .03em }
-.ys-mast nav { gap: clamp(12px,2.6vw,54px) }
+.ys-mast nav { gap: clamp(6px,1.45vw,28px); white-space: nowrap }
+.ys-directory {
+  z-index: 90; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px;
+  width: min(880px,96vw); padding: 18px 16px; max-height: var(--radix-dropdown-menu-content-available-height);
+  overflow: auto; background: var(--pi-bg1); color: var(--pi-text); border-radius: 16px;
+  box-shadow: 0 18px 48px #030a174d;
+}
+.ys-entry, .ys-login, .ys-pin { display: flex; align-items: center; min-height: 44px }
+.ys-entry > :first-child { flex: 1; color: var(--pi-text) }
+.ys-login { padding-inline: 12px; gap: 8px; font-size: 14px }
+.ys-pin { justify-content: center; width: 36px; color: var(--pi-dim) }
+.ys-pin[data-pinned], .ys-entry [aria-current] { color: var(--pi-accent) }
+.ys-directory [role=menuitem] { cursor: pointer; border-radius: 8px }
+.ys-directory [data-highlighted] { outline: none; background: var(--pi-bg3); color: var(--pi-accent) }
+.mobile-chat-root .ys-chat-tool, .mobile-chat-root [aria-label="打开工作区"] {
+  flex: none; display: grid; place-items: center; min-width: 42px; min-height: 44px;
+  padding: 0; background: transparent; border: none; color: var(--pi-text);
+}
+:root[data-scene] .mobile-chat-root .chat-topbar { gap: 2px; padding-inline: 8px; min-height: 48px }
+@media (max-width: 1220px) {
+  .ys-mast { grid-template-columns: auto 1fr auto; padding-inline: 16px }
+  .ys-mast nav { justify-content: center; gap: 8px }
+  .ys-mast div { gap: 2px }
+  .ys-mast .ys-mood { font-size: 0; gap: 0 }
+}
 .ys-mast nav button { font-size: 15px; opacity: .82 }
 .ys-mast button:hover, .ys-mast button[aria-current=page] { opacity: 1; color: var(--pi-accent) }
 .ys-mast[data-cover] button:is(:hover,[aria-current=page]) { color: var(--ys-gold) }
@@ -27,6 +51,7 @@
 }
 .ys-mast .ys-mood { font-size: 13px; white-space: nowrap }
 .ys-mood span { gap: 3px; color: var(--ys-gold) }
+.ys-mood:not([data-tide=neutral]) span { color: color-mix(in srgb, var(--sea) 42%, var(--ys-gold)) }
 .ys-mood i { width: 2px; background: currentColor; border-radius: 2px }
 .ys-dot { position: absolute; top: 9px; right: 9px; width: 6px; height: 6px; background: var(--ys-gold); border-radius: 50% }
 .ys-account {
@@ -45,4 +70,4 @@
 .mobile-app-root .ys-wordmark { font-size: 20px; gap: 6px }
 .mobile-app-root .ys-wordmark svg { width: 29px }
 @media (max-width: 380px) { .ys-mast .ys-mood { font-size: 0; gap: 0 } }
-@media (max-width: 960px) { .ys-mast { padding-inline: 12px } .ys-mast .ys-search { display: none } }
+@media (max-width: 960px) { .ys-mast { padding-inline: 12px } }

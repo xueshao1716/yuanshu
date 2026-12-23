@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import BrandMark from '../BrandMark'
-import SceneGreeting from './SceneGreeting'
 import useSWR from 'swr'
 import { useApp } from '../../store'
 import { MessagesSquare, BrainCircuit, Wrench, FolderClosed, Plus, SquareTerminal, Command, ChevronDown, ChevronRight, PanelRight, ShieldAlert, Monitor, ImagePlus, Presentation, Clock4, Database, Download, FileText, Code2 } from 'lucide-react'
@@ -132,14 +131,18 @@ function friendlyStreamError(raw?: string) {
   return raw
 }
 
-export default function ChatArea({ launchRef, compactHeader, rightPanel, onRightPanel, onVoiceViewChange }: {
+export default function ChatArea({ studio, sidebarHidden, launchRef, compactHeader, sessionsTrigger, rightPanel, onRightPanel, onVoiceViewChange, chatDrafts }: {
+  studio: boolean
+  sidebarHidden?: boolean
+  chatDrafts?: Map<string, string>
   launchRef?: React.RefObject<import('../../pages/Home').Launch | null>
   compactHeader?: boolean
+  sessionsTrigger?: React.ReactNode
   /** 右栏状态由 AppLayout 持有；传入则顶栏显示"右栏"开关（与状态胶囊并排，不再悬浮遮挡） */
   rightPanel?: string
   onRightPanel?: (p: any) => void
   onVoiceViewChange?: (open: boolean) => void
-} = {}) {
+}) {
   const { currentSessionId, currentModel, sessions, refreshSessions, selectSession } = useApp()
   const sessionView = useRef(createSessionViewOwner())
   const sessionViewKey = sessionView.current.keyFor(currentSessionId)
@@ -246,7 +249,9 @@ export default function ChatArea({ launchRef, compactHeader, rightPanel, onRight
   const [orbPanelOpen, setOrbPanelOpen] = useState(false)
   const companion = useCompanionContext()
   const companionEmotion = companion.emotion
-  const { state: emoState, meta: emoMetaLive, publishEmotion } = companionEmotion
+  const { publishEmotion } = companionEmotion
+  const orbEmotion = companionEmotion.tide.tone === 'neutral' ? null : companionEmotion
+  const orbTitle = orbEmotion ? emoTooltip(orbEmotion.state, orbEmotion.meta) : '情绪潮汐'
   // ── 本地消息存储：从 IndexedDB 加载，与服务端数据合并 ──
   const [localMessages, setLocalMessages] = useViewState<ChatMessage[]>(viewOwner, [])
   useEffect(() => () => speech.stop(), [currentSessionId])
@@ -1263,7 +1268,6 @@ export default function ChatArea({ launchRef, compactHeader, rightPanel, onRight
     } finally { if (request === voiceRequestRef.current) setVoiceBusy(false) }
   }
 
-  // 首页：不做空洞欢迎卡，直接给高频任务入口。
   // ⚠️ 先 selectSession，再后台刷新列表：原先 `await refreshSessions()` 挡在 selectSession 前面，
   //    列表刷新一慢（会话多时 /api/sessions 要扫盘），currentSessionId 就有几秒是空的——
   //    这几秒里点附件上传就会不带 sessionId（服务端只能猜 → 卡片落到别的会话 → "传上去看不见"）。
@@ -1301,11 +1305,24 @@ export default function ChatArea({ launchRef, compactHeader, rightPanel, onRight
     { Icon: SquareTerminal, label: '终端', act: () => openPanel('terminal') },
   ]
   const openPalette = () => window.dispatchEvent(new Event('pi-open-palette'))
-  const welcome = (
+  const searchCommand = (
+    <button type="button" className={studio ? undefined : 'btn-tool'} onClick={openPalette} title="搜索命令">
+      <Command className="w-4 h-4" strokeWidth={1.8} />搜索命令
+    </button>
+  )
+  const welcome = studio ? (
+    <div className="scene-chat-actions chat-reading-column">
+      {sidebarHidden && (
+        <button type="button" onClick={newSession}>
+          <Plus size={16} />新建会话
+        </button>
+      )}
+      {compactHeader && searchCommand}
+    </div>
+  ) : (
     <div className="chat-welcome chat-workstart">
       <div className="chat-reading-column">
         <div className="workstart-hero">
-          <SceneGreeting />
           <div className="workstart-identity">
             <span className="workstart-mark"><BrandMark size={48} /></span>
             <h1>元枢</h1>
@@ -1314,9 +1331,7 @@ export default function ChatArea({ launchRef, compactHeader, rightPanel, onRight
             <button type="button" className="btn-primary" onClick={newSession}>
               <Plus className="w-4 h-4" strokeWidth={2.2} />开始新对话
             </button>
-            <button type="button" className="btn-tool" onClick={openPalette} title="搜索命令">
-              <Command className="w-4 h-4" strokeWidth={1.8} />搜索命令
-            </button>
+            {searchCommand}
           </div>
         </div>
         <section className="workstart-actions" aria-labelledby="quick-actions-title">
@@ -1407,6 +1422,7 @@ export default function ChatArea({ launchRef, compactHeader, rightPanel, onRight
       </div>
       {/* 顶栏：手机端 48px（原来 56px 加上状态栏显得顶部过高），≥640px 回到 56px */}
       <div className="chat-topbar flex items-center px-4 sm:px-5 h-10 sm:h-14 border-b border-pi-border flex-shrink-0 gap-2">
+        {sessionsTrigger}
         <div className="font-medium text-[15px] text-pi-text min-w-0 truncate">{compactHeader ? personaLabel : '对话'}</div>
         <div className="ml-auto" />
         {/* 执行状态（对标老版 .status-pill；aria-live 让屏幕阅读器感知流式开始/结束）*/}
@@ -1415,7 +1431,8 @@ export default function ChatArea({ launchRef, compactHeader, rightPanel, onRight
           <span>{agentStatus === 'busy' ? (busyFromBackground ? '后台执行中' : '执行中') : agentStatus === 'error' ? '异常' : '就绪'}</span>
         </div>
         {/* 右栏开关：紧贴状态胶囊（桌面端；原 fixed 悬浮层会遮挡头部） */}
-        {onRightPanel && (
+        {compactHeader && onRightPanel && <button className="ys-chat-tool" aria-label="新建对话" onClick={newSession}><Plus size={19}/></button>}
+        {!compactHeader && onRightPanel && (
           <button
             aria-label="打开TUI终端" title="TUI 终端"
             onClick={() => { if (rightPanel !== 'chat') onRightPanel('chat'); onRightPanel('tui') }}
@@ -1427,7 +1444,7 @@ export default function ChatArea({ launchRef, compactHeader, rightPanel, onRight
         )}
         {onRightPanel && (
           <button
-            aria-label="切换右栏"
+            aria-label={compactHeader ? '打开工作区' : '切换右栏'}
             aria-pressed={rightPanel !== 'chat'}
             title={rightPanel !== 'chat' ? '收起右栏' : '打开右栏'}
             onClick={() => onRightPanel(rightPanel === 'chat' ? 'workspace' : 'chat')}
@@ -1436,8 +1453,8 @@ export default function ChatArea({ launchRef, compactHeader, rightPanel, onRight
                 ? 'bg-pi-accent text-pi-on-accent border-pi-accent'
                 : 'border-pi-border-soft bg-pi-bg2/60 text-pi-dim hover:text-pi-text glow-hover'}`}
             >
-            <PanelRight className="w-3 h-3" strokeWidth={2} />
-            {rightPanel !== 'chat' ? RIGHT_PANEL_LABELS[rightPanel || 'workspace'] || '右栏' : '右栏'}
+            <PanelRight size={compactHeader ? 18 : 15} strokeWidth={2} />
+            {!compactHeader && (rightPanel !== 'chat' ? RIGHT_PANEL_LABELS[rightPanel || 'workspace'] || '工作区' : '工作区')}
           </button>
         )}
         <div className="chat-export-wrap">
@@ -1468,10 +1485,10 @@ export default function ChatArea({ launchRef, compactHeader, rightPanel, onRight
         </div>
         <div className="emo-pill relative flex items-center justify-center">
           <button type="button" className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center hover:bg-pi-bg2/40 relative"
-            title={`${emoTooltip(emoState, emoMetaLive)} · 情绪与声音设置`} aria-label="查看情绪潮汐与真人形象" aria-expanded={orbPanelOpen}
+            title={`${orbTitle} · 情绪与声音设置`} aria-label="查看情绪潮汐与真人形象" aria-expanded={orbPanelOpen}
             onClick={() => setOrbPanelOpen(true)}>
-            <MoodOrb state={emoState} size={26} label={`小语情绪：${emoMetaLive.label}`} />
-            <span aria-hidden="true" className="tide-label">{companionEmotion.status === 'observed' ? emoMetaLive.label : '潮汐'}</span>
+            <MoodOrb key={orbEmotion ? 'live' : 'neutral'} state={orbEmotion?.state} size={26} label={orbTitle} />
+            <span aria-hidden="true" className="tide-label">{orbEmotion?.meta.label ?? '潮汐'}</span>
           </button>
           <HerAlertBadge />
         </div>
@@ -1600,7 +1617,7 @@ export default function ChatArea({ launchRef, compactHeader, rightPanel, onRight
       )}
       <div className="mobile-composer border-t border-pi-border bg-pi-bg1 px-3 sm:px-4 py-2.5 flex-shrink-0">
         <div className="chat-reading-column mx-auto">
-          <SendBox key={sessionViewKey} streaming={requestInFlight} executionBudget={stream?.executionBudget} onStop={stop} onSend={send} onSteer={steer} onCommand={runCommand}
+          <SendBox key={sessionViewKey} drafts={chatDrafts} streaming={requestInFlight} executionBudget={stream?.executionBudget} onStop={stop} onSend={send} onSteer={steer} onCommand={runCommand}
             onOpenCall={() => setVoiceOpen(true)}
             voiceBusy={voiceBusy} onVoice={handleVoice} onVoiceTextReady={fn => { voiceTextRef.current = fn }}
             sessionId={currentSessionId} ensureSession={ensureSessionId}

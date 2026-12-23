@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Ellipsis } from 'lucide-react'
+import type { StudioNav } from '../../hooks/useStudioNav'
+import { Ellipsis, Pin, PinOff, UserRound } from 'lucide-react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import type { Route } from '../../hooks/useHashRoute'
 import { groupRoutes, railOwner } from '../../nav'
@@ -9,8 +10,10 @@ export default function DesktopMoreMenu({
   items,
   route,
   nav,
-  studio,
+  studio, shortcuts, accounts,
 }: {
+  shortcuts?: StudioNav
+  accounts?: () => void
   studio?: boolean
   items: { route: Route; icon: typeof Ellipsis; label: string }[]
   route: Route
@@ -19,7 +22,7 @@ export default function DesktopMoreMenu({
   const [open, setOpen] = useState(false)
   const owner = railOwner(route)
   const current = items.find(item => item.route === owner)
-  const moreActive = !!current
+  const moreActive = !!current && !shortcuts?.visible.includes(current.route) && !shortcuts?.visible.includes(route)
 
   return (
     <Menu.Root open={open} onOpenChange={setOpen}>
@@ -37,24 +40,35 @@ export default function DesktopMoreMenu({
       </button>
       </Menu.Trigger>
       <Menu.Portal>
-          <Menu.Content side={studio ? 'bottom' : 'right'} align={studio ? 'center' : 'start'} sideOffset={8} collisionPadding={8} className="z-50 panel !p-3 space-y-2 w-80 max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto">
+          <Menu.Content side={studio ? 'bottom' : 'right'} align={studio ? 'center' : 'start'} sideOffset={8} collisionPadding={8} className={studio ? 'ys-directory' : 'z-50 panel !p-3 space-y-2 w-80 max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto'}>
             {groupRoutes(items).map(group => (
               <Menu.Group key={group.label}>
                 <Menu.Label className="block px-3 py-1 text-xs font-medium text-pi-dim">{group.label}</Menu.Label>
-                <div className="grid grid-cols-2 gap-x-1">
-                  {group.items.map(n => (
+                <div className={studio ? 'ys-group' : 'grid grid-cols-2 gap-x-1'}>
+                  {accounts && group.items.some(n => n.route === 'soul') &&
+                    <Menu.Item className="ys-login" onSelect={accounts}><UserRound size={16}/>登录管理</Menu.Item>}
+                  {group.items.map(n => {
+                    const pinned = shortcuts?.pins.includes(n.route)
+                    const label = studio && n.route === 'models' ? '模型管理' : n.label
+                    const pinTitle = (pinned ? '取消固定' : '固定') + label
+                    return <div key={n.route} className={studio ? 'ys-entry' : 'contents'}>
                     <Menu.Item
-                      key={n.route}
                       aria-current={owner === n.route ? 'page' : undefined}
                       className={`flex items-center gap-2 px-3 min-h-11 rounded-pi-sm text-sm cursor-pointer data-[highlighted]:bg-pi-bg3 ${
                         owner === n.route ? 'bg-pi-accent/10 text-pi-text' : 'text-pi-dim hover:bg-pi-bg3 hover:text-pi-text'}`}
                       onSelect={() => nav(n.route)}
                     >
                       <n.icon className="w-4 h-4 flex-shrink-0" strokeWidth={1.8} />
-                      {n.label}
+                      {label}
                       {n.route === 'soul' && <PatchBadge />}
                     </Menu.Item>
-                  ))}
+                    {shortcuts && <Menu.Item aria-label={pinTitle} title={pinTitle} className="ys-pin"
+                      data-pinned={pinned || undefined}
+                      onSelect={e => { e.preventDefault(); shortcuts.toggle(n.route) }}>
+                      {pinned ? <PinOff size={15}/> : <Pin size={15}/>}
+                    </Menu.Item>}
+                    </div>
+                  })}
                 </div>
               </Menu.Group>
             ))}

@@ -4,6 +4,7 @@ import {
   LayoutDashboard, LayoutGrid, UserRound, MonitorCog, PackageCheck, Layers, Palette, PanelRight, ShieldCheck, Sparkles, Workflow,
   TerminalSquare, X, Download, Target, RefreshCw, Database,
 } from 'lucide-react'
+import type { StudioNav } from '../../hooks/useStudioNav'
 import ProfileManager from '../onboarding/ProfileManager'
 import { PatchBadge } from '../../soul/usePatches'
 import { APK_AVAILABLE_EVENT, APK_SHOW_EVENT, availableApk } from './AppUpdateNotice'
@@ -12,7 +13,7 @@ import { ROUTE_LABELS, groupRoutes, railOwner } from '../../nav'
 
 export type UtilityPanelKey = 'workspace' | 'deliveries' | 'terminal' | 'activity' | 'tui' | 'inspect'
 
-// 手机底部栏只有 首页/对话/会话/工作台/更多，资产、任务和创作从这里进入。
+// 手机底部栏只有 首页/对话/工作台/更多，资产、任务和创作从这里进入。
 // 但「改动验收」不再单列：它已并入工作台作为页内视图（#/review 仍是深链别名），
 // 和「工作台」并列就是同一个页面出现两次。
 const MORE_ROUTES: { route: Route; icon: typeof Sparkles; label: string }[] = [
@@ -53,7 +54,8 @@ const PANEL_ACTIONS: { panel: UtilityPanelKey; icon: typeof Sparkles; label: str
 
 const FOCUSABLE_SELECTOR = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
-export default function MobileMoreMenu({ open, onClose, route, nav, onOpenPanel, onOpenTheme, onLogout }: {
+export default function MobileMoreMenu({ open, onClose, route, nav, onOpenPanel, onOpenTheme, onLogout, shortcuts }: {
+  shortcuts?: StudioNav
   open: boolean
   onClose: () => void
   route: Route
@@ -109,6 +111,14 @@ export default function MobileMoreMenu({ open, onClose, route, nav, onOpenPanel,
   // 打开时换成只显示账号管理，关掉回到菜单。
   if (accountsOpen) return <ProfileManager open onClose={() => setAccountsOpen(false)} onLogout={onLogout} />
 
+  const frequent: Route[] = shortcuts ? [...new Set<Route>(['workshop', 'assets', 'tasks', ...shortcuts.pins])].filter(r => r !== 'models') : []
+  const recent = shortcuts?.recent.filter(r => !frequent.includes(r) && r !== 'models').slice(0, 3) || []
+  const quick = (routes: Route[], label: string) => routes.length > 0 && <section className="mb-3">
+    <h3 className="text-xs text-pi-dim px-2">{label}</h3>
+    <div className="grid grid-cols-3">{routes.map(r =>
+      <button key={r} className="mobile-more-action text-sm" onClick={() => openRoute(r)}>{ROUTE_LABELS[r]}</button>
+    )}</div>
+  </section>
   const openRoute = (nextRoute: Route) => {
     onClose()
     if (nextRoute === 'themes') onOpenTheme()
@@ -141,7 +151,9 @@ export default function MobileMoreMenu({ open, onClose, route, nav, onOpenPanel,
               <BrainCircuit size={17} />模型管理
             </button>
           </div>
-          {groupRoutes(MORE_ROUTES.filter(item => item.route !== 'models')).map(group => (
+          {quick(frequent, '常用')}
+          {quick(recent, '最近使用')}
+          {groupRoutes(MORE_ROUTES.filter(item => item.route !== 'models' && !frequent.includes(item.route))).map(group => (
             <section key={group.label} className="mb-3">
               <h3 className="px-2 pb-1 text-xs font-medium text-pi-dim">{group.label}</h3>
               <div className="grid grid-cols-2 gap-x-2">

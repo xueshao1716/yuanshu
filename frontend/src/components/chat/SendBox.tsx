@@ -35,6 +35,7 @@ export interface ExecutionBudget {
 }
 
 interface Props {
+  drafts?: Map<string, string>
   streaming: boolean
   executionBudget?: ExecutionBudget
   onStop: () => void
@@ -58,12 +59,17 @@ interface Props {
   onUploaded?: (r: { attachedTo?: string | null; guessedSession?: boolean }) => void
 }
 
-export default function SendBox({ streaming, executionBudget, onStop, onSend, onSteer, onCommand, onVoice, voiceBusy, onOpenCall, onVoiceTextReady, sessionId, ensureSession, onUploaded }: Props) {
+export default function SendBox({ drafts, streaming, executionBudget, onStop, onSend, onSteer, onCommand, onVoice, voiceBusy, onOpenCall, onVoiceTextReady, sessionId, ensureSession, onUploaded }: Props) {
   const callActive = useCallActive()
   const taRef = useRef<HTMLTextAreaElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const [value, setValue] = useState('')
+  const draftKey = sessionId || ''
+  const [value, setValue] = useState(() => drafts?.get(draftKey) || '')
+  useEffect(() => {
+    if (value) drafts?.set(draftKey, value)
+    else drafts?.delete(draftKey)
+  }, [value, draftKey, drafts])
   useEffect(() => {
     const receive = () => {
       const text = takeDraft(sessionStorage, sessionId)

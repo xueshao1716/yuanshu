@@ -1,18 +1,10 @@
-import type { CSSProperties, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import type { useXiaoyuEmotion } from '../../lib/useXiaoyuEmotion'
 
 type Emotion = ReturnType<typeof useXiaoyuEmotion>
 
 export function tideStyle(emotion: Emotion) {
-  const { valence, arousal } = emotion.state ?? {}
-  const active = emotion.status === 'observed'
-  const v = active && Number.isFinite(valence) ? Math.max(-1, Math.min(1, valence)) : 0
-  const speed = active && Number.isFinite(arousal) ? Math.max(-1, Math.min(1, arousal)) : 0
-  return {
-    '--sea': active ? `hsl(${193 - v * 42} 48% 43%)` : '#758b9d',
-    '--sun': active ? `hsl(${42 - v * 18} 93% 76%)` : '#c6d1d9',
-    '--swell': `${9 - speed * 3}s`,
-  } as CSSProperties
+  return emotion.tide.style
 }
 
 export function Waterline() {
@@ -27,13 +19,14 @@ export function Waterline() {
 export function TideScene({ emotion, observedAt, caption, children }: {
   emotion: Emotion; observedAt?: number | null; caption: string; children: ReactNode
 }) {
-  const { status, meta } = emotion
+  const { status, meta, tide } = emotion
+  const showLabel = status === 'observed' && tide.tone !== 'neutral'
   const stamp = observedAt != null ? new Date(observedAt) : null
   const source = status === 'stale' ? '连接中断 · 上次记录' : status === 'historical' ? '历史记录' : '最近对话'
-  return <div className="tide-scene" style={tideStyle(emotion)} data-status={status}>
+  return <div className="tide-scene" style={tide.style} data-status={status} data-tide={tide.tone}>
     <div className="tide-copy">
       <span>{caption}</span>
-      <strong className="mood-current">{status === 'unavailable' ? '暂无观测' : meta.label}</strong>
+      <strong className="mood-current">{status === 'unavailable' ? '暂无观测' : showLabel ? meta.label : '潮汐'}</strong>
       {status !== 'unavailable' && <small>{source}
         {stamp && Number.isFinite(stamp.getTime()) && <time dateTime={stamp.toISOString()} title={stamp.toLocaleString()}>
           {stamp.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}

@@ -4,7 +4,7 @@ import useSWR from 'swr'
 import { EmotionApi, getApiBase } from '../api'
 import { useApp } from '../store'
 import { emoMeta, type EmoMeta } from './emotion'
-import { createEmotionReceiver, emotionConnectionStatus } from './emotion-snapshot.mjs'
+import { createEmotionReceiver, emotionConnectionStatus, emotionTide } from './emotion-snapshot.mjs'
 
 export const EMO_LIVE_KEY = 'emotion-live'
 
@@ -13,7 +13,7 @@ export function useXiaoyuEmotion() {
   const { token, authed } = useApp()
   const base = getApiBase()
   const receiver = useMemo(() => createEmotionReceiver(), [base, token])
-  const { data, mutate } = useSWR(authed ? [EMO_LIVE_KEY, base, token] : null, async () => {
+  const { data, error, mutate } = useSWR(authed ? [EMO_LIVE_KEY, base, token] : null, async () => {
     const ticket = receiver.begin()
     receiver.receive(ticket, await EmotionApi.display())
     return receiver.read()
@@ -29,10 +29,11 @@ export function useXiaoyuEmotion() {
     return () => clearInterval(timer)
   }, [])
   const snapshot = authed ? data?.value ?? null : null
-  const status = emotionConnectionStatus(snapshot, now, data?.receivedAt)
+  const status = emotionConnectionStatus(snapshot, now, error || !navigator.onLine ? null : data?.receivedAt)
   const state = snapshot?.state ?? null
-  const meta = state ? emoMeta(state) : FALLBACK_META
+  const tide = emotionTide(snapshot, status)
+  const meta = state && Array.isArray(state.tags ?? []) ? emoMeta(state) : FALLBACK_META
   // Old SSE events have no global revision and only invalidate the shared GET.
   const publishEmotion = useCallback((_next: any) => { void mutate() }, [mutate])
-  return { state, meta, publishEmotion, snapshot, status }
+  return { state, meta, publishEmotion, snapshot, status, tide }
 }

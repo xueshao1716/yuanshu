@@ -99,14 +99,25 @@ test('侧栏品牌头用 PersonaMark + persona 动态身份名，不得回退渐
   const layout = read('AppLayout.tsx')
   assert.match(layout, /<BrandMark\s/, '导航栏必须仍是产品标志 BrandMark')
 })
-test('移动底栏固定为首页、对话、会话、工作台、更多，且删除可拖动 MobileFab', () => {
+test('移动底栏固定为首页、对话、工作台、更多，且删除可拖动 MobileFab', () => {
   const layout = read('AppLayout.tsx')
-  const labels = [...layout.matchAll(/label: '([^']+)'/g)].map(match => match[1])
-  const mobileTabs = labels.slice(-5)
-  assert.deepEqual(mobileTabs, ['首页', '对话', '会话', '工作台', '更多'])
+  const nav = layout.split('aria-label="主要导航"')[1].split('] as const).map(item')[0]
+  assert.deepEqual([...nav.matchAll(/label: '([^']+)'/g)].map(match => match[1]), ['首页', '对话', '工作台', '更多'])
+  assert.ok(!nav.includes("key: 'sessions'"))
   assert.ok(layout.includes('onLogout={logout}'), '移动壳必须把 logout 交给更多菜单')
   assert.ok(!layout.includes('MobileFab'), 'AppLayout 不得继续引用 MobileFab')
   assert.equal(existsSync(join(SRC, 'components', 'MobileFab.tsx')), false, '可拖动 FAB 文件必须删除')
+})
+
+test('手机会话抽屉在对话页内打开，不替换聊天区，选中或收起后关闭', () => {
+  const layout = read('AppLayout.tsx')
+  const chat = read('components', 'chat', 'ChatArea.tsx')
+  assert.ok(layout.includes('aria-label="打开会话列表"'))
+  assert.ok(chat.includes('{sessionsTrigger}'))
+  assert.ok(layout.includes('<Dialog.Content className="mobile-sessions-drawer'))
+  assert.ok(layout.includes('onNavigated={closeSessions} onCollapse={closeSessions}'))
+  assert.ok(layout.includes('setSessionsOpen(true)'))
+  assert.ok(!layout.includes("mobileDrawer === 'sessions' ?"))
 })
 
 test('更多菜单承载设置路由和辅助面板，并提供可访问状态', () => {
@@ -140,14 +151,13 @@ test('更多菜单承载设置路由和辅助面板，并提供可访问状态',
 test('更多菜单打开时底栏只能有更多一个 aria-current', () => {
   const layout = read('AppLayout.tsx')
   for (const activeContract of [
-    "active: !mobileMoreOpen && route === 'chat' && mobileDrawer === 'none'",
-    "active: !mobileMoreOpen && mobileDrawer === 'sessions'",
-    "active: !mobileMoreOpen && route === 'home' && mobileDrawer === 'none'",
-    "active: !mobileMoreOpen && railOwner(route) === 'board' && mobileDrawer === 'none'",
+    "active: !mobileMoreOpen && route === 'chat',",
+    "active: !mobileMoreOpen && route === 'home',",
+    "active: !mobileMoreOpen && railOwner(route) === 'board',",
   ]) {
     assert.ok(layout.includes(activeContract), `底栏活跃态缺少互斥契约：${activeContract}`)
   }
-  assert.ok(layout.includes("active: mobileMoreOpen || (mobileDrawer === 'none'"), '更多打开时必须保持更多活跃')
+  assert.ok(layout.includes("active: mobileMoreOpen || !['home','chat','board'].includes(railOwner(route))"), '更多打开时必须保持更多活跃')
   assert.equal((layout.match(/aria-current=\{item\.active \? 'page' : undefined\}/g) || []).length, 1, '移动底栏 aria-current 必须只由互斥 item.active 单点控制')
 })
 

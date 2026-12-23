@@ -17,7 +17,7 @@ export function PortraitState({ action, emotion, compact = false, skin = 'portra
     || (selectedSkin === 'portrait' && ['wave', 'lookaround', 'stretch'].includes(action))
   const Tag = compact ? 'span' : 'figure'
   return <Tag className={`companion-portrait${compact ? ' is-compact' : ''}`} style={compact ? tideStyle(emotion) : undefined}
-    data-action={action} data-skin={selectedSkin} data-framed={framed}>
+    data-tide={emotion.tide.tone} data-action={action} data-skin={selectedSkin} data-framed={framed}>
     {failed === imageSrc ? <span className="xiaoyu-image-fallback">立绘暂不可用</span> :
       <img src={imageSrc} alt={`元枢 · ${ACTION_LABELS[action]}`} draggable={false} onError={() => setFailed(imageSrc)} />}
     {compact && <Waterline />}

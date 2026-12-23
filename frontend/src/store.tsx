@@ -21,6 +21,10 @@ interface AppState {
 }
 
 const Ctx = createContext<AppState>(null as any)
+const accountKeys = ['sessions', 'models', 'goal-loop-history', 'soul-persona', 'home-agent-status']
+function clearAccountData(revalidate:boolean) {
+  for (const key of accountKeys) void globalMutate(key, undefined, { revalidate })
+}
 
 // swr fetcher：key 即 API 路径别名（'models' / 'sessions'）
 const fetchers = {
@@ -106,11 +110,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (e?.name === 'AbortError') { const x: any = new Error('连接超时'); x.status = 0; throw x }
       throw e
     } finally { clearTimeout(tmo) }
-    // 已退出时先作废 SWR 的旧请求去重标记；null key 的订阅不会发起请求。
-    await Promise.all([globalMutate('sessions'), globalMutate('models')])
-    setToken(tk); setApiBase(base)
+    // 向导也可以在已登录时换账号。清除旧数据和去重标记，挂载中的订阅只用新凭据重验。
+    setApiBase(base); setToken(tk)
+    clearAccountData(true)
     sessionRestorePending.current = true
-    setT(tk); setAuthed(true)
+    setCurSid(null); setT(tk); setAuthed(true)
   }, [])
 
 
@@ -124,8 +128,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       localStorage.removeItem('yuanshu_api_base')
     } catch {}
     setT(''); setAuthed(false); setCurSid(null)
-    globalMutate('sessions', undefined, { revalidate: false })
-    globalMutate('models', undefined, { revalidate: false })
+    clearAccountData(false)
   }, [])
 
   // 全局 401 踢出：主界面里任何接口鉴权失败 → 清令牌回登录页（幽灵态不可停留）

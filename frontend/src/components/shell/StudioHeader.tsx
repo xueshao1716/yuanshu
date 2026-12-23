@@ -4,17 +4,20 @@ import * as Menu from '@radix-ui/react-dropdown-menu'
 import BrandMark from '../BrandMark'
 import { useCompanionContext } from '../xiaoyu/CompanionProvider'
 import { MoodPanel } from '../panels/MoodPanel'
-import { ROUTE_LABELS, railOwner } from '../../nav'
+import { ROUTE_LABELS, STUDIO_PRIMARY, railOwner } from '../../nav'
 import type { Route } from '../../hooks/useHashRoute'
 import '../../theme/studio.css'
 
-export default function StudioHeader({ route, nav, pending, more, accounts, sessions, search }: {
-  route: Route; nav: (r:Route)=>void; pending: number; more?: ReactNode
+export default function StudioHeader({ route, nav, pending, more, accounts, sessions, search, pins }: {
+  pins: Route[]; route: Route; nav: (r:Route)=>void; pending: number; more?: ReactNode
   accounts: ()=>void; sessions?: ()=>void; search: ()=>void
 }) {
+  const primary = [...STUDIO_PRIMARY, ...pins]
+  const active = pins.includes(route) ? route : railOwner(route)
   const companion = useCompanionContext()
   const [open, setOpen] = useState(false)
   const { emotion } = companion
+  const { tide } = emotion
   return <>
     <header className="ys-mast" data-cover={route==='home' || undefined}>
       <div>
@@ -24,15 +27,16 @@ export default function StudioHeader({ route, nav, pending, more, accounts, sess
         {sessions && <button onClick={sessions} aria-label="展开会话栏"><PanelLeftOpen size={18}/></button>}
       </div>
       <nav aria-label="主导航">
-        {(['home','chat','board'] as const).map(key=><button key={key} aria-current={railOwner(route)===key?'page':undefined}
-          onClick={()=>nav(key)}>{ROUTE_LABELS[key]}</button>)}
+        {primary.map(key=><button key={key} aria-current={active===key?'page':undefined}
+          onClick={()=>nav(key)}>{key==='models' ? '模型管理' : ROUTE_LABELS[key]}</button>)}
         {more}
       </nav>
       <div>
         <button className="ys-search" onClick={search} aria-label="搜索命令" title="搜索命令 Ctrl+K"><Search size={18}/></button>
-        {route!=='chat' && <button className="ys-mood" aria-label="情绪潮汐" onClick={()=>setOpen(true)}>
-          <span aria-hidden="true">{[6,12,18,10,15,8,4].map(h=><i key={h} style={{height:h}}/>)}</span>
-          {emotion.status==='observed'?emotion.meta.label:'潮汐'}
+        {route!=='chat' && <button className="ys-mood" aria-label="情绪潮汐" onClick={()=>setOpen(true)}
+          data-tide={tide.tone} style={tide.style}>
+          <span aria-hidden="true">{tide.bars.map((h,i)=><i key={i} style={{height:h}}/>)}</span>
+          {tide.tone==='neutral'?'潮汐':emotion.meta.label}
         </button>}
         <button title="目标与跟进" aria-label="查看待决定事项" onClick={()=>nav('goals')}><Bell size={19}/>{pending>0 && <i className="ys-dot"/>}</button>
         <Menu.Root>

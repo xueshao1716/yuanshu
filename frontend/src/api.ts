@@ -46,7 +46,11 @@ try {
 let _token = readLocal(LOCAL_TOKEN_KEY, LEGACY_TOKEN_KEY)
 let _apiBase = readLocal(LOCAL_API_BASE_KEY, LEGACY_API_BASE_KEY)
 
-export function setToken(t: string) { _token = t; try { localStorage.setItem(LOCAL_TOKEN_KEY, t); localStorage.removeItem(LEGACY_TOKEN_KEY) } catch {} resetMediaTickets(); window.dispatchEvent(new Event('yuanshu-auth-change')) }
+// A home snapshot is valid only within one login and one uninterrupted connection.
+let generation = 0
+export const presenceScope = () => generation
+if (typeof window !== 'undefined') window.addEventListener('offline', () => { generation++ })
+export function setToken(t: string) { generation++; _token = t; try { localStorage.setItem(LOCAL_TOKEN_KEY, t); localStorage.removeItem(LEGACY_TOKEN_KEY) } catch {} resetMediaTickets(); window.dispatchEvent(new Event('yuanshu-auth-change')) }
 export function getToken() { return _token }
 export function setApiBase(b: string) { _apiBase = b.replace(/\/+$/, ''); try { localStorage.setItem(LOCAL_API_BASE_KEY, _apiBase); localStorage.removeItem(LEGACY_API_BASE_KEY) } catch {} }
 export function getApiBase() { return _apiBase.replace(/\/+$/, '') }
@@ -1343,7 +1347,11 @@ export const GoalLoopApi = {
   update: (id: string, patch: Partial<Pick<LoopGoal, 'title' | 'detail' | 'status'>>) => api<{ ok: boolean; goal: LoopGoal }>(goalPath(id), { method: 'PATCH', body: patch }),
   remove: (id: string) => api<{ ok: boolean }>(goalPath(id), { method: 'DELETE' }),
   run: (id: string) => api<{ ok: boolean; goal: LoopGoal; added: number }>(`${goalPath(id)}/run`, { method: 'POST', timeoutMs: 180_000 }),
-  history: () => api<{ goals: LoopGoalDetail[]; maxActive: number }>('/api/goal-loop/history'),
+  history: async () => {
+    const scope = presenceScope(), observedAt = Date.now()
+    const result = await api<{ goals: LoopGoalDetail[]; maxActive: number }>('/api/goal-loop/history')
+    return { ...result, scope, observedAt }
+  },
   resolve: (id: string, insightId: string, action: 'choose' | 'skip', optionId?: string) =>
     api<{ ok: boolean; goal: LoopGoal; prompt: string }>(`${goalPath(id)}/insights/${encodeURIComponent(insightId)}`, { method: 'POST', body: { action, optionId } }),
 }

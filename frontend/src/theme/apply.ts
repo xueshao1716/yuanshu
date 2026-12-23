@@ -34,11 +34,13 @@ export function applyThemeVars(theme: string, accent: string) {
   const c = accent || seed.accent
   const step = themeDensities()[theme]
   const scene = el.dataset.scene
+  const reading = scene === 'reading'
   const v = scene
-    ? generateTheme({ bg: '#faf9f5', text: '#223b38', light: true, accent: '#28564d', step: 0.017,
+    ? generateTheme({ bg: reading ? '#2e211c' : '#0c2035', text: reading ? '#fff7e9' : '#f2f6fb',
+        accent: reading ? '#f8c789' : '#f0d297', step: 0.045,
         overrides: { '--pi-font-display': 'var(--pi-font-sans)',
-          '--pi-dim': '#536660', '--pi-dim2': '#62716b', '--pi-bg1': '#fffefa',
-          '--pi-bg2': '#f1f1ea', '--pi-bg3': '#e5eae1', '--pi-accent-glow': 'transparent' } })
+          '--pi-dim': reading ? '#d8c6b5' : '#b6c9db', '--pi-dim2': reading ? '#cdb8a8' : '#a5bed4',
+          '--pi-bg1': reading ? '#45332a' : '#112b43', '--pi-accent-glow': 'transparent' } })
     : generateTheme({ ...seed, accent: c, ...(step > 0 ? { step } : {}) })
   for (const [k, val] of Object.entries(v)) el.style.setProperty(k, val as string)
   // 2026-11-06：浏览器也要"主题覆盖状态栏"。

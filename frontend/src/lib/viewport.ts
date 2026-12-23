@@ -6,7 +6,7 @@ function layoutViewportHeight(): number {
   return Math.max(window.innerHeight, document.documentElement.clientHeight)
 }
 
-/** WindowInsets 是物理像素。矮屏（荣耀畅玩 HD+）若把 800px 当 CSS 高度，输入框会被顶到最上。 */
+/** 两个壳均传 CSS 像素；仅对超过完整布局高度的异常上报保留旧版物理像素兜底。 */
 export function nativeImeToCss(raw: number, layoutHeight: number, dpr: number): number {
   const height = Math.max(1, layoutHeight)
   const density = Math.max(1, dpr)
@@ -15,7 +15,7 @@ export function nativeImeToCss(raw: number, layoutHeight: number, dpr: number): 
   return Math.min(n, height * 0.45)
 }
 
-let nativeKeyboardInset = 0
+const KEYBOARD_THRESHOLD = 80
 
 function isTextEditorFocused(): boolean {
   const element = document.activeElement
@@ -31,67 +31,55 @@ function isTextEditorFocused(): boolean {
  */
 function installViewportController() {
   let baseLayoutHeight = layoutViewportHeight()
-  let update = () => {}
+  let baseWidth = window.innerWidth
+  let rawImeHeight = 0
+  let layoutAdjusted = false
 
-  const visualInset = () => {
-    const viewport = window.visualViewport
-    if (!viewport) return 0
-    return Math.max(0, layoutViewportHeight() - (viewport.height + viewport.offsetTop))
-  }
-
-  const updateBaseHeight = () => {
+  const update = () => {
+    const focused = isTextEditorFocused()
     const layoutHeight = layoutViewportHeight()
-    const visualKeyboardInset = visualInset()
-    // 只在键盘关闭时更新基准，避免 adjustResize 的临时小高度污染基准。
-    if (nativeKeyboardInset <= 80 && visualKeyboardInset <= 80) baseLayoutHeight = layoutHeight
-    else if (layoutHeight > baseLayoutHeight) baseLayoutHeight = layoutHeight
-  }
-
-  const effectiveHeight = () => {
-    const layoutHeight = layoutViewportHeight()
-    const visualHeight = visibleViewportHeight()
-    const visualKeyboardInset = visualInset()
-
-    if (nativeKeyboardInset > 80) {
-      // visualViewport 已经避让时，直接使用它，不能再扣一次原生 inset。
-      if (visualKeyboardInset > 80) return visualHeight
-      // adjustResize 已经缩短布局时，使用缩短后的布局高度。
-      if (layoutHeight < baseLayoutHeight - 80) return layoutHeight
-      // overlay IME：布局没变，只能用原生 inset 计算可见高度；至少留一半以上，避免输入框被抬到屏幕上沿。
-      return Math.max(layoutHeight * 0.55, baseLayoutHeight - nativeKeyboardInset)
+    const visualHeight = Math.min(layoutHeight, visibleViewportHeight())
+    const visualInset = Math.max(0, layoutHeight - visualHeight - (window.visualViewport?.offsetTop ?? 0))
+    // 聚焦后 adjustResize 可能先于原生事件且分多帧发生。只保留基准，不单凭窗口缩小判断开键盘。
+    const keepBase = focused || rawImeHeight > KEYBOARD_THRESHOLD || visualInset > KEYBOARD_THRESHOLD
+    const widthChange = Math.abs(window.innerWidth - baseWidth)
+    if (widthChange > 0) {
+      // 旋转后系统栏会让新宽略偏离旧高。仅在显著改宽且首帧已缩短时借用旧宽；
+      // overlay 或普通分屏仍按新布局实测高度计算。
+      const rotatedAndResized = keepBase
+        && widthChange > KEYBOARD_THRESHOLD
+        && Math.abs(window.innerWidth - baseLayoutHeight) <= KEYBOARD_THRESHOLD
+        && baseWidth - layoutHeight > KEYBOARD_THRESHOLD
+      // 系统栏可能连续小幅改宽，已避让的短布局不能反过来成为新的完整高度。
+      const stillAdjusted = layoutAdjusted && widthChange <= KEYBOARD_THRESHOLD
+        && baseLayoutHeight - layoutHeight > KEYBOARD_THRESHOLD
+      if (!stillAdjusted) baseLayoutHeight = rotatedAndResized ? baseWidth : layoutHeight
+      baseWidth = window.innerWidth
+    } else if (!keepBase || layoutHeight > baseLayoutHeight) {
+      baseLayoutHeight = layoutHeight
     }
-    return visualHeight
-  }
 
-  const keyboardState = () => {
-    const visualKeyboardInset = visualInset()
-    const inset = Math.max(nativeKeyboardInset, visualKeyboardInset)
-    const open = inset > 80
-    const overlay = nativeKeyboardInset > 80 && visualKeyboardInset <= 80
-      && layoutViewportHeight() >= baseLayoutHeight - 80
-    return { inset, open, overlay }
-  }
+    const nativeKeyboardInset = nativeImeToCss(rawImeHeight, baseLayoutHeight, window.devicePixelRatio || 1)
+    const nativeOpen = nativeKeyboardInset > KEYBOARD_THRESHOLD
+    // 记录上一帧是否已经缩短，不依赖可能迟到的原生事件；首次分屏改宽仍重新测量。
+    layoutAdjusted = keepBase && baseLayoutHeight - layoutHeight > KEYBOARD_THRESHOLD
+    const inset = Math.max(nativeKeyboardInset, visualInset)
+    const keyboardOpen = focused && inset > KEYBOARD_THRESHOLD
+    // 只有布局和 visualViewport 都未避让时，才用原生 inset 缩短根布局。
+    const overlay = nativeOpen && visualInset <= KEYBOARD_THRESHOLD && !layoutAdjusted
+    const height = overlay ? Math.min(visualHeight, baseLayoutHeight - nativeKeyboardInset) : visualHeight
 
-  update = () => {
-    updateBaseHeight()
-    const height = effectiveHeight()
-    const state = keyboardState()
     document.documentElement.style.setProperty('--pi-viewport-height', `${height}px`)
-    document.documentElement.style.setProperty('--pi-keyboard-inset', `${state.inset}px`)
+    document.documentElement.style.setProperty('--pi-keyboard-inset', `${inset}px`)
     document.documentElement.style.setProperty('--pi-native-keyboard-inset', `${nativeKeyboardInset}px`)
-    const keyboardOpen = state.open && isTextEditorFocused()
     document.documentElement.classList.toggle('keyboard-open', keyboardOpen)
-    document.documentElement.classList.toggle('keyboard-overlay', keyboardOpen && state.overlay)
-    document.documentElement.classList.toggle('keyboard-native', keyboardOpen && nativeKeyboardInset > 80)
+    document.documentElement.classList.toggle('keyboard-overlay', keyboardOpen && overlay)
+    document.documentElement.classList.toggle('keyboard-native', keyboardOpen && nativeOpen)
   }
 
   const onNativeIme = (event: Event) => {
     const detail = (event as CustomEvent<{ height?: number }>).detail
-    nativeKeyboardInset = nativeImeToCss(
-      Number(detail?.height) || 0,
-      layoutViewportHeight(),
-      window.devicePixelRatio || 1,
-    )
+    rawImeHeight = Number(detail?.height) || 0
     update()
   }
 

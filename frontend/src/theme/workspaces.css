@@ -3,7 +3,7 @@
 }
 :root[data-scene] .page-header__meta { color: var(--pi-dim); font-size: 13px }
 :root[data-scene] [data-workspace] .panel {
-  background: #ffffff94; border: 1px solid var(--scene-hairline); border-radius: 14px; box-shadow: none;
+  background: var(--scene-paper); border: 1px solid var(--scene-hairline); border-radius: 14px; box-shadow: none;
 }
 :root[data-scene] [data-workspace] .panel .panel { border-inline: none; border-radius: 0; background: transparent }
 :root[data-scene] [data-workspace] :is(.btn-primary,.ys-board-date a) {
@@ -56,7 +56,7 @@
 .ys-recall form button { flex: none }
 .ys-snapshots summary { padding: 20px 0; cursor: pointer; font-size: 17px; font-weight: 600 }
 :root[data-scene] .soul-page .ys-recall form button { background: var(--pi-accent); color: var(--pi-on-accent); border-radius: 20px }
-:root[data-scene] .soul-page .ys-recall input { border-radius: 22px; padding-inline: 18px; background: #fff }
+:root[data-scene] .soul-page .ys-recall input { border-radius: 22px; padding-inline: 18px; background: var(--pi-bg1) }
 @media (max-width:780px) {
   :root[data-scene] .board-home .board-focus-grid { grid-template-columns: minmax(0,1fr); gap: 24px }
   :root[data-scene] [data-workspace] .page-header { margin-bottom: 10px; padding-top: 0 }
