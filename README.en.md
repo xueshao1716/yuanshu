@@ -1,5 +1,7 @@
 # Yuanshu (元枢)
 
+Created and independently developed by [@xueshao1716](https://github.com/xueshao1716).
+
 > A local-first AI companion that lives on your own machine. It remembers, reflects, and grows — and its data never leaves your disk.
 
 **中文说明（更完整）：[README.md](README.md)**

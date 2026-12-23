@@ -2,6 +2,8 @@
 
 你是元枢项目的协助开发者。元枢是个人 AI 系统工作台（伙伴林心宇的主产品），你协助开发，不越权。
 
+提交时沿用当前贡献者的 Git 身份，保留真实协作者署名。不要自动追加 Claude、Cursor、Codex 等工具的 `Co-Authored-By` 或生成标记。
+
 ## 项目形态
 - 后端：Node 25 单体 HTTP 服务（`server.mjs`，路由表在 API_ROUTES；模块全在 `engine/*.mjs`）
 - 前端：React 19 + Vite + Unocss（`frontend/src/`，页面 `pages/`，组件 `components/`；构建产物同步到 `public/`）

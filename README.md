@@ -5,7 +5,8 @@
 <h1 align="center">元枢 Yuanshu</h1>
 
 <p align="center">
-  <b>跑在你自己电脑上的 AI 伙伴：会记事，会反思，会长大。</b>
+  <b>跑在你自己电脑上的 AI 伙伴：会记事，会反思，会长大。</b><br>
+  创始人兼独立开发者：<a href="https://github.com/xueshao1716">@xueshao1716</a>
 </p>
 
 <p align="center">
