@@ -180,12 +180,13 @@ function PageLoader() {
 }
 
 // 元枢壳框架：顶部自绘标题栏（浏览器里渲染为 null 不占位）+ 内容区占满剩余高度
-function ShellFrame({ children, mast }: { children: ReactNode; mast?: ReactNode }) {
+function ShellFrame({ children, mast, mobile }: { children: ReactNode; mast?: ReactNode; mobile?: boolean }) {
+  if (mobile) return children
   return (
     <div className="min-h-[100dvh] h-full flex flex-col relative overflow-hidden">
       <TitleBar />
       {mast}
-      <div className="flex-1 flex min-h-0">{children}</div>
+      <div key="body" className="flex-1 flex min-h-0">{children}</div>
     </div>
   )
 }
@@ -459,13 +460,14 @@ export default function AppLayout() {
   /* 手机会话列表覆盖在对话页上，保留聊天和输入状态。 */
   if (isMobile) {
     return (
+      <ShellFrame mobile>
       <div data-voice-view={voiceViewOpen || undefined} className={`mobile-app-root mobile-safe-top flex flex-col text-pi-text relative ${route === 'chat' ? 'mobile-chat-root' : ''}`}>
         <div id="pi-wallpaper" className="fixed inset-0 z-0 pointer-events-none" />
         <PendingCallout />
         {header}
         {/* 删除装饰性径向渐变背景 */}
         {/* 主内容层 */}
-        <div className="flex-1 flex min-h-0 relative z-10" inert={mobilePanelOpen}>
+        <div key="body" className="flex-1 flex min-h-0 relative z-10" inert={mobilePanelOpen}>
           {route === 'chat' ? (
             <div className="flex-1 flex flex-col min-w-0 min-h-0"
               onTouchStart={e => {
@@ -502,6 +504,11 @@ export default function AppLayout() {
                   </Dialog.Portal>
                 </Dialog.Root>
               </PageErrorBoundary>
+            </div>
+          ) : route === 'themes' ? (
+            // 与桌面保持相同的 body → 主区 → canvas 层级和 key，切换宽度不卸载编辑器。
+            <div className="flex-1 flex min-w-0">
+              <div key="canvas" className="flex-1 flex flex-col min-w-0 min-h-0">{pageArea}</div>
             </div>
           ) : pageArea}
         </div>
@@ -570,6 +577,7 @@ export default function AppLayout() {
       {palette}
       <AssistCard open={assistOpen} onClose={closeAssist} />
       </div>
+      </ShellFrame>
     )
   }
 
@@ -629,7 +637,7 @@ export default function AppLayout() {
       {/* 会话列表：仅对话路由显示 */}
       {route === 'chat' && !sidebarCollapsed && !sidebarAutoHidden && <Sidebar onCollapse={toggleSidebar} />}
 
-      <div className={`flex-1 flex flex-col min-w-0 min-h-0 relative z-10 col-canvas ${route === 'chat' ? 'chat-canvas' : ''}`}>
+      <div key="canvas" className={`flex-1 flex flex-col min-w-0 min-h-0 relative z-10 col-canvas ${route === 'chat' ? 'chat-canvas' : ''}`}>
         {route === 'chat' ? (
           <PageErrorBoundary page="对话">
             <ChatArea studio={studio} sidebarHidden={sidebarCollapsed || sidebarAutoHidden}
