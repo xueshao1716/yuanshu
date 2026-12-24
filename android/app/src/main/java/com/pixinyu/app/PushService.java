@@ -238,37 +238,63 @@ public class PushService extends Service {
     }
 
     // 断线重连后服务器会重发没拿到结果的指令：执行中的不重复做，做完的直接补发结果
-    private final java.util.Set<String> running = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
-    private final java.util.Map<String, JSONObject> finished = java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<String, JSONObject>() {
-        @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, JSONObject> e) { return size() > 50; }
-    });
+    // 两个集合由 finished 的同一把短锁保护，执行、撤销和网络操作均在锁外。
+    private final java.util.Set<String> running = new java.util.HashSet<>();
+    private final java.util.Map<String, PhoneGrant.Reply> finished = new java.util.LinkedHashMap<String, PhoneGrant.Reply>() {
+        @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, PhoneGrant.Reply> e) { return size() > 50; }
+    };
 
     private void dispatch(String via, String base, String token, String data) {
         final JSONObject j;
         try { j = new JSONObject(data); } catch (Exception e) { return; }
         String cid = j.optString("id");
-        JSONObject prev = finished.get(cid);
+        final PhoneGrant.Reply prev;
+        synchronized (finished) {
+            prev = finished.get(cid);
+            if (prev == null && !running.add(cid)) return;
+        }
         if (prev != null) { workers.submit(() -> postResult(via, base, token, prev)); return; }
-        if (!running.add(cid)) return;
+        // 在排队前绑定原授权；忙碌时，旧指令也不能借用停止后新开的会话。
+        String cmd = j.optString("cmd");
+        boolean screenCommand = "screen".equals(PhoneCommands.capOf(cmd));
+        // 服务重建或缓存淘汰后，重发的旧动作已无法证明属于当前授权。
+        boolean unknownRetry = screenCommand && !"stop".equals(cmd) && j.optBoolean("retry");
+        YuanshuAccess access = screenCommand && !unknownRetry ? YuanshuAccess.instance : null;
+        // 三个工作线程可能都在等用户确认。去重后立即停止，排队的只剩回执。
+        if ("stop".equals(cmd) && access != null) access.revoke();
+        PhoneGrant.Ticket queuedGrant = access == null ? null : access.currentGrant();
         workers.submit(() -> {
             String id = j.optString("id");
             JSONObject out = new JSONObject();
+            PhoneGrant.Reply reply = null;
             try {
                 out.put("deviceId", PhoneControl.deviceId(this)).put("id", id);
+                if (unknownRetry) throw new Exception("重连前的手机操作已取消，请重新发起");
                 JSONObject args = j.optJSONObject("args");
-                Object r = commands.run(id, j.optString("cmd"), args == null ? new JSONObject() : args);
-                out.put("ok", true).put("data", r);
+                Object r = commands.run(id, cmd, args == null ? new JSONObject() : args, queuedGrant);
+                if (r instanceof PhoneCommands.ScreenData) {
+                    PhoneCommands.ScreenData screen = (PhoneCommands.ScreenData) r;
+                    byte[] stopped = encode(out.put("ok", false).put("error", "手机操作已停止"));
+                    out.remove("error");
+                    reply = new PhoneGrant.Reply(screen.grant, encode(out.put("ok", true).put("data", screen.data)), stopped);
+                } else {
+                    out.put("ok", true).put("data", r);
+                }
             } catch (Throwable e) {
+                out.remove("data");
                 try { out.put("ok", false).put("error", e.getMessage() == null ? e.toString() : e.getMessage()); } catch (Exception ignored) { }
             }
-            finished.put(id, out);
-            running.remove(id);
-            postResult(via, base, token, out);
+            if (reply == null) reply = new PhoneGrant.Reply(null, encode(out), null);
+            synchronized (finished) {
+                finished.put(id, reply);
+                running.remove(id);
+            }
+            postResult(via, base, token, reply);
         });
     }
 
     /** 回传结果；网络刚切换时可能失败，重试几次。 */
-    private static void postResult(String via, String base, String token, JSONObject out) {
+    private static void postResult(String via, String base, String token, PhoneGrant.Reply out) {
         for (int i = 0; i < 4; i++) {
             if (post(i == 0 ? via : base, token, "/api/phone/result", out)) return; // 直连失败后改走域名
             try { Thread.sleep(1500L * (i + 1)); } catch (InterruptedException e) { return; }
@@ -283,12 +309,14 @@ public class PushService extends Service {
                     .put("caps", new org.json.JSONArray(PhoneControl.activeCaps(this)));
                 String crash = PhoneControl.takeCrash(this);
                 if (!crash.isEmpty()) b.put("lastError", crash);
-                post(base, token, "/api/phone/hello", b);
+                post(base, token, "/api/phone/hello", new PhoneGrant.Reply(null, encode(b), null));
             } catch (Exception ignored) { }
         });
     }
 
-    private static boolean post(String base, String token, String path, JSONObject body) {
+    private static byte[] encode(JSONObject body) { return body.toString().getBytes(StandardCharsets.UTF_8); }
+
+    private static boolean post(String base, String token, String path, PhoneGrant.Reply reply) {
         try {
             HttpURLConnection c = (HttpURLConnection) new URL(base + path).openConnection();
             c.setRequestMethod("POST");
@@ -297,7 +325,7 @@ public class PushService extends Service {
             c.setReadTimeout(30000);
             c.setRequestProperty("Authorization", "Bearer " + token);
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            try (OutputStream os = c.getOutputStream()) { os.write(body.toString().getBytes(StandardCharsets.UTF_8)); }
+            try (OutputStream os = c.getOutputStream()) { os.write(reply.bytes()); }
             int code = c.getResponseCode();
             c.disconnect();
             return code < 500;

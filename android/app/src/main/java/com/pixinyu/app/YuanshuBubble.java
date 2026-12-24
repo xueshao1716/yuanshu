@@ -62,9 +62,6 @@ final class YuanshuBubble {
 
     boolean shown() { return view != null && view.getVisibility() == View.VISIBLE; }
 
-    /** 截图那一瞬间藏起来（主线程调）。 */
-    void setVisible(boolean on) { if (view != null) view.setVisibility(on ? View.VISIBLE : View.INVISIBLE); }
-
     void show() {
             WindowManager wm = (WindowManager) svc.getSystemService(Context.WINDOW_SERVICE);
             float dp = svc.getResources().getDisplayMetrics().density;

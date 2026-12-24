@@ -21,13 +21,93 @@ test('平时缩小头像，停止按钮及点按区域保留 44dp', () => {
   assert.ok(bubble.includes('wm.addView(target, lp)'))
 })
 
-test('手机控制复用一个窗口，平时关闭问小语也能停止，截图后恢复', () => {
+test('手机控制复用一个窗口，平时关闭问小语也能停止，截图期间保持可点', () => {
   const live = (access + bubble).replace(/\/\*[\s\S]*?\*\//g, '')
   assert.equal(live.split('wm.addView(').length - 1, 1)
   assert.ok(bubble.includes('YuanshuAccess.task.showBubble(active, enabled(svc))'))
-  assert.ok(access.includes('bubble.setVisible(show)'))
-  assert.ok(access.includes('finally { overlayVisible(true); }'))
+  assert.ok(!access.includes('overlayVisible(') && !bubble.includes('View.INVISIBLE'))
+  const shot = access.slice(access.indexOf('String screenshot('))
+  assert.ok(shot.includes('takeScreenshot(Display.DEFAULT_DISPLAY, ForkJoinPool.commonPool()'))
+  assert.ok(shot.lastIndexOf('requireActive(grant)') > shot.indexOf('done.await('))
+  assert.ok(shot.lastIndexOf('requireActive(grant)') < shot.indexOf('return out.get();'))
   assert.ok(access.includes('bubble.setControlling(true)'))
+})
+
+test('屏幕指令入队前绑定授权，出队时先拒绝旧票再询问用户', () => {
+  const push = java('PushService')
+  const dispatch = push.slice(push.indexOf('private void dispatch('), push.indexOf('private static void postResult('))
+  const capture = dispatch.indexOf('access.currentGrant()')
+  const enqueue = dispatch.indexOf('workers.submit(() -> {')
+  assert.ok(capture >= 0 && capture < enqueue, '必须在工作线程排队前保存授权')
+  assert.ok(dispatch.slice(enqueue).includes('commands.run(id, cmd, args == null ? new JSONObject() : args, queuedGrant)'))
+  const commands = java('PhoneCommands')
+  const screen = commands.slice(commands.indexOf('private Object screen('))
+  const stale = screen.indexOf('queuedGrant != s.currentGrant()')
+  assert.ok(stale >= 0 && stale < screen.indexOf('Confirmations.ask('))
+  assert.ok(screen.includes('PhoneGrant.Ticket grant = queuedGrant;'))
+})
+
+test('读屏与截图使用实际获准的票，缓存补发与网络重试都在写入前检查', () => {
+  const commands = java('PhoneCommands'), push = java('PushService')
+  for (const action of ['screen_read', 'screenshot']) {
+    const block = commands.split('case "' + action + '":').at(-1).split('case ')[0]
+    assert.ok(block.includes('new ScreenData(grant,'), action)
+  }
+  assert.ok(push.includes('Map<String, PhoneGrant.Reply> finished'))
+  assert.ok(push.includes('postResult(via, base, token, prev)'))
+  assert.ok(push.includes('new PhoneGrant.Reply(screen.grant,'))
+  assert.ok(push.includes('os.write(reply.bytes())'))
+})
+
+test('手势在主线程下发前复核原授权，超时清除未执行的动作', () => {
+  const gesture = access.slice(access.indexOf('private void gesture('), access.indexOf('void type('))
+  const queued = gesture.indexOf('Runnable send =')
+  const check = gesture.indexOf('!isActive(grant)')
+  assert.ok(queued >= 0 && queued < check && check < gesture.indexOf('dispatchGesture('))
+  assert.ok(gesture.includes('main.removeCallbacks(send)'))
+  assert.ok(access.includes('control.revoke()'))
+  assert.ok(java('PhoneCommands').includes('s.requireActive(grant)'))
+})
+
+test('重连时查询回执和占用指令在同一把锁内，未知的旧屏幕动作不得重做', () => {
+  const push = java('PushService')
+  assert.ok(read('engine/phone/hub.mjs').includes('retry: true'))
+  assert.match(push, /synchronized \(finished\) \{[^}]*finished\.get\(cid\)[^}]*running\.add\(cid\)/)
+  assert.match(push, /synchronized \(finished\) \{[^}]*finished\.put\(id, reply\)[^}]*running\.remove\(id\)/)
+  assert.ok(push.includes('screenCommand && !"stop".equals(cmd) && j.optBoolean("retry")'))
+  const reject = push.indexOf('if (unknownRetry) throw')
+  assert.ok(reject > 0 && reject < push.indexOf('commands.run('))
+  assert.ok(access.includes('walk(grant, n.getChild(i)'))
+})
+
+test('停止指令先去重再立即撤销，排队的回执不得二次撤销', () => {
+  const push = java('PushService')
+  const dispatch = push.slice(push.indexOf('private void dispatch('), push.indexOf('private static void postResult('))
+  const dedupe = dispatch.indexOf('!running.add(cid)')
+  const stop = dispatch.indexOf('if ("stop".equals(cmd) && access != null) access.revoke();')
+  assert.ok(dedupe >= 0 && dedupe < stop && stop < dispatch.indexOf('workers.submit(() -> {'))
+  assert.ok(!java('PhoneCommands').includes('.revoke()'))
+})
+
+test('仅屏幕授权和关键点按随授权票失效，唤醒后移除对应通知及已打开的确认框', () => {
+  const commands = java('PhoneCommands')
+  const screen = commands.slice(commands.indexOf('private Object screen('))
+  assert.equal(screen.split('Confirmations.ask(ctx, grant,').length - 1, 2)
+  assert.equal(commands.split('Confirmations.ask(ctx, id,').length - 1, 3)
+  assert.ok(access.slice(access.indexOf('private void disconnect()')).split('}')[0].includes('revoke();'))
+  const ask = java('Confirmations')
+  const watch = ask.indexOf('ticket.watch(r.latch)')
+  assert.ok(watch >= 0 && watch < ask.indexOf('show(ctx,'))
+  assert.ok(ask.includes('ticket.unwatch(r.latch)'))
+  assert.ok(ask.includes('.cancel(key,') && ask.includes('.notify(key,'))
+  assert.ok(ask.includes('activity.runOnUiThread(activity::finish)'))
+  assert.ok(java('ConfirmActivity').includes('dialog.dismiss()'))
+})
+
+test('授权超时只撤销本次尝试，不能撤销后来获准的会话', () => {
+  const grant = access.slice(access.indexOf('PhoneGrant.Ticket grant('), access.indexOf('void revoke()'))
+  assert.ok(grant.includes('attempt.cancel()'))
+  assert.ok(!grant.includes('revoke();'))
 })
 
 test('主界面进后台保留普通球，真正退出撤回控制并阻止延迟授权', () => {
@@ -65,7 +145,7 @@ test('退出或点停止时，主线程不得等待无障碍控件遍历完成',
 
 test('停止入口不可用时拒绝操作，服务销毁后不再挂窗', () => {
   assert.ok(access.includes('if (!bubble.shown()) throw'))
-  assert.ok(access.indexOf('if (!bubble.shown()) throw') < access.indexOf('grantedSession = sessionId'))
+  assert.ok(access.indexOf('if (!bubble.shown()) throw') < access.indexOf('attempt.allow()'))
   assert.ok(access.includes('instance != this'))
   assert.ok(bubble.includes('if (active || view == null) return;'))
   assert.ok(!access.includes('void showOverlay('))

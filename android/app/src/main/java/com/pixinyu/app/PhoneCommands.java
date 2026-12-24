@@ -64,7 +64,7 @@ final class PhoneCommands {
         }
     }
 
-    Object run(String id, String cmd, JSONObject a) throws Exception {
+    Object run(String id, String cmd, JSONObject a, PhoneGrant.Ticket queuedGrant) throws Exception {
         String cap = capOf(cmd);
         if (!cmd.equals("stop") && !cap.isEmpty()) {
             if (!PhoneControl.switchedOn(ctx, cap)) throw new Exception("用户没有在元枢 App 的「手机控制」里打开这一项");
@@ -107,7 +107,7 @@ final class PhoneCommands {
             case "contacts_search": return contacts(a.getString("query"));
             case "call": return call(id, a.getString("number"));
             case "sms": return sms(id, a.getString("number"), a.getString("text"));
-            default: return screen(id, cmd, a);
+            default: return screen(id, cmd, a, queuedGrant);
         }
     }
 
@@ -409,20 +409,29 @@ final class PhoneCommands {
 
     // ---------- 屏幕操作 ----------
 
-    private Object screen(String id, String cmd, JSONObject a) throws Exception {
+    static final class ScreenData {
+        final PhoneGrant.Ticket grant;
+        final JSONObject data;
+        ScreenData(PhoneGrant.Ticket grant, JSONObject data) { this.grant = grant; this.data = data; }
+    }
+
+    private Object screen(String id, String cmd, JSONObject a, PhoneGrant.Ticket queuedGrant) throws Exception {
         YuanshuAccess s = YuanshuAccess.instance;
-        if (cmd.equals("stop")) { if (s != null) s.revoke(); return new JSONObject().put("ok", true); }
+        if (cmd.equals("stop")) return new JSONObject().put("ok", true); // PushService 收到时已撤销
         if (s == null) throw new Exception("元枢的无障碍服务没有启用：请用户在系统设置 → 无障碍 → 元枢 里打开");
+        if (queuedGrant != s.currentGrant()) throw new Exception("手机操作授权已变更，旧指令已取消");
         String sid = a.optString("sessionId", "");
+        if (sid.isEmpty()) sid = "default";
+        PhoneGrant.Ticket grant = queuedGrant;
         int ticket = YuanshuAccess.task.generation();
         if (!YuanshuAccess.task.canGrant(ticket)) throw new Exception("请先打开元枢再操作手机");
-        if (!s.sessionGranted(sid.isEmpty() ? "default" : sid)) {
-            Confirmations.ask(ctx, id + "-grant", "允许元枢操作这台手机？", "元枢要读屏幕并替你点按/输入。本次对话内有效，悬浮球会变成红橙色「停」，轻点即可收回授权。支付和银行类应用一律不碰。", null, 85000);
-            s.grant(sid, ticket);
+        if (!grant.matches(sid)) {
+            Confirmations.ask(ctx, grant, id + "-grant", "允许元枢操作这台手机？", "元枢要读屏幕并替你点按/输入。本次对话内有效，悬浮球会变成红橙色「停」，轻点即可收回授权。支付和银行类应用一律不碰。", null, 85000);
+            grant = s.grant(sid, ticket, grant);
         }
-        if (!s.sessionGranted(sid.isEmpty() ? "default" : sid)) throw new Exception("手机操作已停止");
+        s.requireActive(grant);
         switch (cmd) {
-            case "screen_read": return s.read();
+            case "screen_read": return new ScreenData(grant, s.read(grant));
             case "tap": {
                 s.checkNotBlocked();
                 if (a.has("elementId")) {
@@ -430,23 +439,25 @@ final class PhoneCommands {
                     String danger = YuanshuAccess.sensitiveLabel(n);
                     // v2.238.0：默认「只在花钱前问我」——发送/删除直接点，付款/下单/转账仍要确认
                     boolean money = danger != null && YuanshuAccess.MONEY_TEXT.matcher(danger).find();
-                    if (danger != null && (money || !YuanshuAccess.moneyOnly(ctx))) Confirmations.ask(ctx, id, "元枢要点「" + YuanshuNotifs.clip(danger, 20) + "」",
+                    if (danger != null && (money || !YuanshuAccess.moneyOnly(ctx))) Confirmations.ask(ctx, grant, id, "元枢要点「" + YuanshuNotifs.clip(danger, 20) + "」",
                         money ? "这一下可能会付款、下单或转账。确认是你要的再允许。" : "这一下可能会发送、付款或删除东西。确认是你要的再允许。", null, 85000);
-                    if (!s.sessionGranted(sid.isEmpty() ? "default" : sid)) throw new Exception("手机操作已停止");
-                    s.tapNode(n);
+                    s.tapNode(grant, n);
                 } else {
-                    s.tapAt((float) a.getDouble("x"), (float) a.getDouble("y"));
+                    s.tapAt(grant, (float) a.getDouble("x"), (float) a.getDouble("y"));
                 }
                 return new JSONObject().put("ok", true);
             }
             case "type": {
                 s.checkNotBlocked();
-                s.type(a.has("elementId") ? s.node(a.getString("elementId")) : null, a.getString("text"));
+                s.type(grant, a.has("elementId") ? s.node(a.getString("elementId")) : null, a.getString("text"));
                 return new JSONObject().put("ok", true);
             }
-            case "swipe": s.swipe(a.getString("direction")); return new JSONObject().put("ok", true);
-            case "key": s.key(a.getString("key")); return new JSONObject().put("ok", true);
-            case "screenshot": { String png = s.screenshot(); return new JSONObject().put("png", png).put("scale", s.lastShotScale); }
+            case "swipe": s.swipe(grant, a.getString("direction")); return new JSONObject().put("ok", true);
+            case "key": s.key(grant, a.getString("key")); return new JSONObject().put("ok", true);
+            case "screenshot": {
+                String png = s.screenshot(grant);
+                return new ScreenData(grant, new JSONObject().put("png", png).put("scale", s.lastShotScale));
+            }
             default: throw new Exception("手机端不认识这个动作：" + cmd + "（App 可能需要升级）");
         }
     }
