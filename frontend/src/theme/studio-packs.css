@@ -14,6 +14,12 @@
   display:inline-flex; align-items:center; gap:6px; cursor:pointer; min-height:44px; padding-inline:10px; border-radius:8px;
 }
 .ys-import,.ys-packs summary { color:var(--pi-accent) }
+.ys-import { position:relative }
+.ys-import input { position:absolute; inset:0; width:100%; opacity:0; cursor:pointer }
+.ys-import:focus-within { outline:2px solid var(--pi-accent); outline-offset:2px }
+@media (prefers-reduced-motion:no-preference) {
+  .ys-proof-frame[data-motion=system] div { transition:background-color 160ms ease-out }
+}
 .ys-pack-row button:is(:hover,[aria-pressed=true]), .ys-import:hover { background:var(--pi-bg2); color:var(--pi-text) }
 .ys-pack-row button[aria-pressed=true] { box-shadow:inset 0 -2px var(--pi-accent) }
 .ys-pack-editor { display:grid; grid-template-columns:minmax(0,1.45fr) minmax(300px,1fr); gap:clamp(16px,3vw,36px) }

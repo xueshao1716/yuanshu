@@ -1,5 +1,11 @@
 :root[data-scene][data-scene-tone=light] { color-scheme: light }
-:root[data-scene-material=paper] { --scene-paper: var(--pi-bg1) }
+@media (prefers-reduced-motion:no-preference) {
+  :root[data-scene=pack][data-scene-motion=system] .ys-intro form { transition:background-color 160ms ease-out }
+}
+:root[data-scene][data-scene-material=paper] { --scene-paper: var(--pi-bg1) }
+@media (max-width:599px) and (orientation:portrait) {
+  :root[data-scene=pack] { --scene-surface-art: var(--scene-mobile-art,var(--scene-art)) }
+}
 :root[data-scene-material=paper] .ys-sky[data-pack-art] {
   background: linear-gradient(115deg, var(--pi-bg) 40%, color-mix(in srgb,var(--pi-accent) 14%,var(--pi-bg)) 40% 65%,
     color-mix(in srgb,var(--pi-accent) 28%,var(--pi-bg)) 65% 80%,color-mix(in srgb,var(--pi-accent) 40%,var(--pi-bg)) 80%);
@@ -8,7 +14,7 @@
   background: radial-gradient(ellipse at 80% 35%,color-mix(in srgb,var(--pi-accent) 53%,transparent),transparent 50%),
     linear-gradient(130deg,var(--pi-bg) 35%,color-mix(in srgb,var(--pi-accent) 22%,var(--pi-bg)));
 }
-:root[data-scene-tone=light], :root[data-scene=pack] {
+:root[data-scene][data-scene-tone=light], :root[data-scene=pack][data-scene-material] {
   --scene-glow: color-mix(in srgb,var(--pi-accent) 24%,var(--pi-bg));
   --veil: color-mix(in srgb, var(--pi-bg) 94%, transparent);
   --wash: color-mix(in srgb, var(--pi-bg) 80%, transparent);

@@ -3,6 +3,19 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { httpJsonFetch, httpBufferFetch } from '../http.mjs';
 import { observeMediaRequest, recordMediaFailure, readMediaJson } from './observations.mjs';
 
+export function providerFrame(provider, size) {
+  if (provider === 'minimax') {
+    const ratioMap = { '1024x1024': '1:1', '832x1472': '9:16', '1472x832': '16:9', '1024x1792': '9:16', '1792x1024': '16:9' };
+    return ratioMap[size] || '9:16';
+  }
+  if (provider === 'aliyun-bailian') {
+    const sizeMap = { '1472x832': '1280*720', '1024x1024': '1024*1024', '832x1472': '720*1280', '736x1312': '720*1280', '720x1280': '720*1280', '1920x1920': '1024*1024' };
+    return sizeMap[size] || '1024*1024';
+  }
+  const sizeMap = { '1472x832': [896, 512], '1024x1024': [512, 512], '832x1472': [512, 896], '736x1312': [512, 896], '720x1280': [512, 896], '1920x1920': [768, 768] };
+  return sizeMap[size] || [512, 512];
+}
+
 export function imageProviderSize(provider, modelId, size = '1024x1024') {
   if (provider !== 'volces-ark' || !/seedream/i.test(modelId)) return size;
   return { '1024x1024': '1920x1920', '832x1472': '1440x2560', '736x1312': '1440x2560',
@@ -40,18 +53,16 @@ export async function generateProviderImage({ provider, modelId, prompt, size, i
   };
   const params = { ...(seed != null ? { seed } : {}), ...(negative ? { negative_prompt: negative } : {}) };
   if (provider === 'aliyun-bailian') {
-    const sizeMap = { '1024x1024': '1024*1024', '832x1472': '720*1280', '736x1312': '720*1280', '720x1280': '720*1280', '1920x1920': '1024*1024' };
     const host = (baseUrl || '').includes('maas.aliyuncs.com') ? baseUrl.replace(/\/compatible-mode\/v1.*$/, '') : '';
     const apiBase = host || 'https://token-plan.cn-beijing.maas.aliyuncs.com';
     const data = await decode(await post(`${apiBase}/api/v1/services/aigc/multimodal-generation/generation`, {
       model: modelId, input: { messages: [{ role: 'user', content: [...(image ? [{ image }] : []), { text: prompt }] }] },
-      parameters: { size: sizeMap[size] || '1024*1024', n: 1, ...params },
+      parameters: { size: providerFrame(provider, size), n: 1, ...params },
     }));
     return requireImage(data?.output?.choices?.[0]?.message?.content?.find?.(c => c?.image)?.image);
   }
   if (provider === 'minimax') {
-    const ratioMap = { '1024x1024': '1:1', '832x1472': '9:16', '1472x832': '16:9', '1024x1792': '9:16', '1792x1024': '16:9' };
-    const body = { model: modelId, prompt, aspect_ratio: ratioMap[size] || '9:16', response_format: 'url', ...params };
+    const body = { model: modelId, prompt, aspect_ratio: providerFrame(provider, size), response_format: 'url', ...params };
     let r = await post(`${base}/v1/image_generation`, body);
     if ([404, 405, 501].includes(r.status)) r = await post(`${base}/image_generation`, body);
     const data = await decode(r);
@@ -88,13 +99,14 @@ export async function generateProviderImage({ provider, modelId, prompt, size, i
     throw new Error(`modelscope 任务超时（90s，任务号 ${created.task_id}）；请查询原任务，不要重复提交`);
   }
   if (!accountId) throw new Error('cloudflare-ai 未配置 account_id（模型管理中添加）');
-  const sizeMap = { '1024x1024': [512, 512], '832x1472': [512, 896], '736x1312': [512, 896], '720x1280': [512, 896], '1920x1920': [768, 768] };
-  const [width, height] = sizeMap[size] || [512, 512];
+  const [width, height] = providerFrame(provider, size);
   const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/${modelId}`;
   const multipart = /flux-2/.test(modelId);
   if (/leonardo\/phoenix/.test(modelId) || multipart) {
     const boundary = `----yuanshu${Math.floor(Math.random() * 1e9)}`;
-    const body = multipart ? `--${boundary}\r\nContent-Disposition: form-data; name="prompt"\r\n\r\n${prompt}\r\n--${boundary}--\r\n`
+    const fields = ['1472x832','832x1472'].includes(size) ? {prompt,width,height} : {prompt};
+    const body = multipart ? Object.entries(fields).map(([name,value]) =>
+      `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`).join('') + `--${boundary}--\r\n`
       : JSON.stringify({ prompt, width, height, steps: 4, ...params });
     const r = await observeMediaRequest(observation, () => httpBufferFetch(url, { method: 'POST', headers: { ...headers,
       ...(multipart ? { 'Content-Type': `multipart/form-data; boundary=${boundary}` } : {}) }, body, timeout: 180000, signal }));

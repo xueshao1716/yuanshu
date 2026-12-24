@@ -1,10 +1,12 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { packBackdrop } from './pack'
 import { currentScene, observeScene, saveScene, sceneArt, type Scene } from './scene'
 
 export default function ScenePicker() {
   const active = useSyncExternalStore(observeScene, currentScene)
   const [draft, setDraft] = useState<Scene | null>(null)
   const [status, setStatus] = useState('')
+  useEffect(() => { setDraft(null) }, [active])
   const next = draft ?? active
   const change = (patch: Partial<Scene>) => { setDraft({ ...next, ...patch }); setStatus('') }
   async function apply() {
@@ -14,8 +16,11 @@ export default function ScenePicker() {
     catch { setStatus('仅本机生效，请重试') }
   }
   return <section className="scene-picker mb-8" aria-label="场景与画风">
-    <div className="scene-preview">
-      {next.mode === 'scene' && sceneArt(next) && <img src={sceneArt(next)} alt="" />}
+    <div className="scene-preview" style={next.pack ? {background:packBackdrop(next.pack)} : undefined}>
+      {next.mode === 'scene' && sceneArt(next) && <picture>
+        {next.pack?.mobile && <source media="(max-width:599px) and (orientation:portrait)" srcSet={next.pack.mobile}/>}
+        <img src={sceneArt(next)} alt="" />
+      </picture>}
       <span>{next.mode === 'classic' ? '经典界面' : next.pack?.name || (next.scene === 'coast' ? '星海相遇' : '窗边晚读')}</span>
     </div>
     <fieldset disabled={status === '正在同步'} className="min-w-0">

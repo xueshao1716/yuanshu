@@ -114,7 +114,8 @@ export type AutoState = { mode: AutoMode; dir: AutoDir; theme: string; overridde
 export function evaluateAuto(now = _now()): AutoState | null {
   const data = document.documentElement.dataset
   const cfg = getAutoConfig()
-  if (!data.scene || cfg.mode === 'off') delete data.sceneTone
+  if (cfg.mode === 'off' && data.scene === 'pack' && data.packTone) data.sceneTone = data.packTone
+  else if (!data.scene || cfg.mode === 'off') delete data.sceneTone
   if (cfg.mode === 'off') { writeOverride(null); return null }
   const natural = naturalDir(cfg, now)
   if (data.scene) data.sceneTone = natural

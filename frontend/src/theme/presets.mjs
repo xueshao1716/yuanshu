@@ -1,3 +1,9 @@
+export function artSize(provider,vertical) {
+  if (['minimax','aliyun-bailian','cloudflare-ai','volces-ark'].includes(provider))
+    return vertical?'832x1472':'1472x832'
+  return vertical?'1024x1536':'1536x1024'
+}
+
 function create(name, tone, material, light, dark) {
   const colors = ([bg,text,accent])=>({bg,text,accent})
   return { version:1,name,tone,material,motion:'system',step:.045,light:colors(light),dark:colors(dark) }

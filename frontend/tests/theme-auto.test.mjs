@@ -54,6 +54,17 @@ function load() {
 
 const at = (h, m = 0) => new Date(2026, 10, 17, h, m, 0)
 
+test('关闭自动后恢复主题包手选明暗，定时检查不清除', () => {
+  const { t, dataset } = load()
+  Object.assign(dataset,{scene:'pack',packTone:'light'})
+  t.setAutoClock(() => at(22))
+  t.updateAutoConfig({mode:'time'},false)
+  assert.equal(dataset.sceneTone,'dark')
+  t.updateAutoConfig({mode:'off'},false)
+  t.evaluateAuto()
+  assert.equal(dataset.sceneTone,'light')
+})
+
 test('场景跟随时段但不覆盖经典偏好；返回经典按当前时段接管', () => {
   const { t, dataset, applied, fire } = load()
   dataset.scene = 'reading'

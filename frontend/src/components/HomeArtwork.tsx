@@ -2,7 +2,7 @@ import { useState, useSyncExternalStore } from 'react'
 import HomeAtmosphere from './HomeAtmosphere'
 import { sceneArt, type Scene } from '../theme/scene'
 
-const portraits = {
+export const portraits = {
   coast: {
     ink: new URL('../theme/scenes/star-tide-portrait.webp', import.meta.url).href,
     photo: new URL('../theme/scenes/coast-photo-portrait.webp', import.meta.url).href,
@@ -21,25 +21,20 @@ function watchOrientation(notify: () => void) {
 
 export default function HomeArtwork({ scene, living }: { scene: Scene; living: boolean }) {
   const wide = sceneArt(scene)
-  const portrait = portraits[scene.scene][scene.style]
+  const portrait = scene.pack?.mobile || portraits[scene.scene][scene.style]
   const [fallback, setFallback] = useState(false)
   // 旋转时 picture 候选加载失败可能静默保留旧图。让主图和遮罩共用一次选择。
   const vertical = useSyncExternalStore(watchOrientation, isVertical)
-  if (scene.pack) {
-    const art = vertical ? scene.pack.mobile || wide : wide
-    return <div className="ys-sky" data-pack-art="">
-      {art && <img key={art} src={art} alt="" fetchPriority="high"/>}
-    </div>
-  }
-  const showPortrait = living && vertical && !fallback
+  const showPortrait = scene.pack ? !!scene.pack.mobile && vertical && !fallback : living && vertical && !fallback
   const src = showPortrait ? portrait : wide
 
-  return <div className="ys-sky" data-art={living ? scene.scene + '-' + scene.style : undefined}
-    data-depth={living ? (showPortrait ? 'responsive' : 'wide') : undefined}>
-    <img key={src} src={src} alt="" fetchPriority="high" onError={e => {
+  return <div className="ys-sky" data-pack-art={scene.pack ? '' : undefined}
+    data-art={!scene.pack && living ? scene.scene + '-' + scene.style : undefined}
+    data-depth={!scene.pack && living ? (showPortrait ? 'responsive' : 'wide') : undefined}>
+    {src && <img key={src} src={src} alt="" fetchPriority="high" onError={e => {
       e.currentTarget.hidden = true
       if (showPortrait) setFallback(true)
-    }}/>
-    {living && <HomeAtmosphere/>}
+    }}/>}
+    {!scene.pack && living && <HomeAtmosphere/>}
   </div>
 }

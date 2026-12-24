@@ -1,12 +1,12 @@
 import { getApiBase, getToken, MediaApi } from '../api'
 import { fileAccess } from '../lib/file-access'
-import { extractPalette } from './presets.mjs'
+import { artSize, extractPalette } from './presets.mjs'
 import type { Model } from '../types'
 
 export async function paintArt(model:Model, brief:string, vertical:boolean) {
   const prompt = brief + '。用作工作台整幅背景，无字、无水印，低噪点。' +
     (vertical ? '竖构图，主体位于上三分之一，下半部简洁。' : '横构图，主体靠右，左半部大面积留白。')
-  const result = await MediaApi.image({provider:model.provider, modelId:model.id, prompt, size:vertical?'1024x1536':'1536x1024'})
+  const result = await MediaApi.image({provider:model.provider, modelId:model.id, prompt, size:artSize(model.provider,vertical)})
   if (!result.image || new URL(result.image, 'https://workspace.invalid').pathname !== '/api/ws/file') {
     throw new Error('未收到工作台本地图片，请从资产库手动导入')
   }

@@ -1,6 +1,8 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { api } from '../api'
-import { currentScene, observeScene, saveScene, type Scene } from './scene'
+import { currentScene, observeScene, previousScene, rememberScene, saveScene, sceneArt } from './scene'
+import { portraits } from '../components/HomeArtwork'
+import { prepareArt } from './pack-art'
 import { validatePack } from '../../../shared/theme-schema.mjs'
 import { presets, briefs } from './presets.mjs'
 import { packBackdrop, type ThemePack } from './pack'
@@ -22,7 +24,7 @@ export default function ThemeStudio({tab,open}:{tab:string;open:(value:string)=>
   const [packs,setPacks]=useState<ThemePack[]>([])
   const [draft,edit]=useState<ThemePack>(()=>active.pack || presets[0])
   const [brief,describe]=useState(active.pack?.name || briefs[0])
-  const [previous,setPrevious]=useState<Scene>()
+  const [previous,setPrevious]=useState(previousScene)
   const [busy,lock]=useState(false)
   const [status,say]=useState('')
   const [error,fail]=useState('')
@@ -43,11 +45,30 @@ export default function ThemeStudio({tab,open}:{tab:string;open:(value:string)=>
     edit(validatePack(p));describe(description);say('');fail('');open('主题工坊')
   }
   const apply=(pack:ThemePack)=>run(async()=>{
-    validatePack(pack)
-    setPrevious(active)
+    pack=validatePack(pack)
+    if (active.mode!=='scene' || JSON.stringify(active.pack)!==JSON.stringify(pack)) {
+      rememberScene(active)
+      setPrevious(active)
+    }
     try { await saveScene({...active,mode:'scene',motion:pack.motion,pack}) }
     catch {throw new Error('仅本机生效，请确认服务端版本并重试')}
     say('已应用 · '+pack.name)
+  })
+  const copyScene=()=>run(async()=>{
+    const reading=active.scene==='reading'
+    const copy=async (url:string)=>{
+      const response=await fetch(url)
+      if(!response.ok) throw new Error('无法读取内置场景，请刷新后重试')
+      return (await prepareArt(await response.blob())).art
+    }
+    const desktop=await copy(sceneArt(active))
+    const mobile=await copy(portraits[active.scene][active.style])
+    preview({
+      version:1,name:(reading?'窗边晚读':'星海相遇')+' · 副本',step:.045,material:'glass',
+      motion:active.motion,tone:'dark',desktop,mobile,
+      light:reading?{bg:'#fbf4e9',text:'#362119',accent:'#89461f'}:{bg:'#f2f7fb',text:'#14293e',accent:'#175d88'},
+      dark:reading?{bg:'#2e211c',text:'#fff7e9',accent:'#f8c789'}:{bg:'#0c2035',text:'#f2f6fb',accent:'#f0d297'}
+    })
   })
   function gallery(title:string, list:ThemePack[], builtin=false) {
     if(!list.length)return null
@@ -70,7 +91,7 @@ export default function ThemeStudio({tab,open}:{tab:string;open:(value:string)=>
   }
   return <fieldset disabled={busy} className="ys-packs" hidden={tab!=='我的主题' && tab!=='主题工坊'}>
     <div className="ys-pack-row mb-3">
-      <label className="ys-import">导入 .ystheme<input hidden type="file" accept=".ystheme,application/json" onChange={e=>{
+      <label className="ys-import">导入 .ystheme<input type="file" accept=".ystheme,application/json" onChange={e=>{
         const file=e.target.files?.[0]; e.target.value=''
         if(file)run(async()=>{
           if(file.size>1700000) throw new Error('主题包过大')
@@ -78,7 +99,11 @@ export default function ThemeStudio({tab,open}:{tab:string;open:(value:string)=>
         })
       }}/></label>
       {active.pack && <button onClick={()=>preview(active.pack!)}>编辑当前</button>}
-      {previous && <button onClick={()=>run(async()=>{await saveScene(previous);setPrevious(undefined);say('已恢复上次外观')})}>恢复上次外观</button>}
+      {active.mode==='scene' && !active.pack && <button onClick={copyScene}>基于当前场景新建</button>}
+      {previous && <button onClick={()=>run(async()=>{
+        await saveScene(previous)
+        rememberScene();setPrevious(undefined);say('已恢复上次外观')
+      })}>恢复上次外观</button>}
       <span role="status">{busy?'处理中…':status}</span>
       {error && <span role="alert">{error}</span>}
     </div>

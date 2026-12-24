@@ -125,7 +125,7 @@
 :root[data-scene] body [data-chat-content] {
   background:
     linear-gradient(112deg, color-mix(in srgb, var(--pi-bg) 94%, transparent), color-mix(in srgb, var(--pi-bg) 79%, transparent)),
-    var(--scene-art) 2% 12% / max(175%,150vh) auto no-repeat, var(--pi-bg);
+    var(--scene-surface-art,var(--scene-art)) 2% 12% / max(175%,150vh) auto no-repeat, var(--pi-bg);
   scrollbar-color: var(--scene-glow) transparent;
 }
 :root[data-scene] .ys-intro h1 { white-space: pre-wrap; overflow-wrap: anywhere }

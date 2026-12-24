@@ -54,13 +54,19 @@ function display(s: Scene) {
   setScenePack(s.mode === 'scene' ? s.pack || undefined : undefined)
   delete root.dataset.sceneTone
   delete root.dataset.sceneMaterial
+  delete root.dataset.packTone
+  root.style.removeProperty('--scene-mobile-art')
   if (s.mode === 'classic') {
     delete root.dataset.scene
     delete root.dataset.sceneMotion
     root.style.removeProperty('--scene-art')
   } else {
     root.dataset.scene = s.pack ? 'pack' : s.scene
-    if (s.pack) root.dataset.sceneMaterial = s.pack.material
+    if (s.pack) {
+      root.dataset.sceneMaterial = s.pack.material
+      root.dataset.packTone = s.pack.tone
+      if (s.pack.mobile) root.style.setProperty('--scene-mobile-art', 'url(' + JSON.stringify(s.pack.mobile) + ')')
+    }
     root.dataset.sceneMotion = s.motion
     root.style.setProperty('--scene-art', sceneArt(s) ? 'url(' + JSON.stringify(sceneArt(s)) + ')' : 'none')
   }
@@ -88,6 +94,22 @@ export function restoreScene(value: unknown, version: number) {
   if (JSON.stringify(current) !== JSON.stringify(next)) update(next)
 }
 
+const undoKey = 'yuanshu-scene-undo-v1'
+let remembered: Scene | undefined
+export function previousScene() {
+  if (remembered) return remembered
+  try {
+    const raw = sessionStorage.getItem(undoKey)
+    if (raw) return normalize(JSON.parse(raw))
+  } catch {}
+}
+export function rememberScene(scene?: Scene) {
+  remembered = scene
+  try {
+    sessionStorage.removeItem(undoKey)
+    if (scene) sessionStorage.setItem(undoKey, JSON.stringify(scene))
+  } catch {}
+}
 let writes = Promise.resolve()
 export function saveScene(s: Scene) {
   s = normalize(s)

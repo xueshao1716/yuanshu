@@ -3,6 +3,8 @@ import { useApp } from '../store'
 import { useMediaModel } from '../hooks/useMediaModel'
 import { paintArt, prepareArt } from './pack-art'
 import { packBackdrop, type ThemePack } from './pack'
+import { generateTheme } from './generate.mjs'
+import { autoState } from './auto'
 
 type Props = { pack:ThemePack; edit:(p:ThemePack)=>void; brief:string; describe:(b:string)=>void;
   run:(job:()=>Promise<void>)=>void; design:()=>void; locked:boolean }
@@ -13,6 +15,8 @@ export default function PackEditor({pack:p,edit,brief,describe,run,design,locked
   const [side,setSide] = useState<'desktop'|'mobile'>('desktop')
   const [sample,setSample] = useState(true)
   const tone = p.tone, colors=p[tone]
+  const auto = autoState()
+  const vars = generateTheme({...colors,step:p.step,light:tone==='light'})
   const vertical = side==='mobile'
   const art = p[side] || p.desktop || p.mobile
   const useArt = async (blob:Blob) => {
@@ -21,9 +25,9 @@ export default function PackEditor({pack:p,edit,brief,describe,run,design,locked
   }
   return <div className="ys-pack-editor">
     <div className="ys-proof">
-      <div className="ys-proof-frame" data-vertical={vertical} style={{background:packBackdrop(p),color:colors.text}}>
+      <div className="ys-proof-frame" data-motion={p.motion} data-vertical={vertical} style={{background:packBackdrop(p),color:colors.text}}>
         {art && <img src={art} alt="主题背景预览"/>}
-        <div style={{background:colors.bg+'f2'}}>
+        <div style={{background:vars['--pi-bg1']+(p.material==='paper'?'':'f2')}}>
           <strong>{p.name || '未命名'}</strong>
           <p>今天想聊些什么？</p>
           <span style={{color:colors.accent}}>继续对话</span>
@@ -35,6 +39,7 @@ export default function PackEditor({pack:p,edit,brief,describe,run,design,locked
         <button aria-pressed={tone==='light'} onClick={()=>edit({...p,tone:'light'})}>浅色</button>
         <button aria-pressed={tone==='dark'} onClick={()=>edit({...p,tone:'dark'})}>深色</button>
       </div>
+      {auto && auto.dir!==tone && <p>自动切换已开启，现在应用会显示{auto.dir==='light'?'浅色':'深色'}。</p>}
     </div>
     <fieldset disabled={locked} className="min-w-0 space-y-3">
       <input aria-label="主题名" maxLength={32} placeholder="给主题取名" value={p.name} onChange={e=>edit({...p,name:e.target.value})}/>
@@ -42,7 +47,7 @@ export default function PackEditor({pack:p,edit,brief,describe,run,design,locked
         value={brief} onChange={e=>describe(e.target.value)}/>
       <div className="ys-pack-row">
         <button className="btn-secondary" disabled={!brief.trim()} onClick={design}>让元枢配色</button>
-        <label className="ys-import">上传背景<input hidden type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{
+        <label className="ys-import">上传背景<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{
           const file=e.target.files?.[0]; e.target.value=''
           if (file) run(()=>useArt(file))
         }}/></label>
