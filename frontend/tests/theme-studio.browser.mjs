@@ -4,6 +4,7 @@ import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { validatePack } from '../../shared/theme-schema.mjs'
+import { checkGallery } from './theme-gallery.browser.mjs'
 
 const vite=await createServer({server:{host:'127.0.0.1',port:0,open:false,proxy:null},plugins:[{
   name:'theme-fixture',
@@ -77,6 +78,10 @@ try {
       }
       if(data.immersion)immersion=data.immersion
       if(data.action==='save')packs.push(validatePack(data.pack))
+      if(data.action==='delete'){
+        const index=packs.findIndex(p=>p.name===data.name)
+        if(index!==-1)packs.splice(index,1)
+      }
       return route.fulfill({json:{packs,immersion,auto:data.auto}})
     })
     page.setDefaultTimeout(12000)
@@ -205,6 +210,7 @@ try {
     assert.equal(immersion.pack?.name,sample.name)
     assert.equal(immersion.pack?.tone,'dark')
     await fits()
+    await checkGallery(page,width)
     assert.deepEqual(errors,[])
     console.log(width,'px: appearance, media, sampling, save, apply, rollback, import, export and rejected file OK')
     await page.close()
