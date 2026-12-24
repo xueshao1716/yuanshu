@@ -4,8 +4,8 @@ import { resolve } from 'node:path'
 
 export async function checkDepth({page,home,mode,requests,width,height,repo,masks:loaded}) {
   const img = home.locator('.ys-sky img')
-  const art = () => requests.filter(p=>/star-tide|window-reading|coast-photo|reading-photo/.test(p))
-  const masks = () => requests.filter(p=>p.includes('star-depth'))
+  const art = () => requests.filter(p=>!p.includes('-depth-') && /star-tide|window-reading|coast-photo|reading-photo/.test(p))
+  const masks = () => requests.filter(p=>p.includes('-depth-'))
   const input = home.locator('textarea')
   if (mode === 'depth-missing') {
     await home.locator('[data-depth=wide] img[hidden]').waitFor({state:'attached'})
@@ -13,7 +13,7 @@ export async function checkDepth({page,home,mode,requests,width,height,repo,mask
     assert.equal(art().length,2)
     return
   }
-  if (mode === 'depth-fallback') await home.locator('[data-depth=wide] img').waitFor()
+  if (mode.endsWith('-fallback')) await home.locator('[data-depth=wide] img').waitFor()
   await img.evaluate(el=>el.decode())
   const portrait = width < 600 && height >= width && mode !== 'depth-fallback'
   const metrics = () => home.evaluate(el=>{
@@ -31,10 +31,22 @@ export async function checkDepth({page,home,mode,requests,width,height,repo,mask
   })
   const m = await metrics()
   console.log(mode,width,height,art(),masks(),m.image,m.date,m.input,m.available)
-  if (mode === 'depth-photo') {
-    assert.match(m.src,/coast-photo/)
-    assert.equal(m.mask,'none')
-    assert.deepEqual(masks(),[])
+  if (mode.startsWith('depth-photo')) {
+    const fallback = mode.endsWith('-fallback')
+    assert.equal(art().length,fallback ? 2 : 1)
+    assert.equal(m.src.includes('coast-photo-portrait'),!fallback)
+    assert.match(m.mask,fallback ? /coast-photo-depth-wide/ : /coast-photo-depth-portrait/)
+    assert.equal(m.pos,m.focus)
+    assert.deepEqual(m.image,m.light)
+    await input.fill('场景独立回退')
+    await home.getByTitle('切换场景').click()
+    await home.locator('img[src*="reading-photo-portrait"]').evaluate(el=>el.decode())
+    const next = await metrics()
+    assert.match(next.mask,/reading-photo-depth-portrait/)
+    assert.equal(next.pos,next.focus)
+    assert.deepEqual(next.image,next.light)
+    assert.equal(await input.inputValue(),'场景独立回退')
+    assert(!masks().some(path=>path.includes('star-depth')))
     return
   }
   assert.equal(m.src.includes('star-tide-portrait'),portrait)
@@ -104,7 +116,9 @@ export async function checkDepth({page,home,mode,requests,width,height,repo,mask
   await img.evaluate(el=>el.decode())
   const reading = await metrics()
   assert.match(reading.src,/window-reading/)
-  assert.equal(reading.mask,'none')
+  assert.match(reading.mask,/window-reading-depth-portrait/)
+  assert.equal(reading.pos,reading.focus)
+  assert.deepEqual(reading.image,reading.light)
   await home.getByTitle('切换场景').click()
   await home.getByText('切回 A 版').click()
   await img.evaluate(el=>el.decode())

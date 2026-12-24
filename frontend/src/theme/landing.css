@@ -18,6 +18,18 @@
 .ys-sky { z-index: -1; pointer-events: none; --ys-focus: 68% 22% }
 .ys-sky img { object-fit: cover; object-position: var(--ys-focus) }
 .ys-sky[data-depth] { --ys-depth: url('./scenes/star-depth-wide.webp') }
+.ys-sky[data-art=reading-ink] {
+  --ys-depth: url('./scenes/window-reading-depth-wide.webp');
+  --ys-mobile-depth: url('./scenes/window-reading-depth-portrait.webp');
+}
+.ys-sky[data-art=reading-photo] {
+  --ys-depth: url('./scenes/reading-photo-depth-wide.webp');
+  --ys-mobile-depth: url('./scenes/reading-photo-depth-portrait.webp');
+}
+.ys-sky[data-art=coast-photo] {
+  --ys-depth: url('./scenes/coast-photo-depth-wide.webp');
+  --ys-mobile-depth: url('./scenes/coast-photo-depth-portrait.webp');
+}
 .ys-sky[data-depth] .ys-atmosphere {
   -webkit-mask-image: var(--ys-depth);
   mask-image: var(--ys-depth);
@@ -123,7 +135,7 @@
 }
 @media (max-width: 599px) and (orientation: portrait) {
   .ys-sky[data-depth=responsive] {
-    --ys-depth: url('./scenes/star-depth-portrait.webp');
+    --ys-depth: var(--ys-mobile-depth, url('./scenes/star-depth-portrait.webp'));
     --ys-focus: 53% 0%;
   }
   /* 下巴在竖图约 60% 处。短屏留出输入区，必要时同步上移画面和遮罩。 */
@@ -133,39 +145,61 @@
     --ys-space: min(var(--ys-chin), max(52px + 36vw, 100dvh - 310px));
     padding-top: var(--ys-space);
   }
+  /* 另三张竖图保留原画高度，没有星海插画顶部的 176px 天空。 */
+  :root:not(.keyboard-open) .ys-cover:has([data-depth=responsive]:not([data-art=coast-ink])) {
+    --ys-chin: max(38dvh, 63vw);
+    --ys-space: min(var(--ys-chin), max(52px + 31vw, 100dvh - 310px));
+  }
   .ys-sky[data-depth=responsive] :is(img,.ys-atmosphere) {
     --ys-shift: calc(var(--ys-space, 0px) - var(--ys-chin, 0px));
     top: var(--ys-shift);
     height: calc(68% - var(--ys-shift));
   }
 }
-/* 只限制日期和短屏问候背后的高光，保留星空的暗部与原有色调。 */
+/* 只限制日期和短屏问候背后的高光，保留画面暗部。 */
 .ys-sky[data-depth] + .ys-intro { position: relative }
+[data-scene=reading] .ys-sky[data-depth] + .ys-intro { --ys-shade: #564538 }
 .ys-sky[data-depth] + .ys-intro .ys-date { color: #f6f7fa }
 :root:not(.keyboard-open) .ys-sky[data-depth] + .ys-intro::before {
   content: ""; position: absolute; z-index: -1; pointer-events: none;
   top: 4px; left: 0; width: min(212px, 100%); height: 42px;
-  background: #455670; mix-blend-mode: darken;
-  box-shadow: 0 2px 18px 8px #455670;
+  background: var(--ys-shade,#455670); mix-blend-mode: darken;
+  box-shadow: 0 2px 18px 8px var(--ys-shade,#455670);
 }
-@media (max-width: 899px) and (max-height: 720px) {
+@media (max-width: 899px) and (max-height: 800px) {
   :root:not(.keyboard-open) .ys-sky[data-depth=wide] + .ys-intro::before {
     width: min(100%, 53vw); height: 96px;
   }
 }
-/* 共生星海横图：短屏让出右侧人物，保留完整问候在标题属性中。 */
-@media (max-width: 899px) and (max-height: 720px), (max-height: 600px) {
+/* 真人脸部比插画靠左。平板竖握时同时移动主图和光层，避开输入区。 */
+.ys-sky[data-art$="-photo"][data-depth=wide] { --ys-focus: 51% 22% }
+.ys-sky[data-art=reading-ink][data-depth=wide] { --ys-focus: 59% 26% }
+/* 短屏让出右侧人物，保留完整问候在标题属性中。 */
+@media (max-width: 899px) and (max-height: 800px), (max-height: 600px) {
   :root:not(.keyboard-open) .ys-sky[data-depth=wide] + .ys-intro h1 {
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
 }
-@media (min-width: 480px) and (max-width: 899px) and (max-height: 720px) {
+@media (min-width: 480px) and (max-width: 899px) and (max-height: 800px) {
   :root:not(.keyboard-open) .ys-sky[data-depth=wide] + .ys-intro {
-    width: 53vw; margin-left: 0;
+    width: var(--ys-column,53vw); margin-left: 0;
   }
 }
 @media (max-width: 479px) and (orientation: landscape) {
-  :root:not(.keyboard-open) .ys-sky[data-depth=wide] + .ys-intro h1 { max-width: 49vw }
+  :root:not(.keyboard-open) .ys-sky[data-depth=wide] + .ys-intro :is(h1,.ys-presence button) {
+    max-width: var(--ys-column,49vw);
+  }
+  .ys-sky[data-depth=wide] + .ys-intro .ys-presence button { gap: 4px; font-size: 13px }
+  .ys-sky[data-depth=wide] + .ys-intro .ys-presence span { width: 10px }
+}
+/* 为默认停靠的公仔留出一列；隐藏公仔或打开键盘后，输入框恢复全宽。 */
+@media (max-width: 600px) {
+  :root:not(.keyboard-open) body:has(> .xiaoyu-companion) .ys-landing[data-presence] form {
+    max-width: calc(94vw - var(--ys-doll-space, 92px));
+  }
+  body:has(> .xiaoyu-companion[data-large=true]) .ys-landing { --ys-doll-space: 120px }
+  .ys-landing[data-presence] .ys-tools label { min-width: 0 }
+  .ys-landing[data-presence] .ys-tools button { flex-shrink: 0 }
 }
 @media (max-height: 510px) {
   :root:not(.keyboard-open) .ys-cover:has(.ys-sky[data-depth=wide]) { padding-top: 64px }
@@ -179,7 +213,9 @@
   :root:not(.keyboard-open) .ys-sky[data-depth=wide] + .ys-intro {
     max-width: max(320px, 56vw - 7.4vh);
   }
+  :root:not(.keyboard-open) .ys-sky[data-art$="-photo"][data-depth=wide] + .ys-intro { max-width: 42vw }
 }
+.ys-sky[data-art$="-photo"] + .ys-intro { --ys-column: 45vw }
 :root.keyboard-open .ys-cover { padding-top: 70px }
 :root.keyboard-open .ys-intro :is(.ys-date,h1,p,.ys-presence) { display: none }
 :root.keyboard-open .ys-landing[data-presence] :is(footer,.ys-quick) { display: none }

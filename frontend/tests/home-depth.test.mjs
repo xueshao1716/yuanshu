@@ -12,9 +12,15 @@ const css = source('theme/landing.css')
 const portrait = '(max-width: 599px) and (orientation: portrait)'
 const line = (text, token) => text.split('\n').find(row => row.includes(token))
 
-test('只有共生星海插画使用景深，首次挂载只声明当前方向的一张主图', () => {
-  assert.ok(line(home, 'const depth =')?.includes("living && coast && scene.style === 'ink'"))
+test('四种共生画面分别选择竖图与光效遮罩，A 版只用横图，换图独立回退', () => {
+  const element = line(home, '<HomeArtwork')
+  assert.ok(element?.includes('key={sceneArt(scene)}') && element.includes('living={living}'))
   const art = source('components/HomeArtwork.tsx')
+  assert.ok(line(art, 'data-depth=')?.includes('living ?'))
+  for (const name of ['window-reading','coast-photo','reading-photo']) {
+    assert.ok(art.includes(name+'-portrait.webp'))
+    for (const size of ['wide','portrait']) assert.ok(css.includes(name+'-depth-'+size+'.webp'))
+  }
   assert.ok(art.includes('star-tide-portrait.webp'))
   assert.ok(art.includes("matchMedia('" + portrait + "')"))
   assert.ok(art.includes('const src = showPortrait ? portrait : wide'))
@@ -34,7 +40,7 @@ test('横图已加载后再旋转，切换到独立请求，不依赖可能仍�
 test('竖图失败后恢复横图及其遮罩，原图也失败时不循环重试', () => {
   const art = source('components/HomeArtwork.tsx')
   assert.ok(art.includes('if (showPortrait) setFallback(true)'))
-  assert.ok(line(art, 'const showPortrait')?.includes('depth && vertical && !fallback'))
+  assert.ok(line(art, 'const showPortrait')?.includes('living && vertical && !fallback'))
   assert.ok(line(art, 'data-depth=')?.includes("showPortrait ? 'responsive' : 'wide'"))
   assert.ok(art.includes('hidden = true'))
 })

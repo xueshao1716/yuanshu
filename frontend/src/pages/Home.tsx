@@ -54,7 +54,6 @@ export default function Home({ draft, decision, nav, launchRef }: {
     try { return localStorage.getItem(experienceKey) !== 'off' } catch { return true }
   })
   const living = enabled && scene.mode === 'scene'
-  const depth = living && coast && scene.style === 'ink'
   const presence = useHomePresence(living, decision, sessions)
   const openPresence = () => {
     if (presence.kind === 'decision') {
@@ -102,7 +101,7 @@ export default function Home({ draft, decision, nav, launchRef }: {
   const changeFile = (value?: File) => { draft.file = value; setFile(value) }
   return <main className="ys-landing" data-presence={living ? presence.kind : undefined} data-period={living ? period : undefined}>
     <div className="ys-cover">
-    {scene.mode === 'scene' && <HomeArtwork wide={sceneArt(scene)} living={living} depth={depth}/>}
+    {scene.mode === 'scene' && <HomeArtwork key={sceneArt(scene)} scene={scene} living={living}/>}
     <div className="ys-intro">
       <div className="ys-date"><Glyph size={18}/>{date.format(now)}<i/><time>{clock.format(now)}</time></div>
       <h1 title={living ? greeting : undefined}>{greeting}</h1>

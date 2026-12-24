@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url))
 const browser = await chromium.launch({channel:'msedge'})
-async function check(width, height, mode, build=process.argv[3] || 'verification-dist', before=false) {
+async function check(width, height, mode, build=process.argv[3] || 'verification-dist', before=false, plate='star-tide') {
   const baseline = mode === 'baseline'
   const space = mode.startsWith('space-') ? await import('./check-space.mjs') : null
   const accept = mode.startsWith('accept-')
@@ -22,24 +22,27 @@ async function check(width, height, mode, build=process.argv[3] || 'verification
   const sends = [], uploads = []
   const masks = new Set()
   page.on('response', r=>{
-    if (r.ok() && r.url().includes('/assets/star-depth-')) masks.add(new URL(r.url()).pathname)
+    if (r.ok() && r.url().includes('-depth-')) masks.add(new URL(r.url()).pathname)
   })
   page.on('requestfailed',r=>{
-    if (r.url().includes('/assets/star-depth-') && mode !== 'depth-mask' &&
+    if (r.url().includes('-depth-') && mode !== 'depth-mask' &&
         r.failure()?.errorText !== 'net::ERR_ABORTED') errors.push('mask request failed')
   })
   page.on('pageerror', e => errors.push(e.message))
-  await page.addInitScript(({mode}) => {
+  await page.addInitScript(({mode,plate}) => {
     localStorage.setItem('yuanshu_access_token','isolated-local-fixture')
+    if (mode.startsWith('framing-')) localStorage.setItem('yuanshu-scene-v1',JSON.stringify({
+      scene:plate.includes('reading')?'reading':'coast', style:plate.endsWith('photo')?'photo':'ink'
+    }))
     if (mode === 'classic' || mode === 'space-classic') localStorage.setItem('yuanshu-scene-v1',JSON.stringify({mode:'classic'}))
-    if (mode === 'depth-photo') localStorage.setItem('yuanshu-scene-v1',JSON.stringify({style:'photo'}))
+    if (mode.startsWith('depth-photo')) localStorage.setItem('yuanshu-scene-v1',JSON.stringify({style:'photo'}))
     if (mode.startsWith('readability-')) {
       const scene = mode.split('-')[1]
       localStorage.setItem('yuanshu-scene-v1',JSON.stringify(scene === 'classic' ? {mode:'classic'} : {scene}))
       localStorage.setItem('yuanshu-home-living','off')
       localStorage.setItem('pi_last_session','first')
     }
-  },{mode})
+  },{mode,plate})
   await page.routeWebSocket('**/*', () => {})
   await page.route('**/*', async route => {
     const req = route.request()
@@ -47,6 +50,7 @@ async function check(width, height, mode, build=process.argv[3] || 'verification
     if (origin !== 'http://127.0.0.1:58888') return route.abort()
     requests.push(pathname)
     if ((['depth-fallback','depth-rotate-fail'].includes(mode) && pathname.includes('star-tide-portrait')) ||
+        (mode === 'depth-photo-fallback' && pathname.includes('coast-photo-portrait')) ||
         (mode === 'depth-mask' && pathname.includes('star-depth-portrait')) ||
         (mode === 'depth-missing' && pathname.includes('star-tide'))) return route.abort()
     if (!pathname.startsWith('/api/')) {
@@ -145,7 +149,11 @@ async function check(width, height, mode, build=process.argv[3] || 'verification
     await home.locator('h1').filter({hasText:called}).waitFor()
     if (mode.startsWith('framing-')) {
       const { checkFraming } = await import('./check-framing.mjs')
-      const issues = await checkFraming({page,home,called,pending,width,height})
+      const issues = await checkFraming({page,home,called,pending,width,height,plate,requests})
+      if (process.env.YUANSHU_CAPTURE_HOME && !pending && [390,844,1440].includes(width)) {
+        await page.waitForLoadState('networkidle')
+        await page.screenshot({path:resolve(repo,'tmp',plate+'-'+width+'.png'),animations:'disabled'})
+      }
       assert.deepEqual(errors,[])
       return issues
     }
@@ -169,7 +177,7 @@ async function check(width, height, mode, build=process.argv[3] || 'verification
       footer:Math.round(el.querySelector('footer').getBoundingClientRect().bottom),
       ms:Math.round(performance.now())
     }))
-    const art = requests.filter(p=>/star-tide|window-reading|coast-photo|reading-photo/.test(p))
+    const art = requests.filter(p=>!p.includes('-depth-') && /star-tide|window-reading|coast-photo|reading-photo/.test(p))
     console.log(mode,width,height,metrics,requests.length,'requests',art.length,'scene images')
     assert.equal(metrics.width,metrics.scroll)
     assert.equal(art.length,1)
@@ -318,19 +326,23 @@ try {
   } else if (process.argv[2] === '--framing') {
     const { framingSizes } = await import('./check-framing.mjs')
     const failures = []
-    for (const mode of ['framing-normal','framing-long']) {
-      for (const [width,height] of framingSizes) {
-        const issues = await check(width,height,mode)
-        if (issues.length) failures.push({mode,width,height,issues})
+    const plates = process.argv.slice(4)
+    for (const plate of plates.length ? plates : ['star-tide','window-reading','coast-photo','reading-photo']) {
+      for (const mode of ['framing-normal','framing-long']) {
+        for (const [width,height] of framingSizes) {
+          const issues = await check(width,height,mode,undefined,false,plate)
+          if (issues.length) failures.push({plate,mode,width,height,issues})
+        }
       }
+      console.log(plate,framingSizes.length*2,'framing checks')
     }
+    console.log('Framing failures:',failures.length)
     assert.deepEqual(failures,[])
-    console.log('Star framing:',framingSizes.length,'sizes × normal and long with pending OK')
   } else if (process.argv[2] === '--depth') {
     await check(844,390,'depth-rotate-fail')
     for (const size of [[375,420],[390,480],[390,844],[320,568],[412,915],[599,640],[600,960],[768,1024],[1440,900]])
       await check(...size,'depth')
-    for (const mode of ['fallback','mask','missing','photo']) await check(390,844,'depth-'+mode)
+    for (const mode of ['fallback','mask','missing','photo','photo-fallback']) await check(390,844,'depth-'+mode)
   } else {
     if (process.argv[2]) await check(390,844,'baseline',process.argv[2])
     for (const args of [[320,568,'long'],[390,844,'transition'],[390,844,'send'],[390,844,'switch'],[390,844,'idle'],
