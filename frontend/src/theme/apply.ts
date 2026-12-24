@@ -2,6 +2,10 @@ import { generateTheme, SEEDS, resolveThemeId } from './generate.mjs'
 import { ThemeApi } from '../api'
 import { persistWallpaper } from './wallpaper.mjs'
 import { syncNativeTheme } from './native-sync'
+import type { ThemePack } from './pack'
+
+let activePack: ThemePack | undefined
+export function setScenePack(pack?: ThemePack) { activePack = pack }
 
 // ── 主题应用单一真源：手选、自动模式与场景切换共用 ──
 // 流程：seed(+accent 覆盖) → generateTheme 派生全量变量 → 写 CSS 变量 + data-theme + localStorage
@@ -35,7 +39,13 @@ export function applyThemeVars(theme: string, accent: string) {
   const step = themeDensities()[theme]
   const scene = el.dataset.scene
   const reading = scene === 'reading'
-  const v = scene && el.dataset.sceneTone === 'light'
+  const pack = scene === 'pack' && activePack
+  if (pack && !el.dataset.sceneTone) el.dataset.sceneTone = pack.tone
+  const light = el.dataset.sceneTone === 'light'
+  const v = pack
+    ? generateTheme({ ...(light ? pack.light : pack.dark), step: pack.step, light,
+        overrides: { '--pi-font-display': 'var(--pi-font-sans)', '--pi-accent-glow':'transparent' } })
+    : scene && light
     ? generateTheme({ bg: reading ? '#fbf4e9' : '#f2f7fb', text: reading ? '#362119' : '#14293e',
         accent: reading ? '#89461f' : '#175d88', step: 0.045, light: true,
         overrides: { '--pi-font-display': 'var(--pi-font-sans)', '--pi-accent-glow': 'transparent' } })

@@ -95,6 +95,7 @@ test('legacy local palette does not opt into classic; switching restores wallpap
   Object.defineProperty(globalThis,'localStorage',{configurable:true,value:localStorage})
   globalThis.document = document
   try {
+    deps['./apply'].setScenePack = () => {}
     vm.runInNewContext(code, {exports,require:k=>deps[k],localStorage,document,URL,Event,window:{dispatchEvent(){}}})
     exports.bootScene()
     assert.equal(root.dataset.scene,'coast')

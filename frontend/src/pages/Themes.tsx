@@ -8,10 +8,11 @@ import { COLOR_CARDS, CARD_FAMILIES, colorCardGradient, colorCardOn, resolveColo
 import { persistColorCardShell } from '../theme/colorcard-shell.mjs'
 import FloatPill from '../components/FloatPill'
 import { THEME_CATALOG } from '../theme/palettes'
-import { getAutoConfig, updateAutoConfig, evaluateAuto, autoState, themeDir, type AutoMode, type AutoConfig } from '../theme/auto'
+import { autoFailed, getAutoConfig, updateAutoConfig, evaluateAuto, autoState, themeDir, type AutoMode, type AutoConfig } from '../theme/auto'
 import { ThemeApi, ColorApi } from '../api'
 import PageHeader from '../components/PageHeader'
 import ScenePicker from '../theme/ScenePicker'
+import ThemeStudio from '../theme/ThemeStudio'
 import SectionHeader from '../components/SectionHeader'
 import { toast } from '../components/shell/Toast'
 import LiteModePanel from '../components/panels/LiteModePanel'
@@ -83,6 +84,7 @@ function ThemeCard({ id, active, onApply }: { id: string; active: boolean; onApp
 }
 
 export default function Themes() {
+  const [tab,setTab] = useState('我的主题')
   const classic = useSyncExternalStore(observeScene, currentScene).mode === 'classic'
   const init = useRef(currentTheme())
   const [theme, setTheme] = useState(() => autoState()?.theme ?? init.current.theme)
@@ -100,16 +102,17 @@ export default function Themes() {
   // 自动深色（2026-11-17）：模式/浅深配对/时段存本地并同步服务端；手动选主题只覆盖当前方向，条件一变自动接管
   const [autoCfg, setAutoCfg] = useState<AutoConfig>(() => getAutoConfig())
   const [autoNow, setAutoNow] = useState(() => autoState())
+  const [syncFailed, setSyncFailed] = useState(autoFailed)
   useEffect(() => {
     const sync = () => { setAutoCfg(getAutoConfig()); setAutoNow(autoState()) }
-    const failed = () => toast('自动切换仅在本机生效，请重试', 'error')
-    window.addEventListener('pi-theme-auto-unsynced', failed)
+    const failed = () => setSyncFailed(autoFailed())
+    window.addEventListener('pi-theme-auto-sync', failed)
     window.addEventListener('pi-theme-auto-changed', sync)
     window.addEventListener('pi-theme-changed', sync)
     const t = window.setInterval(sync, 60_000)
     return () => {
       window.removeEventListener('pi-theme-auto-changed', sync)
-      window.removeEventListener('pi-theme-auto-unsynced', failed)
+      window.removeEventListener('pi-theme-auto-sync', failed)
       window.removeEventListener('pi-theme-changed', sync)
       window.clearInterval(t)
     }
@@ -240,13 +243,18 @@ export default function Themes() {
       <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
         <PageHeader
           title="主题系统"
-          description="先预览场景，点「应用」后切换。"
           meta={classic && <span className="text-[11px] text-pi-dim2">经典配色：{THEME_BY_ID[theme]?.name || theme}</span>}
         />
 
-        <ScenePicker />
-        <section data-slot="theme-auto" className="mb-8">
+        <nav aria-label="外观设置" className="ys-theme-tabs">
+          {['我的主题','主题工坊','自动切换','个性调整'].map(label=>
+            <button key={label} aria-pressed={tab===label} onClick={()=>setTab(label)}>{label}</button>)}
+        </nav>
+        <div hidden={tab!=='我的主题'}><ScenePicker /></div>
+        <ThemeStudio tab={tab} open={setTab}/>
+        <section data-slot="theme-auto" className="mb-8" hidden={tab!=='自动切换'}>
           <SectionHeader title="自动切换" description={classic ? '手动选择保留到下次切换。' : '保留场景，只调整明暗。'} />
+          {syncFailed && <div role="alert">自动切换仅在本机生效。<button className="btn-tool min-h-11" onClick={()=>setAuto({})}>重试同步</button></div>}
           <div className="panel !p-4 space-y-4">
             <div className="flex flex-wrap gap-2">
               {AUTO_MODES.map(m => (
@@ -315,6 +323,7 @@ export default function Themes() {
           </div>
         </section>
 
+        <div hidden={tab!=='个性调整'}>
         <section data-slot="theme-typography" className="mb-8">
           <SectionHeader title="字体排版" description="调字号、字间距和行高，拖动即时生效。" />
           <div className="panel !p-4">
@@ -329,6 +338,8 @@ export default function Themes() {
           </div>
         </section>
 
+        </div>
+        <div hidden={tab!=='我的主题'}>
         {classic && <section data-slot="theme-gallery" className="mb-8">
           <SectionHeader title="主题画廊" description="选择基底会立即应用；每套主题的层级密度各自记住。" />
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -343,6 +354,8 @@ export default function Themes() {
           </div>
         </section>}
 
+        </div>
+        <div hidden={tab!=='个性调整'}>
         {classic && <section data-slot="theme-workbench" className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.05fr)_minmax(320px,0.95fr)] gap-5 items-start mb-8">
           <div>
             <SectionHeader title="实时预览" description="预览使用当前主题变量，精调结果会同步反映在整个工作台。" />
@@ -595,6 +608,7 @@ export default function Themes() {
             </button>
           </div>
         </details>}
+        </div>
       </div>
     </div>
   )

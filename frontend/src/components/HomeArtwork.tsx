@@ -25,6 +25,12 @@ export default function HomeArtwork({ scene, living }: { scene: Scene; living: b
   const [fallback, setFallback] = useState(false)
   // 旋转时 picture 候选加载失败可能静默保留旧图。让主图和遮罩共用一次选择。
   const vertical = useSyncExternalStore(watchOrientation, isVertical)
+  if (scene.pack) {
+    const art = vertical ? scene.pack.mobile || wide : wide
+    return <div className="ys-sky" data-pack-art="">
+      {art && <img key={art} src={art} alt="" fetchPriority="high"/>}
+    </div>
+  }
   const showPortrait = living && vertical && !fallback
   const src = showPortrait ? portrait : wide
 

@@ -1,5 +1,7 @@
 import { ThemeApi } from '../api'
-import { bootTheme } from './apply'
+import { bootTheme, setScenePack } from './apply'
+import { validatePack } from '../../../shared/theme-schema.mjs'
+import type { ThemePack } from './pack'
 import { evaluateAuto } from './auto'
 import { applyWallpaper, currentWallpaper } from './wallpaper.mjs'
 import { applyColorCardShell, currentColorCardShell } from './colorcard-shell.mjs'
@@ -9,6 +11,7 @@ export type Scene = {
   scene: 'coast' | 'reading'
   style: 'ink' | 'photo'
   motion: 'system' | 'off'
+  pack?: ThemePack | null
 }
 const cacheKey = 'yuanshu-scene-v1'
 const key = 'yuanshu-scene-change'
@@ -33,7 +36,7 @@ const assets = {
     photo: new URL('./scenes/reading-photo.webp', import.meta.url).href,
   },
 }
-export const sceneArt = (s: Scene) => assets[s.scene][s.style]
+export const sceneArt = (s: Scene) => s.pack ? s.pack.desktop || s.pack.mobile || '' : assets[s.scene][s.style]
 function normalize(value: unknown): Scene {
   const s = value as Partial<Scene>
   return {
@@ -41,20 +44,25 @@ function normalize(value: unknown): Scene {
     scene: s?.scene === 'reading' ? 'reading' : 'coast',
     style: s?.style === 'photo' ? 'photo' : 'ink',
     motion: s?.motion === 'off' ? 'off' : 'system',
+    ...(s?.pack ? { pack: validatePack(s.pack) } : {}),
   }
 }
 
 function display(s: Scene) {
   current = s
   const root = document.documentElement
+  setScenePack(s.mode === 'scene' ? s.pack || undefined : undefined)
+  delete root.dataset.sceneTone
+  delete root.dataset.sceneMaterial
   if (s.mode === 'classic') {
     delete root.dataset.scene
     delete root.dataset.sceneMotion
     root.style.removeProperty('--scene-art')
   } else {
-    root.dataset.scene = s.scene
+    root.dataset.scene = s.pack ? 'pack' : s.scene
+    if (s.pack) root.dataset.sceneMaterial = s.pack.material
     root.dataset.sceneMotion = s.motion
-    root.style.setProperty('--scene-art', 'url(' + JSON.stringify(sceneArt(s)) + ')')
+    root.style.setProperty('--scene-art', sceneArt(s) ? 'url(' + JSON.stringify(sceneArt(s)) + ')' : 'none')
   }
 }
 
@@ -82,11 +90,12 @@ export function restoreScene(value: unknown, version: number) {
 
 let writes = Promise.resolve()
 export function saveScene(s: Scene) {
+  s = normalize(s)
   const id = ++revision
   unsynced = true
   update(s)
   const result = writes.then(async () => {
-    const prefs = await ThemeApi.saveScene(s)
+    const prefs = await ThemeApi.saveScene({ ...s, pack: s.pack || null })
     if (!prefs.immersion || JSON.stringify(normalize(prefs.immersion)) !== JSON.stringify(normalize(s))) {
       throw new Error('未同步场景')
     }

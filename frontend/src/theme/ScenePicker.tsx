@@ -15,17 +15,17 @@ export default function ScenePicker() {
   }
   return <section className="scene-picker mb-8" aria-label="场景与画风">
     <div className="scene-preview">
-      {next.mode === 'scene' && <img src={sceneArt(next)} alt={next.scene === 'coast' ? '星海相遇' : '窗边晚读'} />}
-      <span>{next.mode === 'classic' ? '经典界面' : next.scene === 'coast' ? '星海相遇' : '窗边晚读'}</span>
+      {next.mode === 'scene' && sceneArt(next) && <img src={sceneArt(next)} alt="" />}
+      <span>{next.mode === 'classic' ? '经典界面' : next.pack?.name || (next.scene === 'coast' ? '星海相遇' : '窗边晚读')}</span>
     </div>
     <fieldset disabled={status === '正在同步'} className="min-w-0">
       <legend className="text-lg font-semibold">场景与画风</legend>
       <div className="scene-options">
-        <button aria-pressed={next.mode === 'classic'} onClick={() => change({ mode: 'classic' })}>经典</button>
-        <button aria-pressed={next.mode === 'scene' && next.scene === 'coast'} onClick={() => change({ mode: 'scene', scene: 'coast' })}>星海相遇</button>
-        <button aria-pressed={next.mode === 'scene' && next.scene === 'reading'} onClick={() => change({ mode: 'scene', scene: 'reading' })}>窗边晚读</button>
+        <button aria-pressed={next.mode === 'classic'} onClick={() => change({ mode: 'classic', pack:null })}>经典</button>
+        <button aria-pressed={!next.pack && next.mode === 'scene' && next.scene === 'coast'} onClick={() => change({ mode: 'scene', scene: 'coast', pack:null })}>星海相遇</button>
+        <button aria-pressed={!next.pack && next.mode === 'scene' && next.scene === 'reading'} onClick={() => change({ mode: 'scene', scene: 'reading', pack:null })}>窗边晚读</button>
       </div>
-      {next.mode === 'scene' && <div className="scene-options">
+      {next.mode === 'scene' && !next.pack && <div className="scene-options">
         <button aria-pressed={next.style === 'ink'} onClick={() => change({ style: 'ink' })}>插画</button>
         <button aria-pressed={next.style === 'photo'} onClick={() => change({ style: 'photo' })}>真人</button>
         <label><input type="checkbox" checked={next.motion === 'off'} onChange={e => change({ motion: e.target.checked ? 'off' : 'system' })} /> 静态</label>

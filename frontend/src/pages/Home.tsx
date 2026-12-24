@@ -149,7 +149,7 @@ export default function Home({ draft, decision, nav, launchRef }: {
           {scene.motion === 'off' ? <Play/> : <Pause/>}
         </button>}
       </div>}
-      {scene.mode === 'classic' ? <button onClick={()=>nav('themes')}><Image/>外观与主题</button> :
+      {scene.mode === 'classic' || scene.pack ? <button onClick={()=>nav('themes')}><Image/>{scene.pack?.name || '外观与主题'}</button> :
       <button onClick={()=>void saveScene({...scene,scene:coast?'reading':'coast'}).catch(()=>toast('场景已在本机切换，未同步到服务端','error'))} title="切换场景">
         <Image/>{coast?'星海相遇':'窗边晚读'}<span className="ys-dots"><i/><i/></span>
       </button>}
