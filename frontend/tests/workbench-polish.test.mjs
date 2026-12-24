@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { SEEDS, generateTheme, contrast, wcagLum } from '../src/theme/generate.mjs'
+import { SEEDS, generateTheme, contrast, wcagLum, resolveThemeId } from '../src/theme/generate.mjs'
 const read = file => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
 
 test('mist has a neutral near-white canvas and restrained surface ladder', () => {
@@ -22,7 +22,7 @@ test('primary actions have readable foreground for custom accents', () => {
   assert.ok(!line.includes('btn-grad'))
 })
 test('utility tabs have one stable header and keyboard navigation', () => {
-  const source = read('src/components/UtilityPanel.tsx')
+  const source = read('src/components/panels/UtilityPanel.tsx')
   assert.ok(!source.includes('utility-panel-kicker') && !source.includes('utility-panel-description'))
   for (const s of ['aria-label={tab.label}', 'tabIndex={active === tab.key ? 0 : -1}', 'ArrowRight', 'ArrowLeft', 'Home', 'End']) assert.ok(source.includes(s), s)
 })
@@ -32,7 +32,7 @@ test('workspace has full-width browser and preview with visible states', () => {
   for (const s of ['workspace-browser', 'workspace-preview', '返回文件列表', 'role="alert"', '正在加载', '没有匹配的文件']) assert.ok(source.includes(s), s)
 })
 test('session selection is a button and actions use one menu', () => {
-  const source = read('src/components/Sidebar.tsx')
+  const source = read('src/components/shell/Sidebar.tsx')
   assert.ok(source.includes('className="session-select'))
   assert.ok(source.includes('aria-current={s.id === currentSessionId'))
   assert.ok(source.includes('<DropdownMenu.Trigger'))
@@ -48,10 +48,18 @@ test('file preview receives focus and directory navigation invalidates older fil
   const load = source.slice(source.indexOf('const loadTree'), source.indexOf('}, [])', source.indexOf('const loadTree')))
   assert.ok(load.includes('requestRef.current.file++'))
 })
-test('material theme primary buttons use the same accent as foreground contrast calculation', () => {
+test('legacy material themes inherit readable shuimo primary actions', () => {
   const css = read('src/styles.css')
   for (const theme of ['wood', 'kraft']) {
-    const block = css.split(`[data-theme="${theme}"] .btn-primary {`)[1]?.split('}')[0]
-    assert.ok(block?.includes('background: var(--pi-accent)'))
+    const id = resolveThemeId(theme)
+    assert.equal(id, 'shuimo')
+    const v = generateTheme(SEEDS[id])
+    assert.ok(contrast(v['--pi-on-accent'], v['--pi-accent']) >= 4.5)
+  }
+  for (const theme of ['wood', 'kraft', 'shuimo']) {
+    for (const block of css.split(`[data-theme="${theme}"] .btn-primary {`).slice(1)) {
+      const background = block.split('}')[0].match(/background(?:-color)?:\s*([^;]+)/)
+      if (background) assert.equal(background[1].trim(), 'var(--pi-accent)')
+    }
   }
 })

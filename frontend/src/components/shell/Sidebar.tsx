@@ -90,7 +90,10 @@ export default function Sidebar({ onNavigated, onCollapse }: { onNavigated?: () 
           {s.pinned
             ? <Pin className="w-4 h-4 shrink-0 text-pi-dim2" strokeWidth={1.6} aria-label="已置顶" />
             : <MessageSquare className="w-4 h-4 shrink-0 text-pi-dim2" strokeWidth={1.6} />}
-          <span className="min-w-0 flex-1"><span className="block text-[13px] truncate text-pi-text">{title}</span><span className="block text-[11px] text-pi-dim2 truncate mt-0.5">{s.preview || ''}</span></span>
+          <span className="min-w-0 flex-1">
+            <span className="session-title block text-[13px] truncate text-pi-text">{title}</span>
+            <span className="block text-[11px] text-pi-dim2 truncate mt-0.5">{s.preview || ''}</span>
+          </span>
         </button>
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild><button type="button" className="session-menu-trigger" aria-label={`会话操作 ${title}`} title="会话操作"><Ellipsis className="w-4 h-4" /></button></DropdownMenu.Trigger>

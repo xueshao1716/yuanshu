@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url))
 const browser = await chromium.launch({channel:'msedge'})
-async function check(width, height, mode, build=process.argv[3] || 'verification-dist') {
+async function check(width, height, mode, build=process.argv[3] || 'verification-dist', before=false) {
   const baseline = mode === 'baseline'
   const space = mode.startsWith('space-') ? await import('./check-space.mjs') : null
   const accept = mode.startsWith('accept-')
@@ -16,7 +16,8 @@ async function check(width, height, mode, build=process.argv[3] || 'verification
     deviceScaleFactor:accept && width<900 ? 2 : 1})
   page.setDefaultTimeout(6000)
   const requests = [], errors = [], staleRequests = []
-  let changed = false, pending = mode === 'decision' || mode === 'space-decision'
+  const reading = mode.startsWith('readability-')
+  let changed = false, pending = reading || mode === 'decision' || mode === 'space-decision'
   const sends = [], uploads = []
   const masks = new Set()
   page.on('response', r=>{
@@ -31,6 +32,12 @@ async function check(width, height, mode, build=process.argv[3] || 'verification
     localStorage.setItem('yuanshu_access_token','isolated-local-fixture')
     if (mode === 'classic' || mode === 'space-classic') localStorage.setItem('yuanshu-scene-v1',JSON.stringify({mode:'classic'}))
     if (mode === 'depth-photo') localStorage.setItem('yuanshu-scene-v1',JSON.stringify({style:'photo'}))
+    if (mode.startsWith('readability-')) {
+      const scene = mode.split('-')[1]
+      localStorage.setItem('yuanshu-scene-v1',JSON.stringify(scene === 'classic' ? {mode:'classic'} : {scene}))
+      localStorage.setItem('yuanshu-home-living','off')
+      localStorage.setItem('pi_last_session','first')
+    }
   },{mode})
   await page.routeWebSocket('**/*', () => {})
   await page.route('**/*', async route => {
@@ -52,6 +59,10 @@ async function check(width, height, mode, build=process.argv[3] || 'verification
     }})
     const response = fixture?.respond(pathname,req.method())
     if (response) return route.fulfill(response)
+    if (reading && pathname==='/api/sessions') return route.fulfill({json:{sessions:[
+      {id:'first',name:'崆峒山的分镜',preview:'确认拍摄路线',updatedAt:new Date().toISOString(),pinned:true},
+      {id:'second',name:'周末的旅行安排',preview:'先去看日出',updatedAt:new Date().toISOString(),pinned:true}
+    ]}})
     if (changed && ['/api/models','/api/sessions','/api/goal-loop/history'].includes(pathname)
       && req.headers().authorization !== 'Bearer next-local-fixture') staleRequests.push(pathname)
     if (pathname === '/api/system/token') changed = true
@@ -71,11 +82,16 @@ async function check(width, height, mode, build=process.argv[3] || 'verification
       '/api/agent-status':{busy:mode === 'working' || mode === 'transition' ? [{id:'hidden'},{id:'allowed'}] : []},
       '/api/theme-prefs':req.method() === 'POST' ? req.postDataJSON() : {},
       '/api/goal-loop/history':{goals:pending ? [{id:'g&1',status:'active',title:'安排',log:[],
-        insights:[{id:'i?1',problem:'讨论',status:'pending',options:[]}]}] : []},
+        insights:Array.from({length:reading ? 6 : 1},(_,i)=>({id:'i?'+(i+1),problem:'讨论',status:'pending',options:[]}))}] : []},
     }
     return route.fulfill({json:responses[pathname] || {}})
   })
   try {
+    if (reading) {
+      await (await import('./check-readability.mjs')).checkReadability({page,mode,width,repo,before})
+      assert.deepEqual(errors,[])
+      return
+    }
     if (accept) {
       const writes = []
       page.on('request',request=>{
@@ -266,7 +282,18 @@ async function check(width, height, mode, build=process.argv[3] || 'verification
   } finally { await page.close() }
 }
 try {
-  if (process.argv[2] === '--accept') {
+  if (process.argv[2] === '--compare-readability') {
+    assert(process.argv[3] && process.argv[4], 'supply old and new build directories under tmp')
+    for (const scene of ['coast','reading']) {
+      const mode='readability-'+scene
+      await check(1440,900,mode,process.argv[3],true)
+      await check(1440,900,mode,process.argv[4])
+      await (await import('./check-readability.mjs')).compare({browser,repo,mode})
+    }
+  } else if (process.argv[2] === '--readability') {
+    for (const scene of ['classic','coast','reading'])
+      for (const size of [[1440,900],[390,844],[320,568]]) await check(...size,'readability-'+scene)
+  } else if (process.argv[2] === '--accept') {
     for (const mode of process.argv.slice(4).length ? process.argv.slice(4) : ['ime','nav','classic'])
       for (const size of mode==='ime' ? [[844,390],[390,844],[320,568],[768,1024],[769,420],[899,420]] : [[390,844],[1440,900]])
         await check(...size,'accept-'+mode)

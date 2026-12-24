@@ -87,6 +87,7 @@
 .ys-landing[data-presence] footer > span { display: none }
 .ys-landing footer button { font-size: 13px }
 .ys-landing footer i { display: block; width: 6px; height: 6px; border-radius: 50%; background: var(--gold) }
+:root[data-scene] .ys-landing footer > button > i { width: 9px; height: 9px; flex-shrink: 0 }
 .ys-dots { display: flex; gap: 5px }
 .ys-dots i:last-child { opacity: .35 }
 [data-scene=reading] .ys-dots i:first-child { opacity: .35 }

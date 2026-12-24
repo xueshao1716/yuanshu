@@ -64,6 +64,7 @@
   background: color-mix(in srgb, var(--pi-accent) 12%, transparent);
   box-shadow: inset 2px 0 var(--pi-accent);
 }
+:root[data-scene] .session-sidebar .session-title { font-size: 14px }
 :root[data-scene] .mobile-tab-button { min-height: 48px }
 :root[data-scene] :is(button,a,summary):focus-visible { outline: 2px solid var(--pi-accent); outline-offset: 2px }
 
