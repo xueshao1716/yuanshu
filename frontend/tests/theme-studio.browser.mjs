@@ -2,7 +2,7 @@
 import { createServer } from 'vite'
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { validatePack } from '../../shared/theme-schema.mjs'
 
 const vite=await createServer({server:{host:'127.0.0.1',port:0,open:false,proxy:null},plugins:[{
@@ -23,8 +23,12 @@ const vite=await createServer({server:{host:'127.0.0.1',port:0,open:false,proxy:
         import {bootScene} from '/src/theme/scene.ts'
         import {bootTheme} from '/src/theme/apply.ts'
         import {startThemeAuto} from '/src/theme/auto.ts'
+        import {useThemePreferences} from '/src/hooks/useThemePreferences.ts'
         bootScene();bootTheme();startThemeAuto()
-        createRoot(document.getElementById('root')).render(React.createElement(AppProvider,null,React.createElement(Themes)))
+        function Slow(){
+          return useThemePreferences(true)?'已打开':'加载中'
+        }
+        createRoot(document.getElementById('root')).render(React.createElement(AppProvider,null,React.createElement(location.search==='?slow'?Slow:Themes)))
       </script>`))
     })
   },
@@ -34,6 +38,28 @@ try {
   await vite.listen()
   const origin=vite.resolvedUrls.local[0]
   browser=await chromium.launch({channel:existsSync(chromium.executablePath())?'chromium':'msedge'})
+  const slow=await browser.newPage()
+  const pack=validatePack(JSON.parse(readFileSync(new URL('../../docs/examples/ridgeline.ystheme',import.meta.url))))
+  let resume
+  const held=new Promise(resolve=>{resume=resolve})
+  await slow.route('**/*',async route=>{
+    const url=route.request().url()
+    if(!url.startsWith(origin))return route.abort()
+    if(!url.includes('/api/'))return route.continue()
+    if(url.endsWith('/api/theme-prefs')){
+      await held
+      return route.fulfill({json:{immersion:{mode:'scene',pack}}})
+    }
+    return route.fulfill({json:{}})
+  })
+  await slow.goto(origin+'fixture?slow',{waitUntil:'domcontentloaded'})
+  try {
+    await slow.getByText('已打开').waitFor({timeout:7000})
+    assert.equal(await slow.locator('html').getAttribute('data-scene'),'coast')
+  } finally {resume()}
+  await slow.waitForSelector('html[data-scene=pack]',{timeout:3500})
+  await slow.close()
+  console.log('Delayed theme: cached shell first, late background applied')
   for(const width of [1366,390]){
     const page=await browser.newPage({viewport:{width,height:844},colorScheme:'light'})
     const errors=[], packs=[]
@@ -56,6 +82,25 @@ try {
     page.setDefaultTimeout(12000)
     await page.goto(origin+'fixture')
     const click=name=>page.getByRole('button',{name,exact:true}).first().click()
+    const network=await page.evaluate(async()=>{
+      const {api,MediaApi,ThemeApi,getApiBase,setApiBase}=await import('/src/api.ts')
+      const original=window.fetch, base=getApiBase(), calls=[]
+      // Simulate a lost acknowledgement, without issuing any request.
+      window.YuanshuPush={directBase:()=>location.origin+'/direct'}
+      window.fetch=async url=>{calls.push(new URL(url).pathname);throw new TypeError('offline')}
+      try {
+        setApiBase(location.origin)
+        await MediaApi.image({provider:'fixture',modelId:'test',prompt:'test'}).catch(()=>{})
+        await api('/api/theme-packs',{method:'POST',body:{action:'design',brief:'test'}}).catch(()=>{})
+        await ThemeApi.get().catch(()=>{})
+      } finally {
+        window.fetch=original;setApiBase(base);delete window.YuanshuPush
+      }
+      return calls
+    })
+    assert.equal(network.filter(url=>url.endsWith('/api/image')).length,1)
+    assert.equal(network.filter(url=>url.endsWith('/api/theme-packs')).length,1)
+    assert.equal(network.filter(url=>url.endsWith('/api/theme-prefs')).length,2)
     const fits=async()=>assert.equal(await page.evaluate(()=>Array.from(document.querySelectorAll('#root *')).filter(e=>e.clientWidth && e.scrollWidth>e.clientWidth+3 && getComputedStyle(e).overflowX==='auto').map(e=>e.className).join()),'')
     await click('自动切换')
     await click('跟随系统')
@@ -117,9 +162,51 @@ try {
     await page.locator('input[accept^=".ystheme"]').setInputFiles({name:'trial.ystheme',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({...packs[0],name:'试读'}))})
     await page.waitForFunction(()=>document.querySelector('[aria-label="主题名"]')?.value==='试读')
     assert.equal(immersion.pack,null)
+    const picker=page.locator('input[accept^=".ystheme"]')
+    const example=readFileSync(new URL('../../docs/examples/ridgeline.ystheme',import.meta.url))
+    const sample=validatePack(JSON.parse(example))
+    const input=buffer=>picker.setInputFiles({name:'example.ystheme',mimeType:'application/json',buffer})
+    await input(example)
+    await page.waitForFunction(name=>document.querySelector('[aria-label="主题名"]')?.value===name,sample.name)
+    const [download]=await Promise.all([page.waitForEvent('download'),click('导出')])
+    assert.equal(download.suggestedFilename(),sample.name+'.ystheme')
+    const exported=readFileSync(await download.path())
+    assert.deepEqual(JSON.parse(exported),sample)
+    await page.getByLabel('主题名').fill('不保存的临时草稿')
+    await input(exported)
+    await page.waitForFunction(name=>document.querySelector('[aria-label="主题名"]')?.value===name,sample.name)
+    await input(Buffer.from(JSON.stringify({...sample,misc:'未知字段'})))
+    await page.getByText('主题包含不支持的字段').waitFor()
+    assert.equal(immersion.pack,null)
+    assert.equal(await page.getByLabel('主题名').inputValue(),sample.name)
+    for (const [label,tone] of [['浅色','light'],['深色','dark']]){
+      await click(label)
+      await click('应用主题')
+      await page.waitForSelector('html[data-scene=pack][data-scene-tone='+tone+']')
+      await page.getByText('已应用 · '+sample.name).waitFor()
+      assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--pi-bg').trim().toLowerCase()),sample[tone].bg)
+      await page.evaluate(()=>document.querySelector('.ys-packs').scrollIntoView({block:'start'}))
+      await page.screenshot({path:'../tmp/ridgeline-'+tone+'-'+width+'.png'})
+    }
+    const metrics=await page.locator('.ys-pack-editor').evaluate(el=>({
+      layout:getComputedStyle(el).gridTemplateColumns,
+      gap:getComputedStyle(el).gap,
+      target:Math.min(...Array.from(el.querySelectorAll('button,.ys-import,summary'),b=>b.offsetHeight).filter(Boolean)),
+      width:el.offsetWidth,overflow:el.scrollWidth-el.clientWidth
+    }))
+    console.log(width,metrics)
+    assert.ok(metrics.target>=44 && metrics.overflow<=1)
+    await click('我的主题')
+    await click('窗边晚读')
+    await page.locator('.scene-picker').getByRole('button',{name:'应用',exact:true}).click()
+    await page.getByText('已同步',{exact:true}).waitFor()
+    await click('恢复上次外观')
+    await page.getByText('已恢复上次外观').waitFor()
+    assert.equal(immersion.pack?.name,sample.name)
+    assert.equal(immersion.pack?.tone,'dark')
     await fits()
     assert.deepEqual(errors,[])
-    console.log(width,'px: appearance, media, sampling, save, apply, rollback, import OK')
+    console.log(width,'px: appearance, media, sampling, save, apply, rollback, import, export and rejected file OK')
     await page.close()
   }
 } finally {

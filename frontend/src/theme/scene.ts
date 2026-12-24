@@ -100,10 +100,13 @@ export function previousScene() {
   if (remembered) return remembered
   try {
     const raw = sessionStorage.getItem(undoKey)
-    if (raw) return normalize(JSON.parse(raw))
+    if (raw) {
+      remembered = normalize(JSON.parse(raw))
+      return remembered
+    }
   } catch {}
 }
-export function rememberScene(scene?: Scene) {
+function rememberScene(scene?: Scene) {
   remembered = scene
   try {
     sessionStorage.removeItem(undoKey)
@@ -111,8 +114,9 @@ export function rememberScene(scene?: Scene) {
   } catch {}
 }
 let writes = Promise.resolve()
-export function saveScene(s: Scene) {
+export function saveScene(s: Scene, undo = false) {
   s = normalize(s)
+  if (!undo && JSON.stringify(current) !== JSON.stringify(s)) rememberScene(current)
   const id = ++revision
   unsynced = true
   update(s)
@@ -121,7 +125,14 @@ export function saveScene(s: Scene) {
     if (!prefs.immersion || JSON.stringify(normalize(prefs.immersion)) !== JSON.stringify(normalize(s))) {
       throw new Error('未同步场景')
     }
-    if (id === revision) { unsynced = false; revision++ }
+    if (id === revision) {
+      if (undo) {
+        rememberScene()
+        window.dispatchEvent(new Event(key))
+      }
+      unsynced = false
+      revision++
+    }
   })
   writes = result.catch(() => {})
   return result

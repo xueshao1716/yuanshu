@@ -21,24 +21,38 @@ export function useThemePreferences(authed: boolean) {
       .catch(() => {})
     let request = 0
     let hydrated = false
+    // Large background pairs can continue loading after the cached shell opens.
+    let edited = false
+    const onEdit = () => { edited = true }
+    window.addEventListener('pi-theme-manual', onEdit)
     const hydrate = () => {
       const version = sceneVersion(), auto = autoVersion(), id = ++request
       return ThemeApi.get().then(preferences => {
         if (alive && preferences && request === id) {
-          if (!hydrated) {
+          if (!hydrated && !edited && auto === autoVersion() && version === sceneVersion()) {
             restoreThemePreferences(preferences)
-            hydrated = true
           } else resumeAuto(preferences.auto, auto)
+          hydrated = true
           restoreScene(preferences.immersion, version)
         }
       })
-      .catch(() => {})
+      .catch(() => {
+        if (alive && request === id && !hydrated) {
+          window.dispatchEvent(new CustomEvent('pi:toast', {detail:{msg:'外观同步未完成，暂用本机设置',tone:'error'}}))
+        }
+      })
     }
     const themeReady = hydrate()
     const resume = () => { if (!document.hidden) void hydrate() }
     document.addEventListener('visibilitychange', resume)
-    Promise.all([colorReady, themeReady]).finally(() => { if (alive) setReady(true) })
-    return () => { alive = false; document.removeEventListener('visibilitychange', resume) }
+    const timer = setTimeout(() => { if (alive) setReady(true) }, 2500)
+    Promise.all([colorReady, themeReady]).finally(() => { clearTimeout(timer); if (alive) setReady(true) })
+    return () => {
+      alive = false
+      clearTimeout(timer)
+      window.removeEventListener('pi-theme-manual', onEdit)
+      document.removeEventListener('visibilitychange', resume)
+    }
   }, [authed])
   return ready
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { api } from '../api'
-import { currentScene, observeScene, previousScene, rememberScene, saveScene, sceneArt } from './scene'
+import { currentScene, observeScene, previousScene, saveScene, sceneArt } from './scene'
 import { portraits } from '../components/HomeArtwork'
 import { prepareArt } from './pack-art'
 import { validatePack } from '../../../shared/theme-schema.mjs'
@@ -24,7 +24,7 @@ export default function ThemeStudio({tab,open}:{tab:string;open:(value:string)=>
   const [packs,setPacks]=useState<ThemePack[]>([])
   const [draft,edit]=useState<ThemePack>(()=>active.pack || presets[0])
   const [brief,describe]=useState(active.pack?.name || briefs[0])
-  const [previous,setPrevious]=useState(previousScene)
+  const previous=previousScene()
   const [busy,lock]=useState(false)
   const [status,say]=useState('')
   const [error,fail]=useState('')
@@ -46,10 +46,6 @@ export default function ThemeStudio({tab,open}:{tab:string;open:(value:string)=>
   }
   const apply=(pack:ThemePack)=>run(async()=>{
     pack=validatePack(pack)
-    if (active.mode!=='scene' || JSON.stringify(active.pack)!==JSON.stringify(pack)) {
-      rememberScene(active)
-      setPrevious(active)
-    }
     try { await saveScene({...active,mode:'scene',motion:pack.motion,pack}) }
     catch {throw new Error('仅本机生效，请确认服务端版本并重试')}
     say('已应用 · '+pack.name)
@@ -101,8 +97,8 @@ export default function ThemeStudio({tab,open}:{tab:string;open:(value:string)=>
       {active.pack && <button onClick={()=>preview(active.pack!)}>编辑当前</button>}
       {active.mode==='scene' && !active.pack && <button onClick={copyScene}>基于当前场景新建</button>}
       {previous && <button onClick={()=>run(async()=>{
-        await saveScene(previous)
-        rememberScene();setPrevious(undefined);say('已恢复上次外观')
+        await saveScene(previous,true)
+        say('已恢复上次外观')
       })}>恢复上次外观</button>}
       <span role="status">{busy?'处理中…':status}</span>
       {error && <span role="alert">{error}</span>}

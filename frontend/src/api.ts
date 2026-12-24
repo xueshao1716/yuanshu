@@ -227,6 +227,10 @@ async function fetchViaDirect(path: string, init: RequestInit): Promise<Response
   } catch (e: any) {
     if (e?.name === 'AbortError' || init.signal?.aborted) throw e
     try { directBridge()?.directFailed?.() } catch {}
+    // A lost acknowledgement does not mean the server failed to start this job.
+    if (init.method === 'POST' && (path === '/api/image' || path === '/api/theme-packs')) {
+      throw new Error('直连中断，请先检查资产库或主题库，确认结果后再操作')
+    }
     return fetch(apiUrl(path), init)
   }
 }
@@ -634,7 +638,7 @@ export type SelfModel = {
 export const SelfApi = { get: () => api<SelfModel>('/api/self') }
 export type ThemeAutoPrefs = import('./theme/auto').AutoConfig
 export const ThemeApi = {
-  get: () => api<{ theme: string; accent: string; wallpaper: string; densities?: Record<string, number>; auto?: ThemeAutoPrefs; immersion?: unknown }>('/api/theme-prefs', { timeoutMs: 2500 }),
+  get: () => api<{ theme: string; accent: string; wallpaper: string; densities?: Record<string, number>; auto?: ThemeAutoPrefs; immersion?: unknown }>('/api/theme-prefs', { timeoutMs: 20000 }),
   saveScene: (immersion: import('./theme/scene').Scene) =>
     api<{ immersion?: unknown }>('/api/theme-prefs', { method: 'POST', body: { immersion } }),
   save: (theme: string, accent: string, wallpaper?: string, densities?: Record<string, number>) => {

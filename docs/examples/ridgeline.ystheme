@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "name": "岩脊 · 铜橙",
+  "tone": "dark",
+  "motion": "off",
+  "material": "paper",
+  "step": 0.037,
+  "light": {
+    "bg": "#f6f3ee",
+    "text": "#262621",
+    "accent": "#913909"
+  },
+  "dark": {
+    "bg": "#151a1e",
+    "text": "#f4efe4",
+    "accent": "#ffa36a"
+  }
+}
