@@ -102,11 +102,14 @@ export default function Themes() {
   const [autoNow, setAutoNow] = useState(() => autoState())
   useEffect(() => {
     const sync = () => { setAutoCfg(getAutoConfig()); setAutoNow(autoState()) }
+    const failed = () => toast('自动切换仅在本机生效，请重试', 'error')
+    window.addEventListener('pi-theme-auto-unsynced', failed)
     window.addEventListener('pi-theme-auto-changed', sync)
     window.addEventListener('pi-theme-changed', sync)
     const t = window.setInterval(sync, 60_000)
     return () => {
       window.removeEventListener('pi-theme-auto-changed', sync)
+      window.removeEventListener('pi-theme-auto-unsynced', failed)
       window.removeEventListener('pi-theme-changed', sync)
       window.clearInterval(t)
     }

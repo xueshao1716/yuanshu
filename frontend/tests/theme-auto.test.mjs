@@ -87,6 +87,18 @@ test('场景系统浅色、多个深色时段、关闭恢复原貌', () => {
   assert.equal(dataset.sceneTone,undefined)
 })
 
+test('在场景里经过深色窗口也要清除过期的经典手选覆盖', () => {
+  const {t,fire,dataset} = load()
+  t.setAutoClock(()=>at(11))
+  t.updateAutoConfig({mode:'time',windows:[{from:'12:00',to:'13:30'}]},false)
+  t.startThemeAuto()
+  fire('pi-theme-manual',{theme:'obsidian'})
+  dataset.scene='coast'
+  t.evaluateAuto(at(12))
+  delete dataset.scene
+  assert.equal(t.evaluateAuto(at(15)).dir,'light')
+})
+
 test('normalizeAuto 把垃圾配置收回默认值', () => {
   const { t } = load()
   assert.deepEqual({ ...t.normalizeAuto({ mode: 'nonsense', from: '25:99', to: 'ab' }) }, {

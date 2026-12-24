@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ThemeApi, ColorApi } from '../api'
 import { restoreThemePreferences } from '../theme/apply'
 import { restoreScene, sceneVersion } from '../theme/scene'
+import { autoVersion, resumeAuto } from '../theme/auto'
 import { applyColorCardShell, currentColorCardShell, persistColorCardShell } from '../theme/colorcard-shell.mjs'
 
 // Hydrate before either client mounts its controls; reading preferences must never save them.
@@ -21,13 +22,13 @@ export function useThemePreferences(authed: boolean) {
     let request = 0
     let hydrated = false
     const hydrate = () => {
-      const version = sceneVersion(), id = ++request
+      const version = sceneVersion(), auto = autoVersion(), id = ++request
       return ThemeApi.get().then(preferences => {
         if (alive && preferences && request === id) {
           if (!hydrated) {
             restoreThemePreferences(preferences)
             hydrated = true
-          }
+          } else resumeAuto(preferences.auto, auto)
           restoreScene(preferences.immersion, version)
         }
       })

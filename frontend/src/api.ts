@@ -632,7 +632,7 @@ export type SelfModel = {
   section: string; markdown: string; file: string
 }
 export const SelfApi = { get: () => api<SelfModel>('/api/self') }
-export type ThemeAutoPrefs = { mode: 'off' | 'system' | 'time'; light: string; dark: string; from: string; to: string }
+export type ThemeAutoPrefs = import('./theme/auto').AutoConfig
 export const ThemeApi = {
   get: () => api<{ theme: string; accent: string; wallpaper: string; densities?: Record<string, number>; auto?: ThemeAutoPrefs; immersion?: unknown }>('/api/theme-prefs', { timeoutMs: 2500 }),
   saveScene: (immersion: import('./theme/scene').Scene) =>

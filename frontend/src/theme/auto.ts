@@ -103,8 +103,9 @@ export function evaluateAuto(now = _now()): AutoState | null {
   if (cfg.mode === 'off') { writeOverride(null); return null }
   const natural = naturalDir(cfg, now)
   if (data.scene) data.sceneTone = natural
-  let ov = data.scene ? null : readOverride()
+  let ov = readOverride()
   if (ov && ov.natural !== natural) { ov = null; writeOverride(null) } // 时段/系统变了 → 自动接管，清覆盖
+  if (data.scene) ov = null
   const dir = ov ? ov.dir : natural
   const theme = data.scene ? currentTheme().theme : cfg[dir]
   const accent = currentTheme().accent
@@ -131,7 +132,7 @@ export function updateAutoConfig(patch: Partial<AutoConfig>, sync = true): AutoC
   const next = normalizeAuto({ ...getAutoConfig(), ...patch })
   writeAuto(next)
   writeOverride(null)
-  if (sync) ThemeApi.saveAuto(next).catch(() => {})
+  if (sync) syncAuto(next)
   if (!evaluateAuto()) {
     const manual = currentTheme()
     applyThemeVars(manual.theme, manual.accent)
@@ -149,9 +150,31 @@ function onManualChoose(theme: string) {
   const next = normalizeAuto({ ...cfg, [dir]: theme })
   writeAuto(next)
   writeOverride({ dir, natural: naturalDir(next) })
-  ThemeApi.saveAuto(next).catch(() => {})
+  syncAuto(next)
   evaluateAuto()
   try { window.dispatchEvent(new CustomEvent('pi-theme-auto-changed', { detail: next })) } catch {}
+}
+
+let writes = Promise.resolve()
+let revision = 0, dirty = false
+export const autoVersion = () => revision
+function syncAuto(cfg: AutoConfig) {
+  const version = ++revision
+  dirty = true
+  writes = writes.then(async () => {
+    const response = await ThemeApi.saveAuto(cfg)
+    if (version !== revision) return
+    if (JSON.stringify(normalizeAuto(response?.auto)) !== JSON.stringify(cfg)) throw new Error()
+    dirty = false
+    revision++
+  }).catch(() => {
+    if (version === revision) window.dispatchEvent(new CustomEvent('pi-theme-auto-unsynced'))
+  })
+}
+export function resumeAuto(value: unknown, version: number) {
+  if (value && version === revision && !dirty && JSON.stringify(normalizeAuto(value)) !== JSON.stringify(getAutoConfig())) {
+    updateAutoConfig(normalizeAuto(value), false)
+  } else evaluateAuto()
 }
 
 let _started = false
