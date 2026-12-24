@@ -20,13 +20,12 @@ export function TideScene({ emotion, observedAt, caption, children }: {
   emotion: Emotion; observedAt?: number | null; caption: string; children: ReactNode
 }) {
   const { status, meta, tide } = emotion
-  const showLabel = status === 'observed' && tide.tone !== 'neutral'
   const stamp = observedAt != null ? new Date(observedAt) : null
   const source = status === 'stale' ? '连接中断 · 上次记录' : status === 'historical' ? '历史记录' : '最近对话'
   return <div className="tide-scene" style={tide.style} data-status={status} data-tide={tide.tone}>
     <div className="tide-copy">
       <span>{caption}</span>
-      <strong className="mood-current">{status === 'unavailable' ? '暂无观测' : showLabel ? meta.label : '潮汐'}</strong>
+      <strong className="mood-current">{meta.panel}</strong>
       {status !== 'unavailable' && <small>{source}
         {stamp && Number.isFinite(stamp.getTime()) && <time dateTime={stamp.toISOString()} title={stamp.toLocaleString()}>
           {stamp.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}

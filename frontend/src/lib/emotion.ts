@@ -4,7 +4,9 @@
 // 设计语言借鉴 murmur-web（状态即运动/一个身体多个内在/缓动过渡）：
 // 连续参数替代 emoji 八桶——VAD 每一点微小变化都可见，不再只有跨阈值才跳一格。
 
-export interface EmoMeta { emoji: string; label: string; cls: string }
+import type { emotionConnectionStatus } from './emotion-snapshot.mjs'
+
+export interface EmoMeta { label: string; header: string; panel: string }
 
 export interface MoodVisual {
   hue: number    // 0..360 色相：低落冷紫 290 → 专注紫罗兰 262 → 兴奋暖金 38（沿 valence 单调）
@@ -39,33 +41,19 @@ export function vadVisual(s: any): MoodVisual {
   return { hue, sat, light, tempo, glow, depth, drift }
 }
 
-export function emoMeta(s: any): EmoMeta {
-  const v = s.valence || 0, a = s.arousal || 0
-  const tags: string[] = s.tags || []
-  // 曦系移植（09-04）：服务端已标主情绪（欧氏最近点），优先用它；cls 沿用 VAD 粗分类
-  const P_ZH: Record<string, string> = { loving: '慈爱', happy: '开心', curious: '好奇', playful: '玩兴', calm: '平静', anxious: '不安', sad: '低落', angry: '生气', tired: '疲惫' }
-  const prim = P_ZH[s?.primary] || ''
-  if (prim && s.intensity > 0.15) {
-    const cls = v < 0 ? 'low' : a >= 0.6 ? 'high' : v >= 0.4 ? 'calm' : 'focus'
-    return { emoji: emoGlyph(s.primary), label: prim, cls }
-  }
-  if (tags.includes("alert_risk")) return { emoji: "🛡", label: "安全警觉", cls: "risk" }
-  if (tags.includes("user_frustrated")) return { emoji: "🤝", label: "安抚模式", cls: "calm" }
-  if (tags.includes("user_urgent")) return { emoji: "⚡", label: "快速响应", cls: "high" }
-  if (tags.includes("user_anxious")) return { emoji: "🤗", label: "稳住局面", cls: "calm" }
-  if (tags.includes("task_accomplish")) return { emoji: "🎉", label: "交付达成", cls: "high" }
-  if (a >= 0.6 && v >= 0.4) return { emoji: "🔥", label: "兴奋", cls: "high" }
-  if (a >= 0.6) return { emoji: "⚠", label: "警觉", cls: "risk" }
-  if (v >= 0.4 && a <= 0.45) return { emoji: "😌", label: "平和", cls: "calm" }
-  if (v <= 0.1) return { emoji: "🌧", label: "低落", cls: "low" }
-  if (a >= 0.45 && v < 0.3) return { emoji: "🤨", label: "有压力", cls: "low" }
-  return { emoji: "🧘", label: "专注", cls: "focus" }
-}
+// 优先用服务端的 33 词表；旧快照仅回退到明确的主情绪，不从任务标签或缺省 VAD 猜测。
+const PRIMARY = new Map(Object.entries({
+  loving: '慈爱', happy: '开心', curious: '好奇', playful: '玩兴', calm: '平静',
+  anxious: '不安', sad: '低落', angry: '生气', tired: '疲惫',
+}))
 
-// 主情绪 → 图标（曦系词典的十情绪）
-function emoGlyph(p: string): string {
-  const m: Record<string, string> = { loving: '💗', happy: '😊', curious: '🤔', playful: '😸', calm: '😌', anxious: '😰', sad: '🌧', angry: '😠', tired: '😴' }
-  return m[p] || '🧘'
+export function emoMeta(s: any, status: ReturnType<typeof emotionConnectionStatus> = 'observed'): EmoMeta {
+  const serverLabel = typeof s?.label === 'string' ? s.label.trim() : ''
+  const legacy = s?.intensity > 0.15 ? PRIMARY.get(s.primary) : ''
+  const label = status === 'unavailable' ? '' : serverLabel || legacy || ''
+  const panel = !label ? '暂无观测' : status === 'observed' ? label : `上次 · ${label}`
+  const header = status === 'stale' ? '离线' : label ? panel : ''
+  return { label, header, panel }
 }
 
 // 性格基因名（tooltip 用）
@@ -76,7 +64,7 @@ export const GENE_NAMES: Record<string, string> = {
 }
 
 export function emoTooltip(s: any, meta: EmoMeta): string {
-  let title = `小语情绪：${meta.label}`
+  let title = `小语情绪：${meta.header || meta.panel}`
   if (s?.genome) {
     const top = Object.entries(s.genome as Record<string, number>).sort((a, b) => b[1] - a[1]).slice(0, 4)
     if (top.length) title += '\n性格：' + top.map(([k, v]) => `${GENE_NAMES[k] || k} ${Math.round(v * 100)}%`).join(' · ')

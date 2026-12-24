@@ -17,7 +17,7 @@ export default function StudioHeader({ route, nav, pending, more, accounts, sess
   const companion = useCompanionContext()
   const [open, setOpen] = useState(false)
   const { emotion } = companion
-  const { tide } = emotion
+  const { tide, meta } = emotion
   return <>
     <header className="ys-mast" data-cover={route==='home' || undefined}>
       <div>
@@ -34,9 +34,10 @@ export default function StudioHeader({ route, nav, pending, more, accounts, sess
       <div>
         <button className="ys-search" onClick={search} aria-label="搜索命令" title="搜索命令 Ctrl+K"><Search size={18}/></button>
         {route!=='chat' && <button className="ys-mood" aria-label="情绪潮汐" onClick={()=>setOpen(true)}
+          aria-description={meta.header || meta.panel} title={meta.header || meta.panel} aria-expanded={open}
           data-tide={tide.tone} style={tide.style}>
           <span aria-hidden="true">{tide.bars.map((h,i)=><i key={i} style={{height:h}}/>)}</span>
-          {tide.tone==='neutral'?'潮汐':emotion.meta.label}
+          {meta.header}
         </button>}
         <button title="目标与跟进" aria-label="查看待决定事项" onClick={()=>nav('goals')}><Bell size={19}/>{pending>0 && <i className="ys-dot"/>}</button>
         <Menu.Root>

@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import * as emotion from '../src/lib/emotion-snapshot.mjs'
+import * as mood from '../src/lib/emotion.ts'
 
 const state = { valence: .8, arousal: .65, dominance: .5, intensity: .6, primary: 'happy', tags: [] }
 const snapshot = { sourceKind: 'dialogue', observedAt: 900, servedAt: 1000, status: 'observed', state }
@@ -42,6 +43,13 @@ test('过期、缺测、失联、非法数值与风险冲突一律退回同一�
 })
 
 const empty = { status: 'unavailable', state: null, observedAt: null, servedAt: 1000, sourceKind: 'none' }
+const playful = { ...state, primary: 'playful', label: '开心' }
+
+test('服务端细分心情优先于旧 primary 映射，保留旧版明确的主情绪', () => {
+  assert.equal(mood.emoMeta(playful).label, '开心')
+  assert.equal(mood.emoMeta({ ...playful, label: ' 委屈 ', intensity: .1 }).label, '委屈')
+  assert.equal(mood.emoMeta({ ...playful, label: ' ' }).label, '玩兴')
+})
 
 test('无记录后离线仍为暂无观测，只有已有记录才可标记失联', () => {
   assert.equal(emotion.emotionConnectionStatus(empty, 2000, null), 'unavailable')
@@ -54,35 +62,75 @@ test('无记录超过 60 秒不虚构上次记录', () => {
   assert.equal(emotion.emotionConnectionStatus(snapshot, 61001), 'stale')
 })
 
-test('失联时面板标为历史，风险冲突时不把开心或交付当成当前状态', () => {
+test('同一条真实心情随时效变化，不因中性波色丢失，不把旧记录说成此刻', () => {
+  const risk = { ...playful, tags: ['alert_risk', 'task_accomplish'] }
+  assert.equal(tide(risk).tone, 'neutral')
+  for (const [status, header, panel] of [
+    ['observed', '开心', '开心'],
+    ['historical', '上次 · 开心', '上次 · 开心'],
+    ['stale', '离线', '上次 · 开心'],
+    ['unavailable', '', '暂无观测'],
+  ]) {
+    const meta = mood.emoMeta(risk, status)
+    assert.equal(meta.header, header)
+    assert.equal(meta.panel, panel)
+    assert.equal(mood.emoTooltip(null, meta), '小语情绪：' + (header || panel))
+  }
+})
+
+test('缺测和无心情词的记录不从 VAD 默认值或任务标签编造心情', () => {
+  for (const record of [null, {}, { label: 42 }, { ...state, primary: 'neutral', tags: ['task_accomplish'] }]) {
+    const meta = mood.emoMeta(record)
+    assert.equal(meta.header, '')
+    assert.equal(meta.panel, '暂无观测')
+  }
+})
+
+test('失联时面板标为历史，时间取自原始观测', () => {
   const hook = read('lib/useXiaoyuEmotion.ts')
   assert.ok(hook.split('\n').some(line => line.includes('const status') && line.includes('error') && line.includes('navigator.onLine')))
+  assert.ok(hook.includes('emoMeta(state, status)'))
   const panel = read('components/xiaoyu/TideScene.tsx')
   assert.ok(panel.includes('连接中断 · 上次记录') && panel.includes('历史记录'))
   assert.ok(panel.includes('<time dateTime={stamp.toISOString()}'))
+  assert.ok(panel.split('\n').some(line => line.includes('mood-current') && line.includes('{meta.panel}')))
 })
 
 test('任务标签从实时转为失联或历史后，详情不能重新显示交付达成', () => {
   const record = { ...snapshot, state: { ...state, primary: 'neutral', tags: ['task_accomplish'] } }
   for (const status of ['observed', 'stale', 'historical']) {
     assert.equal(emotion.emotionTide(record, status).tone, 'neutral')
+    const meta = mood.emoMeta(record.state, status)
+    assert.equal(meta.panel, '暂无观测')
+    assert.equal(meta.header, status === 'stale' ? '离线' : '')
   }
-  const lines = read('components/xiaoyu/TideScene.tsx').split('\n')
-  assert.ok(lines.some(line => line.includes("const showLabel = status === 'observed' && tide.tone !== 'neutral'")))
-  assert.ok(lines.some(line => line.includes('mood-current') && line.includes("showLabel ? meta.label : '潮汐'")))
 })
 
-test('聊天中性潮汐同时切断原始标签、悬停提示、读屏文字及灵珠波色', () => {
+test('主顶栏与聊天共用时效文字，失联和历史不恢复灵珠波色', () => {
+  const header = read('components/shell/StudioHeader.tsx')
+  assert.ok(header.includes('{meta.header}') && header.includes('aria-description={meta.header || meta.panel}'))
   const chat = read('components/chat/ChatArea.tsx')
   const lines = chat.split('\n')
   assert.ok(lines.some(line => line.includes("const orbEmotion = companionEmotion.tide.tone === 'neutral' ? null : companionEmotion")))
-  assert.ok(lines.some(line => line.includes("orbEmotion ? emoTooltip(orbEmotion.state, orbEmotion.meta) : '情绪潮汐'")))
-  assert.ok(lines.some(line => line.includes('tide-label') && line.includes("orbEmotion?.meta.label ?? '潮汐'")))
+  assert.ok(lines.some(line => line.includes('emoTooltip(orbEmotion?.state, meta)')))
+  assert.ok(lines.some(line => line.includes('tide-label') && line.includes('meta.header &&') && line.includes('{meta.header}')))
+  assert.ok(chat.includes('aria-description={meta.header || meta.panel}'))
   const orb = lines.find(line => line.includes('<MoodOrb '))
   assert.ok(orb?.includes('state={orbEmotion?.state}') && orb.includes('label={orbTitle}'))
   assert.ok(orb.includes('key={orbEmotion ?'), '切换中性时不保留上一个动画的色相和辉光')
   assert.ok(chat.includes('title={`${orbTitle} · 情绪与声音设置`}'))
   assert.ok(chat.includes('emotion={companionEmotion}'), '详情的原始观测和动作仍然保留')
+})
+
+test('工作台情绪卡与面板共用真实记录，缺测不填默认值', () => {
+  const board = read('pages/Board.tsx')
+  assert.ok(board.includes('{meta.panel}') && board.includes("status === 'stale'"))
+  const bars = board.split('\n').filter(line => line.includes('<TideBar '))
+  assert.equal(bars.length, 6)
+  assert.ok(bars.every(line => !line.includes('??')))
+  assert.ok(board.includes('Number.isFinite(value)') && board.includes('暂无'))
+  assert.ok(board.split('\n').some(line => line.includes('<MoodOrb ') && line.includes('label={meta.header || meta.panel}')))
+  assert.ok(board.includes('Number.isFinite(p?.v)') && !board.includes('p.v ?? 0'))
 })
 
 test('三处直接消费共享快照，不另取情绪、不改动作与隐藏开关', () => {

@@ -249,9 +249,9 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
   const [orbPanelOpen, setOrbPanelOpen] = useState(false)
   const companion = useCompanionContext()
   const companionEmotion = companion.emotion
-  const { publishEmotion } = companionEmotion
+  const { publishEmotion, meta } = companionEmotion
   const orbEmotion = companionEmotion.tide.tone === 'neutral' ? null : companionEmotion
-  const orbTitle = orbEmotion ? emoTooltip(orbEmotion.state, orbEmotion.meta) : '情绪潮汐'
+  const orbTitle = emoTooltip(orbEmotion?.state, meta)
   // ── 本地消息存储：从 IndexedDB 加载，与服务端数据合并 ──
   const [localMessages, setLocalMessages] = useViewState<ChatMessage[]>(viewOwner, [])
   useEffect(() => () => speech.stop(), [currentSessionId])
@@ -1486,9 +1486,9 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
         <div className="emo-pill relative flex items-center justify-center">
           <button type="button" className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center hover:bg-pi-bg2/40 relative"
             title={`${orbTitle} · 情绪与声音设置`} aria-label="查看情绪潮汐与真人形象" aria-expanded={orbPanelOpen}
-            onClick={() => setOrbPanelOpen(true)}>
+            aria-description={meta.header || meta.panel} onClick={() => setOrbPanelOpen(true)}>
             <MoodOrb key={orbEmotion ? 'live' : 'neutral'} state={orbEmotion?.state} size={26} label={orbTitle} />
-            <span aria-hidden="true" className="tide-label">{orbEmotion?.meta.label ?? '潮汐'}</span>
+            {meta.header && <span aria-hidden="true" className="tide-label">{meta.header}</span>}
           </button>
           <HerAlertBadge />
         </div>

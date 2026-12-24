@@ -319,6 +319,11 @@ export default function Board({ initialView = 'overview' }: { initialView?: Boar
 // ══ 情绪潮汐卡（09-03）：小语的 VAD 状态 + 长期残留 + valence 曲线 ══
 // 情绪是此刻的浪，残留在海底记着潮水——这是潮水的第一次被看见。
 function TideBar({ label, value, max = 1, tone }: { label: string; value: number; max?: number; tone: string }) {
+  if (!Number.isFinite(value)) return (
+    <div className="flex items-center justify-between text-[10px] text-pi-dim2">
+      <span>{label}</span><span>暂无</span>
+    </div>
+  )
   const pct = Math.max(0, Math.min(100, (Math.abs(value) / max) * 100))
   return (
     <div className="flex items-center gap-2">
@@ -334,15 +339,16 @@ function TideBar({ label, value, max = 1, tone }: { label: string; value: number
 }
 
 function EmotionTideCard() {
-  const { state: snap, meta } = useXiaoyuEmotion()
+  const { state: snap, meta, status, tide: moodTide } = useXiaoyuEmotion()
+  const orbState = moodTide.tone === 'neutral' ? undefined : snap
   // 潮汐 + 感受改走同一条情绪摘要（2026-09-20）：外网每请求 ~0.8s，两条变一条。
   const { tide: tideRaw, feelings: feelingsRaw } = useEmotionSummary()
-  const tide = (tideRaw || []).slice(-48)
+  const tide = (tideRaw || []).slice(-48).filter(p => Number.isFinite(p?.v))
   const lastFeel = (feelingsRaw || []).slice(-1)[0]
   const r = snap?.residue || {}
   // valence 曲线：SVG 折线，中线 0
   const W = 480, H = 56
-  const vals = tide.map(p => p.v ?? 0)
+  const vals = tide.map(p => p.v)
   const minV = Math.min(-0.4, ...vals), maxV = Math.max(0.5, ...vals)
   const px = (i: number) => tide.length > 1 ? 4 + (i / (tide.length - 1)) * (W - 8) : W / 2
   const py = (v: number) => 6 + (1 - (v - minV) / (maxV - minV)) * (H - 12)
@@ -351,21 +357,21 @@ function EmotionTideCard() {
   return (
     <div className="panel p-3">
       <div className="flex items-center gap-2 px-1 pb-2 mb-2 border-b border-pi-border-soft">
-        <MoodOrb state={snap} size={22} />
+        <MoodOrb key={orbState ? 'live' : 'neutral'} state={orbState} size={22} label={meta.header || meta.panel} />
         <span className="text-[12px] font-semibold text-pi-text">情绪潮汐</span>
-        {meta && <span className="text-[10px] px-1.5 py-0.5 rounded-pi-pill bg-pi-bg3 text-pi-dim border border-pi-border-soft">{meta.emoji} {meta.label}</span>}
+        <span className="text-[10px] px-1.5 py-0.5 rounded-pi-pill bg-pi-bg3 text-pi-dim border border-pi-border-soft">{status === 'stale' && '离线 · '}{meta.panel}</span>
         <span className="ml-auto text-[10px] text-pi-dim2">{tide.length > 0 ? `近期 ${tide.length} 次情绪波动` : '暂无波动记录'}</span>
       </div>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-x-5 gap-y-1.5 px-1">
         <div className="space-y-1.5">
-          <TideBar label="愉悦" value={snap?.valence ?? 0.2} max={1} tone="bg-pi-accent" />
-          <TideBar label="唤醒" value={snap?.arousal ?? 0.3} tone="bg-pi-warning" />
-          <TideBar label="主导" value={snap?.dominance ?? 0.55} tone="bg-pi-success" />
+          <TideBar label="愉悦" value={snap?.valence} max={1} tone="bg-pi-accent" />
+          <TideBar label="唤醒" value={snap?.arousal} tone="bg-pi-warning" />
+          <TideBar label="主导" value={snap?.dominance} tone="bg-pi-success" />
         </div>
         <div className="space-y-1.5">
-          <TideBar label="温暖" value={r.warmth ?? 0} tone="bg-pi-accent/80" />
-          <TideBar label="伤害" value={r.hurt ?? 0} tone="bg-pi-error/80" />
-          <TideBar label="好奇" value={r.curiosity ?? 0} tone="bg-pi-info/80" />
+          <TideBar label="温暖" value={r.warmth} tone="bg-pi-accent/80" />
+          <TideBar label="伤害" value={r.hurt} tone="bg-pi-error/80" />
+          <TideBar label="好奇" value={r.curiosity} tone="bg-pi-info/80" />
         </div>
       </div>
       {lastFeel && (
