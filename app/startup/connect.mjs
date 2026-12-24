@@ -28,6 +28,39 @@ export function shouldReconnect(url, navigationType, online) {
   return Boolean(url) && navigationType !== 'back_forward' && online !== false;
 }
 
+const localUrl = 'http://127.0.0.1:8787/';
+
+export function shouldWaitLocal(desktop, url, navigation) {
+  return desktop && !url && navigation !== 'back_forward';
+}
+
+export async function probeLocal(signal, request = fetch) {
+  const attempt = new AbortController();
+  const abort = () => attempt.abort();
+  signal.addEventListener('abort', abort, { once: true });
+  const timeout = setTimeout(abort, 1200);
+  try {
+    const response = await request(localUrl + 'api/health', {
+      credentials: 'omit', redirect: 'error', cache: 'no-store', signal: attempt.signal,
+    });
+    if (!response.ok) return false;
+    const data = await response.json();
+    return data.ok === true && typeof data.version === 'string' && !!data.version;
+  } catch { return false; }
+  finally {
+    clearTimeout(timeout);
+    signal.removeEventListener('abort', abort);
+  }
+}
+
+export async function waitLocal(signal, probe = probeLocal, attempts = 15, delay = 900) {
+  for (let i = 0; i < attempts && !signal.aborted; i++) {
+    if (await probe(signal)) return !signal.aborted;
+    if (i + 1 < attempts && !signal.aborted) await new Promise(resolve => setTimeout(resolve, delay));
+  }
+  return false;
+}
+
 if (typeof document !== 'undefined') {
   let storage;
   try { storage = window.localStorage; } catch { /* Manual connection still works. */ }
@@ -38,32 +71,49 @@ if (typeof document !== 'undefined') {
   const form = document.querySelector('#connect-form');
   const input = document.querySelector('#workspace-url');
   const error = document.querySelector('#error');
-  let timer;
+  const desktop = window.__YUANSHU_DESKTOP__ === true;
+  const localButton = document.querySelector('#local');
+  localButton.hidden = !desktop;
+  document.querySelector('#phone-hint').hidden = desktop;
+  let timer, pending;
   let url = savedWorkspace(storage);
   input.value = url;
-  function edit() {
+  function cancel() {
     clearTimeout(timer);
+    pending?.abort();
+  }
+  function edit() {
+    cancel();
     reconnect.hidden = true;
     setup.hidden = false;
     error.textContent = '';
   }
   function paused(message) {
-    clearTimeout(timer);
+    cancel();
     setup.hidden = true;
     reconnect.hidden = false;
-    document.querySelector('#destination').textContent = url;
+    document.querySelector('#destination').textContent = url || '请确认这台电脑上的元枢服务已启动。';
+    retry.textContent = url ? '重试' : '重试本机';
     retry.hidden = false;
     status.textContent = message;
   }
-  function enter() {
-    if (!navigator.onLine) return paused('网络已断开');
+  async function enter() {
+    if (!url && desktop) {
+      paused('正在等待本机工作台…');
+      retry.hidden = true;
+      const { signal } = pending = new AbortController();
+      const ready = await waitLocal(signal);
+      if (signal.aborted) return;
+      if (!ready) return paused('本机工作台尚未就绪');
+    } else if (!navigator.onLine) return paused('网络已断开');
     paused('正在连接工作台…');
     retry.hidden = true;
     // Top-level navigation also supports LAN HTTP from the HTTPS app origin.
     // Keep the local page in history for changing servers after a failed load.
     timer = setTimeout(() => paused('连接超时'), 10000);
-    try { window.location.assign(url); } catch { paused('无法打开工作台'); }
+    try { window.location.assign(url || localUrl); } catch { paused('无法打开工作台'); }
   }
+  if (desktop) localButton.addEventListener('click', () => { url = ''; enter(); });
   document.querySelector('#change').addEventListener('click', () => { edit(); input.focus(); });
   retry.addEventListener('click', enter);
   form.addEventListener('submit', (event) => {
@@ -71,12 +121,14 @@ if (typeof document !== 'undefined') {
     try { url = rememberWorkspace(storage, input.value); enter(); }
     catch (e) { error.textContent = e?.message || '地址无效'; input.focus(); }
   });
-  window.addEventListener('pagehide', () => clearTimeout(timer));
+  window.addEventListener('pagehide', cancel);
   window.addEventListener('pageshow', event => {
     if (event.persisted) paused('重新连接工作台');
   });
   const navigation = performance.getEntriesByType('navigation')[0]?.type;
-  if (!url) edit();
+  if (shouldWaitLocal(desktop, url, navigation)) enter();
+  else if (!url && desktop) paused('重新连接本机工作台');
+  else if (!url) edit();
   else if (shouldReconnect(url, navigation, navigator.onLine)) {
     paused('正在连接工作台…');
     retry.hidden = true;

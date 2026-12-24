@@ -68,7 +68,7 @@ pub fn run() {
                 // 本机有服务（服务主机安装）→ 直连本机，快且 UI 随服务更新；
                 // 没有（任何其他电脑）→ 打开内置连接页：用户自填工作台地址（记住上次输入），
                 // 跳转后由目标服务器的登录页完成令牌认证。跟手机端同一套交互。
-                // 探活定终身，不中途跳转：不同 origin 的 localStorage 不共享，跳转会掉登录态。
+                // 未就绪时由包内页等候本机；已进入工作台后不再切换来源。
                 let entry = if probe_local_service() {
                     tauri::WebviewUrl::External("http://127.0.0.1:8787/".parse().expect("bad url"))
                 } else {
@@ -82,16 +82,14 @@ pub fn run() {
                 // 标题栏带版本号：跟 Cargo.toml 的 version 走（version:bump 会同步，装了就能看见自己是哪一版）
                 .title(format!("元枢 · 个人智能系统 v{}", env!("CARGO_PKG_VERSION")))
                 .inner_size(1280.0, 820.0)
+                .initialization_script("if (location.pathname === '/connect.html') window.__YUANSHU_DESKTOP__ = true;")
                 .min_inner_size(420.0, 360.0)
                 .decorations(true) // 初始保留原生栏（连接页/错误页用它逃生）；进入工作台页面后交出自绘标题栏
                 .on_page_load(|window, payload| {
                     let host = payload.url().host_str().unwrap_or("");
                     let is_connect_page = host.contains("tauri.localhost") || host.contains("tauri.");
-                    if host == "127.0.0.1" || !is_connect_page {
-                        // 本机直连页与用户自填的远程工作台都是 React 应用（自绘标题栏接管），藏原生栏；
-                        // 连接页自身保留原生栏，方便关窗/辨认。
-                        let _ = window.set_decorations(false);
-                    }
+                    // 返回连接页时也要恢复系统标题栏。
+                    let _ = window.set_decorations(is_connect_page);
                 })
                 .shadow(true)
                 .build()?;
