@@ -173,7 +173,7 @@ function syncAuto(cfg: AutoConfig) {
 }
 export function resumeAuto(value: unknown, version: number) {
   if (value && version === revision && !dirty && JSON.stringify(normalizeAuto(value)) !== JSON.stringify(getAutoConfig())) {
-    updateAutoConfig(normalizeAuto(value), false)
+    updateAutoConfig({ windows: [], ...normalizeAuto(value) }, false)
   } else evaluateAuto()
 }
 

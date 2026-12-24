@@ -99,6 +99,12 @@ test('在场景里经过深色窗口也要清除过期的经典手选覆盖', ()
   assert.equal(t.evaluateAuto(at(15)).dir,'light')
 })
 
+test('跨端删除最后一个附加时段，回前台立即同步', () => {
+  const {t} = load()
+  t.updateAutoConfig({mode:'time',windows:[{from:'12:00',to:'13:30'}]},false)
+  t.resumeAuto({mode:'time'}, t.autoVersion())
+  assert.equal(t.evaluateAuto(at(12)).dir,'light')
+})
 test('normalizeAuto 把垃圾配置收回默认值', () => {
   const { t } = load()
   assert.deepEqual({ ...t.normalizeAuto({ mode: 'nonsense', from: '25:99', to: 'ab' }) }, {
