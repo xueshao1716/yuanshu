@@ -645,7 +645,7 @@ export const ThemeApi = {
   },
   // 2026-11-17 自动深色：只送 auto，不动 theme/accent（服务端按 prev 保留）
   saveAuto: (auto: ThemeAutoPrefs) =>
-    api<{ ok: boolean; auto?: ThemeAutoPrefs }>('/api/theme-prefs', { method: 'POST', body: { auto } }),
+    api<{ ok: boolean; auto?: ThemeAutoPrefs }>('/api/theme-prefs', { method: 'POST', body: { auto: { windows: [], ...auto } } }),
 }
 
 // ── 全局创作配色卡（2026-09-16）：选一套，所有出图/出片入口都按它写「色调」──

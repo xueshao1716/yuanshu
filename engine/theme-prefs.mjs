@@ -76,6 +76,7 @@ export function saveThemePrefs(obj) {
   }
   if (Object.prototype.hasOwnProperty.call(obj || {}, "auto")) {
     const auto = cleanAuto(obj.auto)
+    if (auto && prev.auto?.windows && !Object.hasOwn(obj.auto, "windows")) auto.windows = prev.auto.windows
     if (auto) t.auto = auto
   } else if (prev.auto) {
     t.auto = prev.auto

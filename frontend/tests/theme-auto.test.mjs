@@ -105,6 +105,14 @@ test('跨端删除最后一个附加时段，回前台立即同步', () => {
   t.resumeAuto({mode:'time'}, t.autoVersion())
   assert.equal(t.evaluateAuto(at(12)).dir,'light')
 })
+test('休眠跨过整个午休窗口仍能清除覆盖', () => {
+  const {t,fire} = load()
+  t.setAutoClock(()=>at(11))
+  t.updateAutoConfig({mode:'time',windows:[{from:'12:00',to:'13:30'}]},false)
+  t.startThemeAuto()
+  fire('pi-theme-manual',{theme:'obsidian'})
+  assert.equal(t.evaluateAuto(at(15)).dir,'light')
+})
 test('normalizeAuto 把垃圾配置收回默认值', () => {
   const { t } = load()
   assert.deepEqual({ ...t.normalizeAuto({ mode: 'nonsense', from: '25:99', to: 'ab' }) }, {
@@ -162,7 +170,7 @@ test('手动选的浅色在深色时段里被保留，时段一换自动重新�
   t.startThemeAuto()
   fire('pi-theme-manual', { theme: 'shuimo' }) // 22 点档里手动选浅色
   const ov = JSON.parse(saved.get('pi_theme_auto_override'))
-  assert.deepEqual(ov, { dir: 'light', natural: 'dark' })
+  assert.deepEqual(ov, { dir: 'light', natural: 'dark', until:at(7).getTime()+86400000 })
   const state = t.evaluateAuto(at(22))
   assert.equal(state.theme, 'shuimo')
   assert.equal(state.overridden, true)

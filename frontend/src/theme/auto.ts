@@ -45,7 +45,22 @@ function writeAuto(cfg: AutoConfig) {
   try { localStorage.setItem(KEY, JSON.stringify(cfg)) } catch {}
 }
 
-type Override = { dir: AutoDir; natural: AutoDir } | null
+type Override = { dir: AutoDir; natural: AutoDir; until?: number } | null
+
+// Check the actual union of all windows, so overlapping ranges don't cancel a manual choice early.
+function nextBoundary(cfg: AutoConfig, now: Date) {
+  if (cfg.mode !== 'time') return undefined
+  const boundaries: number[] = []
+  for (const w of [cfg,...(cfg.windows || [])]) {
+    for (const hm of [w.from,w.to]) {
+      const time = new Date(now.getTime())
+      time.setHours(0,hhmmToMin(hm)!,0,0)
+      if (time <= now) time.setDate(time.getDate()+1)
+      if (naturalDir(cfg,time) !== naturalDir(cfg,new Date(time.getTime()-1))) boundaries.push(time.getTime())
+    }
+  }
+  return boundaries.length ? Math.min(...boundaries) : undefined
+}
 
 function readOverride(): Override {
   try {
@@ -104,7 +119,7 @@ export function evaluateAuto(now = _now()): AutoState | null {
   const natural = naturalDir(cfg, now)
   if (data.scene) data.sceneTone = natural
   let ov = readOverride()
-  if (ov && ov.natural !== natural) { ov = null; writeOverride(null) } // 时段/系统变了 → 自动接管，清覆盖
+  if (ov && (ov.natural !== natural || (ov.until && now.getTime() >= ov.until))) { ov = null; writeOverride(null) }
   if (data.scene) ov = null
   const dir = ov ? ov.dir : natural
   const theme = data.scene ? currentTheme().theme : cfg[dir]
@@ -122,7 +137,8 @@ export function autoState(now = _now()): AutoState | null {
   if (cfg.mode === 'off') return null
   const natural = naturalDir(cfg, now)
   if (document.documentElement.dataset.scene) return { mode: cfg.mode, dir: natural, theme: currentTheme().theme, overridden: false, cfg }
-  const ov = readOverride()
+  const override = readOverride()
+  const ov = override?.until && now.getTime() >= override.until ? null : override
   const dir = ov && ov.natural === natural ? ov.dir : natural
   return { mode: cfg.mode, dir, theme: dir === 'dark' ? cfg.dark : cfg.light, overridden: !!ov && ov.natural === natural, cfg }
 }
@@ -149,18 +165,24 @@ function onManualChoose(theme: string) {
   const dir = themeDir(theme)
   const next = normalizeAuto({ ...cfg, [dir]: theme })
   writeAuto(next)
-  writeOverride({ dir, natural: naturalDir(next) })
+  writeOverride({ dir, natural: naturalDir(next), until: nextBoundary(next, _now()) })
   syncAuto(next)
   evaluateAuto()
   try { window.dispatchEvent(new CustomEvent('pi-theme-auto-changed', { detail: next })) } catch {}
 }
 
 let writes = Promise.resolve()
-let revision = 0, dirty = false
+let revision = 0, dirty = false, failed = false
 export const autoVersion = () => revision
+export const autoFailed = () => failed
+function setFailed(value:boolean) {
+  failed = value
+  window.dispatchEvent(new CustomEvent('pi-theme-auto-sync'))
+}
 function syncAuto(cfg: AutoConfig) {
   const version = ++revision
   dirty = true
+  setFailed(false)
   writes = writes.then(async () => {
     const response = await ThemeApi.saveAuto(cfg)
     if (version !== revision) return
@@ -168,10 +190,14 @@ function syncAuto(cfg: AutoConfig) {
     dirty = false
     revision++
   }).catch(() => {
-    if (version === revision) window.dispatchEvent(new CustomEvent('pi-theme-auto-unsynced'))
+    if (version === revision) setFailed(true)
   })
 }
 export function resumeAuto(value: unknown, version: number) {
+  if (value && failed && version === revision && JSON.stringify(normalizeAuto(value)) === JSON.stringify(getAutoConfig())) {
+    dirty = false
+    setFailed(false)
+  }
   if (value && version === revision && !dirty && JSON.stringify(normalizeAuto(value)) !== JSON.stringify(getAutoConfig())) {
     updateAutoConfig({ windows: [], ...normalizeAuto(value) }, false)
   } else evaluateAuto()
