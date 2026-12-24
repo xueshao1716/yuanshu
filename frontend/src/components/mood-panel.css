@@ -1,4 +1,8 @@
 .emo-pill .tide-label { display: none; }
+@media (min-width: 381px) and (max-width: 1023px) {
+  .emo-pill > button { flex-direction: column; gap: 1px }
+  .emo-pill .tide-label { display: block; font-size: 12px; line-height: 16px; white-space: nowrap; color: var(--pi-text) }
+}
 @media (min-width: 1024px) {
   .emo-pill .tide-label { display: block; margin-inline: 6px 10px; font-size: 14px; white-space: nowrap; color: var(--pi-text); }
 }
