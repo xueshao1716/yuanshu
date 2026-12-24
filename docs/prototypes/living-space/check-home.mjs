@@ -17,7 +17,8 @@ async function check(width, height, mode, build=process.argv[3] || 'verification
   page.setDefaultTimeout(6000)
   const requests = [], errors = [], staleRequests = []
   const reading = mode.startsWith('readability-')
-  let changed = false, pending = reading || mode === 'decision' || mode === 'space-decision'
+  const called = ['long','framing-long'].includes(mode) ? '青山长风'.repeat(6) : '阿青'
+  let changed = false, pending = reading || mode === 'decision' || mode === 'space-decision' || mode === 'framing-long'
   const sends = [], uploads = []
   const masks = new Set()
   page.on('response', r=>{
@@ -71,7 +72,7 @@ async function check(width, height, mode, build=process.argv[3] || 'verification
     if (mode === 'decision' && pathname === '/api/goal-loop/history')
       await new Promise(resolve => setTimeout(resolve, 1100))
     const responses = {
-      '/api/persona':{definition:{called:mode === 'long' ? '青山长风'.repeat(6) : '阿青'}},
+      '/api/persona':{definition:{called}},
       '/api/models':{models:[]},
       '/api/followups':{open:[],closed:[],supplies:[],muted:[]},
       '/api/sessions':req.method() === 'POST' ? {id:'fresh'} : {sessions:[{id:'allowed',title:'会话'}]},
@@ -133,11 +134,21 @@ async function check(width, height, mode, build=process.argv[3] || 'verification
       assert.deepEqual(errors,[])
       return
     }
+    if (mode.startsWith('framing-')) {
+      await page.clock.setFixedTime(new Date(2026,11,23,19,30))
+      await page.emulateMedia({reducedMotion:'reduce'})
+    }
     await page.goto('http://127.0.0.1:58888/#/home')
     const home = page.locator('.ys-landing')
     const input = home.locator('textarea')
     await input.waitFor()
-    await home.locator('h1').filter({hasText:mode === 'long' ? '青山' : '阿青'}).waitFor()
+    await home.locator('h1').filter({hasText:called}).waitFor()
+    if (mode.startsWith('framing-')) {
+      const { checkFraming } = await import('./check-framing.mjs')
+      const issues = await checkFraming({page,home,called,pending,width,height})
+      assert.deepEqual(errors,[])
+      return issues
+    }
     if (mode === 'classic') {
       assert.equal(await home.locator('.ys-sky').count(),0)
       assert(!requests.includes('/api/agent-status'))
@@ -304,6 +315,17 @@ try {
   } else if (process.argv[2] === '--compare') {
     await check(390,844,'before',process.argv[3])
     await check(390,844,'after',process.argv[4])
+  } else if (process.argv[2] === '--framing') {
+    const { framingSizes } = await import('./check-framing.mjs')
+    const failures = []
+    for (const mode of ['framing-normal','framing-long']) {
+      for (const [width,height] of framingSizes) {
+        const issues = await check(width,height,mode)
+        if (issues.length) failures.push({mode,width,height,issues})
+      }
+    }
+    assert.deepEqual(failures,[])
+    console.log('Star framing:',framingSizes.length,'sizes × normal and long with pending OK')
   } else if (process.argv[2] === '--depth') {
     await check(844,390,'depth-rotate-fail')
     for (const size of [[375,420],[390,480],[390,844],[320,568],[412,915],[599,640],[600,960],[768,1024],[1440,900]])
