@@ -86,4 +86,6 @@ const { immersion } = await api('/api/theme-prefs', {
 
 ## 本地验收
 
+本次结果、已知失败和真机复测范围见 [主题工坊验收记录](theme-workshop-verification.md)。
+
 在仓库根目录执行 `node --test frontend/tests/theme-*.test.mjs frontend/tests/home-depth.test.mjs tests/unit/theme-*.test.mjs`。在 frontend 目录执行 `node tests/theme-studio.browser.mjs`。浏览器用临时页面和截获的接口响应，不访问真实工作台，不调用付费模型。发布前另做真实服务同步、真机竖屏和经过授权的绘图验证。
