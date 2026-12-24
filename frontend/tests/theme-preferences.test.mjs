@@ -39,6 +39,16 @@ function fixture() {
   } })
   return { exports, saved, nativeUpdates: () => nativeUpdates, writes: () => writes, tokens, dataset: document.documentElement.dataset }
 }
+test('light scenes use dark ink and keep their illustration', () => {
+  const { exports, tokens, dataset } = fixture()
+  for (const scene of ['coast','reading']) {
+    Object.assign(dataset,{scene,sceneTone:'light'})
+    exports.bootTheme()
+    assert.match(tokens['--pi-bg'],/^#f/i)
+    assert.match(tokens['--pi-text'],/^#[123]/i)
+    assert.equal(dataset.scene,scene)
+  }
+})
 test('both immersive palettes survive hydration and classic edits; classic restores density and accent', () => {
   const { exports, tokens, dataset } = fixture()
   for (const scene of ['coast','reading']) {

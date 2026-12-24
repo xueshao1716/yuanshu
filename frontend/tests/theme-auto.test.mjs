@@ -54,19 +54,37 @@ function load() {
 
 const at = (h, m = 0) => new Date(2026, 10, 17, h, m, 0)
 
-test('场景暂停自动深色，返回经典立即按当前时段接管；同配置水合也要重新应用', () => {
+test('场景跟随时段但不覆盖经典偏好；返回经典按当前时段接管', () => {
   const { t, dataset, applied, fire } = load()
   dataset.scene = 'reading'
   t.setAutoClock(() => at(22))
   t.updateAutoConfig({ mode: 'time' }, false)
   t.startThemeAuto()
-  assert.equal(t.evaluateAuto(at(12)), null)
-  assert.deepEqual(applied, [])
+  assert.equal(dataset.sceneTone, 'dark')
+  assert.equal(t.evaluateAuto(at(12)).dir, 'light')
+  assert.equal(dataset.sceneTone, 'light')
+  assert.equal(dataset.scene, 'reading')
+  assert.equal(applied.at(-1).theme, 'mist')
   delete dataset.scene
   assert.equal(t.evaluateAuto().theme, 'obsidian')
+  assert.equal(dataset.sceneTone, undefined)
   applied.length = 0
   fire('pi-theme-prefs-restored', { auto: t.getAutoConfig() })
   assert.equal(applied.at(-1)?.theme, 'obsidian')
+})
+
+test('场景系统浅色、多个深色时段、关闭恢复原貌', () => {
+  const { t, dataset } = load()
+  dataset.scene = 'coast'
+  t.updateAutoConfig({mode:'system'}, false)
+  assert.equal(dataset.sceneTone, 'light')
+  t.updateAutoConfig({mode:'time', windows:[{from:'12:00',to:'13:30'},{from:'09:60',to:'11:00'}]},false)
+  assert.equal(t.getAutoConfig().windows.length,1)
+  for (const [h,m,dir] of [[12,0,'dark'],[13,30,'light'],[23,0,'dark'],[6,59,'dark']]) {
+    assert.equal(t.evaluateAuto(at(h,m)).dir,dir)
+  }
+  t.updateAutoConfig({mode:'off'}, false)
+  assert.equal(dataset.sceneTone,undefined)
 })
 
 test('normalizeAuto 把垃圾配置收回默认值', () => {

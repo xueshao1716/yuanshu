@@ -35,7 +35,11 @@ export function applyThemeVars(theme: string, accent: string) {
   const step = themeDensities()[theme]
   const scene = el.dataset.scene
   const reading = scene === 'reading'
-  const v = scene
+  const v = scene && el.dataset.sceneTone === 'light'
+    ? generateTheme({ bg: reading ? '#fbf4e9' : '#f2f7fb', text: reading ? '#362119' : '#14293e',
+        accent: reading ? '#89461f' : '#175d88', step: 0.045, light: true,
+        overrides: { '--pi-font-display': 'var(--pi-font-sans)', '--pi-accent-glow': 'transparent' } })
+    : scene
     ? generateTheme({ bg: reading ? '#2e211c' : '#0c2035', text: reading ? '#fff7e9' : '#f2f6fb',
         accent: reading ? '#f8c789' : '#f0d297', step: 0.045,
         overrides: { '--pi-font-display': 'var(--pi-font-sans)',

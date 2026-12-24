@@ -11,7 +11,8 @@ import { ThemeApi } from '../api'
 
 export type AutoMode = 'off' | 'system' | 'time'
 export type AutoDir = 'light' | 'dark'
-export type AutoConfig = { mode: AutoMode; light: string; dark: string; from: string; to: string }
+type DarkWindow = { from: string; to: string }
+export type AutoConfig = DarkWindow & { mode: AutoMode; light: string; dark: string; windows?: DarkWindow[] }
 
 const KEY = 'pi_theme_auto'
 const OV_KEY = 'pi_theme_auto_override'
@@ -23,8 +24,12 @@ const normHM = (v: unknown, fb: string) => (typeof v === 'string' && /^([01]\d|2
 
 export function normalizeAuto(o: any): AutoConfig {
   const mode: AutoMode = o && (o.mode === 'system' || o.mode === 'time') ? o.mode : 'off'
+  const windows = Array.isArray(o?.windows) ? o.windows.slice(0, 5)
+    .filter((w: DarkWindow) => normHM(w?.from, '') && normHM(w?.to, ''))
+    .map(({ from, to }: DarkWindow) => ({ from, to })) : []
   return {
     mode,
+    ...(windows.length ? { windows } : {}),
     light: isThemeId(o?.light) ? o.light : AUTO_DEFAULT.light,
     dark: isThemeId(o?.dark) ? o.dark : AUTO_DEFAULT.dark,
     from: normHM(o?.from, AUTO_DEFAULT.from),
@@ -85,21 +90,23 @@ function prefersDark(): boolean {
 // 按配置算"此刻应该是亮还是暗"
 export function naturalDir(cfg: AutoConfig, now = _now()): AutoDir {
   if (cfg.mode === 'system') return prefersDark() ? 'dark' : 'light'
-  return inDarkWindow(now, cfg.from, cfg.to) ? 'dark' : 'light'
+  return [cfg, ...(cfg.windows || [])].some(w => inDarkWindow(now, w.from, w.to)) ? 'dark' : 'light'
 }
 
 export type AutoState = { mode: AutoMode; dir: AutoDir; theme: string; overridden: boolean; cfg: AutoConfig }
 
 // 应用一次自动决策；off 模式返回 null（表示不该接管）
 export function evaluateAuto(now = _now()): AutoState | null {
-  if (document.documentElement.dataset.scene) return null
+  const data = document.documentElement.dataset
   const cfg = getAutoConfig()
+  if (!data.scene || cfg.mode === 'off') delete data.sceneTone
   if (cfg.mode === 'off') { writeOverride(null); return null }
   const natural = naturalDir(cfg, now)
-  let ov = readOverride()
+  if (data.scene) data.sceneTone = natural
+  let ov = data.scene ? null : readOverride()
   if (ov && ov.natural !== natural) { ov = null; writeOverride(null) } // 时段/系统变了 → 自动接管，清覆盖
   const dir = ov ? ov.dir : natural
-  const theme = dir === 'dark' ? cfg.dark : cfg.light
+  const theme = data.scene ? currentTheme().theme : cfg[dir]
   const accent = currentTheme().accent
   applyThemeVars(theme, accent)
   try {
@@ -113,6 +120,7 @@ export function autoState(now = _now()): AutoState | null {
   const cfg = getAutoConfig()
   if (cfg.mode === 'off') return null
   const natural = naturalDir(cfg, now)
+  if (document.documentElement.dataset.scene) return { mode: cfg.mode, dir: natural, theme: currentTheme().theme, overridden: false, cfg }
   const ov = readOverride()
   const dir = ov && ov.natural === natural ? ov.dir : natural
   return { mode: cfg.mode, dir, theme: dir === 'dark' ? cfg.dark : cfg.light, overridden: !!ov && ov.natural === natural, cfg }
@@ -124,12 +132,10 @@ export function updateAutoConfig(patch: Partial<AutoConfig>, sync = true): AutoC
   writeAuto(next)
   writeOverride(null)
   if (sync) ThemeApi.saveAuto(next).catch(() => {})
-  if (next.mode === 'off' && !document.documentElement.dataset.scene) {
+  if (!evaluateAuto()) {
     const manual = currentTheme()
     applyThemeVars(manual.theme, manual.accent)
     window.dispatchEvent(new CustomEvent('pi-theme-changed', { detail: manual }))
-  } else {
-    evaluateAuto()
   }
   try { window.dispatchEvent(new CustomEvent('pi-theme-auto-changed', { detail: next })) } catch {}
   return next
@@ -179,7 +185,10 @@ export function startThemeAuto() {
       try { window.dispatchEvent(new CustomEvent('pi-theme-auto-changed', { detail: next })) } catch {}
     }
     // 水合先恢复了手动主题，即使自动配置相同也需要重新接管。
-    evaluateAuto()
+    if (!evaluateAuto()) {
+      const manual = currentTheme()
+      applyThemeVars(manual.theme, manual.accent)
+    }
   })
 }
 

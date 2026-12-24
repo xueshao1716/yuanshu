@@ -61,10 +61,11 @@ test('theme settings never repaint the root or autosave on hydration', () => {
  assert.ok(page.includes('applyThemeVars('))
  assert.ok(!src('theme/scene.ts').includes("getItem('pi_theme')"))
 })
-test('only classic mode exposes palette, wallpaper, automatic and CSS controls', () => {
+test('both modes expose automatic controls; classic retains its own palette and CSS', () => {
  const page = src('pages/Themes.tsx')
  assert.ok(page.includes('useSyncExternalStore(observeScene, currentScene)'))
- for (const slot of ['theme-auto','theme-gallery','theme-workbench']) {
+ assert.ok(page.includes('data-slot="theme-auto"') && !page.includes('{classic && <section data-slot="theme-auto"'))
+ for (const slot of ['theme-gallery','theme-workbench']) {
    assert.ok(page.split('\n').some(line => line.includes('{classic && <section') && line.includes('data-slot="'+slot+'"')),slot)
  }
  assert.ok(page.includes('{classic && <details'))

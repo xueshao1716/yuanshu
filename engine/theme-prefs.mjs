@@ -35,7 +35,10 @@ function cleanAuto(o) {
   const mode = o.mode === "system" || o.mode === "time" ? o.mode : "off"
   const id = (v, fb) => (typeof v === "string" && /^[a-z][a-z-]{0,23}$/.test(v) ? v : fb)
   const hm = (v, fb) => (typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : fb)
-  return { mode, light: id(o.light, "mist"), dark: id(o.dark, "obsidian"), from: hm(o.from, "19:00"), to: hm(o.to, "07:00") }
+  const windows = Array.isArray(o.windows) ? o.windows.slice(0, 5)
+    .filter(w => hm(w?.from, "") && hm(w?.to, "")).map(({from, to}) => ({from, to})) : []
+  return { mode, light: id(o.light, "mist"), dark: id(o.dark, "obsidian"), from: hm(o.from, "19:00"), to: hm(o.to, "07:00"),
+    ...(windows.length ? { windows } : {}) }
 }
 
 export function initThemePrefs(file) {

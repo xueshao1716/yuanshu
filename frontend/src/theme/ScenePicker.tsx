@@ -35,7 +35,6 @@ export default function ScenePicker() {
         {draft && <button className="btn-tool min-h-11" onClick={() => setDraft(null)}>取消</button>}
         <span role="status" className="text-xs text-pi-dim">{status}</span>
       </div>
-      {active.mode === 'scene' && <p className="text-xs text-pi-dim mt-3">选择「经典」并应用，即可恢复配色、壁纸和自动深色。</p>}
     </fieldset>
   </section>
 }

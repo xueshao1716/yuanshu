@@ -242,8 +242,8 @@ export default function Themes() {
         />
 
         <ScenePicker />
-        {classic && <section data-slot="theme-auto" className="mb-8">
-          <SectionHeader title="自动深色" description="到点或跟随系统在浅色/深色之间切换。你手动挑的主题只覆盖当前这一档，条件一变就交回自动。" />
+        <section data-slot="theme-auto" className="mb-8">
+          <SectionHeader title="自动切换" description={classic ? '手动选择保留到下次切换。' : '保留场景，只调整明暗。'} />
           <div className="panel !p-4 space-y-4">
             <div className="flex flex-wrap gap-2">
               {AUTO_MODES.map(m => (
@@ -257,7 +257,7 @@ export default function Themes() {
               ))}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {classic && <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="block">
                 <span className="block text-[12px] text-pi-dim2 font-semibold mb-1.5">浅色用</span>
                 <select value={autoCfg.light} onChange={e => setAuto({ light: e.target.value })}
@@ -272,7 +272,7 @@ export default function Themes() {
                   {darkIds.map(id => <option key={id} value={id}>{THEME_BY_ID[id]?.name || id}</option>)}
                 </select>
               </label>
-            </div>
+            </div>}
 
             {autoCfg.mode === 'time' && (
               <div className="grid grid-cols-2 gap-3">
@@ -289,18 +289,28 @@ export default function Themes() {
               </div>
             )}
 
-            <div className="text-[11px]" style={{ color: 'var(--pi-dim2)' }}>
-              {!autoActive && '自动已关闭：工作台只用下方主题画廊里手选的那套。'}
+            {autoCfg.mode === 'time' && <div className="space-y-2">
+              {autoCfg.windows?.map((w, i, all) => <div className="flex flex-wrap gap-2" key={i}>
+                {(['from','to'] as const).map(field => <input type="time" key={field}
+                  aria-label={`深色时段 ${i + 2} ${field === 'from' ? '起' : '止'}`}
+                  className="bg-pi-field text-pi-text rounded-pi-sm px-2 min-h-11"
+                  value={w[field]} onChange={e => e.target.value && setAuto({ windows: all.map((v,j) => i === j ? {...w,[field]:e.target.value} : v) })} />)}
+                <button className="btn-tool min-h-11" onClick={() => setAuto({windows:all.filter((_,j)=> j !== i)})}>移除</button>
+              </div>)}
+              {(autoCfg.windows?.length || 0) < 5 && <button className="btn-tool min-h-11"
+                onClick={() => setAuto({ windows:[...(autoCfg.windows || []),{from:'12:00',to:'13:30'}] })}>添加深色时段</button>}
+            </div>}
+            <div className="text-sm text-pi-dim">
+              {!autoActive && '使用手动选择的外观'}
               {autoActive && !autoNow!.overridden && (
-                <>当前应由自动接管为<b className="mx-1" style={{ color: 'var(--pi-text)' }}>{autoNow!.dir === 'dark' ? '深色' : '浅色'}</b>
-                  （{autoNow!.mode === 'time' ? `${autoCfg.from}–${autoCfg.to}` : '跟随系统'}），主题「{THEME_BY_ID[autoNow!.theme]?.name || autoNow!.theme}」。</>
+                <>当前：{autoNow!.dir === 'dark' ? '深色' : '浅色'}{classic && ' · ' + (THEME_BY_ID[autoNow!.theme]?.name || autoNow!.theme)}</>
               )}
               {autoActive && autoNow!.overridden && (
                 <>现在是手动覆盖：你选了{autoNow!.dir === 'dark' ? '深色' : '浅色'}。等{autoNow!.mode === 'time' ? '时段' : '系统状态'}变化后，自动会重新接管。</>
               )}
             </div>
           </div>
-        </section>}
+        </section>
 
         <section data-slot="theme-typography" className="mb-8">
           <SectionHeader title="字体排版" description="调字号、字间距和行高，拖动即时生效。" />

@@ -1,0 +1,31 @@
+:root[data-scene][data-scene-tone=light] { color-scheme: light }
+:root[data-scene-tone=light], :root[data-scene=pack] {
+  --scene-glow: color-mix(in srgb,var(--pi-accent) 24%,var(--pi-bg));
+  --veil: color-mix(in srgb, var(--pi-bg) 94%, transparent);
+  --wash: color-mix(in srgb, var(--pi-bg) 80%, transparent);
+}
+:root:is([data-scene-tone=light],[data-scene=pack]) .ys-landing {
+  background: var(--pi-bg); color: var(--pi-text); --gold: var(--pi-accent); color-scheme: inherit;
+}
+:root:is([data-scene-tone=light],[data-scene=pack]) .ys-mast[data-cover] {
+  --ys-gold: var(--pi-accent); color: var(--pi-text);
+}
+:root:is([data-scene-tone=light],[data-scene=pack]) .ys-sky::after {
+  background: linear-gradient(to bottom,var(--veil),transparent 23%,transparent 78%,var(--veil)),
+    linear-gradient(90deg,var(--pi-bg),var(--veil) 36%,transparent 78%);
+}
+:root:is([data-scene-tone=light],[data-scene=pack]) .ys-sky + .ys-intro::before { display: none }
+:root:is([data-scene-tone=light],[data-scene=pack]) .ys-cover .ys-intro :is(.ys-date,p) { color: var(--pi-text) }
+:root:is([data-scene-tone=light],[data-scene=pack]) .ys-presence button { color: var(--pi-accent) }
+:root:is([data-scene-tone=light],[data-scene=pack]) .ys-intro form {
+  background: var(--pi-bg1); border-color: var(--pi-border); box-shadow: 0 8px 32px var(--pi-border-soft);
+}
+:root:is([data-scene-tone=light],[data-scene=pack]) .ys-intro form:focus-within { border-color: var(--pi-accent) }
+:root:is([data-scene-tone=light],[data-scene=pack]) .ys-intro textarea::placeholder { color: var(--pi-dim2) }
+:root:is([data-scene-tone=light],[data-scene=pack]) .ys-tools .ys-send { color: var(--pi-on-accent); background: var(--pi-accent) }
+@media (max-width: 899px) {
+  :root:is([data-scene-tone=light],[data-scene=pack]) .ys-sky::after {
+    background: linear-gradient(var(--veil),transparent 18%,var(--wash) 36%,var(--pi-bg) 66%);
+  }
+  :root.keyboard-open:is([data-scene-tone=light],[data-scene=pack]) .ys-sky::after { background: var(--veil) }
+}
