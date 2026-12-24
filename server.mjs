@@ -239,6 +239,7 @@ import { createRunApi } from "./engine/run-api.mjs";
 import { deriveRunTitle } from "./engine/run-title.mjs";
 import { readGeneralTeamDeliveries } from "./engine/team-general-delivery.mjs";
 import { initThemePrefs, loadThemePrefs, saveThemePrefs } from "./engine/theme-prefs.mjs";
+import { themeLibrary, designPack } from "./engine/theme-packs.mjs";
 import { initColorPrefs, loadColorPrefs, saveColorPrefs } from "./engine/color-prefs.mjs";
 import { initEnginePair, loadEnginePair, saveEnginePair, swapEnginePair, resolveLead, describePair, leadNote } from "./engine/engine-pair.mjs";
 import { decorateEngineStatus, isCorePlugin } from "./engine/engine-panel.mjs";
@@ -1147,6 +1148,7 @@ try {
   if (reg?.length) console.log(`[sdk-providers] agent 通道已注册: ${reg.join(", ")}`);
 } catch (e) { console.log(`[sdk-providers] 注册失败: ${String(e?.message || e).slice(0, 150)}`); }
 initThemePrefs(path.join(AGENT_DIR, "theme-prefs.json")); // 主题偏好跨端同步
+const themePacks = themeLibrary(path.join(AGENT_DIR, "theme-packs.json"));
 initColorPrefs(path.join(AGENT_DIR, "color-prefs.json")); // 全局创作配色卡：所有出图/出片入口共用一份
 initEnginePair(path.join(AGENT_DIR, "engine-pair.json")); // 主次引擎对，下一条消息生效
 initYuanshuWorkmem(path.join(AGENT_DIR, "yuanshu-work")); // 每会话 task_plan/findings/progress
@@ -6841,7 +6843,26 @@ const API_ROUTES = [
     json(res, r?.ok ? 200 : 400, r);
   }],
   ["GET", "/api/theme-prefs", (res) => json(res, 200, loadThemePrefs())],
-  ["POST", "/api/theme-prefs", async (res, req) => { const b = await readBody(req, 12); return json(res, 200, saveThemePrefs(b || {})) }],
+  ["POST", "/api/theme-prefs", async (res, req) => {
+    const b = await readBody(req, 12)
+    try { return json(res, 200, saveThemePrefs(b || {})) }
+    catch (e) { return json(res, 400, { error: e instanceof TypeError ? e.message : '偏好保存失败' }) }
+  }],
+  ["GET", "/api/theme-packs", res => json(res, 200, themePacks())],
+  ["POST", "/api/theme-packs", async (res, req) => {
+    const body = await readBody(req, 2)
+    try {
+      const result = body?.action === 'design'
+        ? await designPack(body.brief, async prompt => {
+            const answer = await directChat(defaultModel, prompt, [], { maxTokens: 600, timeout: 45000 })
+            return answer?.text || ''
+          })
+        : themePacks(body || {})
+      return json(res, 200, result)
+    } catch (e) {
+      return json(res, 400, {error: e instanceof TypeError ? e.message : '主题处理失败，请检查模型或存储后重试'})
+    }
+  }],
   ["GET", "/api/color-prefs", (res) => json(res, 200, loadColorPrefs())],
   ["POST", "/api/color-prefs", async (res, req) => { const b = await readBody(req, 12); return json(res, 200, saveColorPrefs(b || {})) }],
   ["GET", "/api/system/info", (res) => json(res, 200, buildSystemInfo(WS_ROOT, AGENT_DIR))],

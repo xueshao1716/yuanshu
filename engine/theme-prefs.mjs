@@ -5,6 +5,7 @@
 // ══════════════════════════════════════════════════════════
 import fs from "node:fs"
 import { atomicWriteJson } from "./atomic-io.mjs"
+import { validatePack } from "../shared/theme-schema.mjs"
 
 let _file = ""
 
@@ -14,8 +15,11 @@ const sceneOptions = {
   style: ["ink", "photo"], motion: ["system", "off"],
 }
 function cleanScene(input, previous) {
-  return Object.fromEntries(Object.entries(sceneOptions).map(([key, values]) =>
+  const scene = Object.fromEntries(Object.entries(sceneOptions).map(([key, values]) =>
     [key, values.includes(input?.[key]) ? input[key] : previous?.[key] ?? values[0]]))
+  const pack = Object.hasOwn(input || {}, "pack") ? input.pack : previous?.pack
+  if (pack != null) scene.pack = validatePack(pack)
+  return scene
 }
 
 // 层级密度按主题分别记（2026-11-17）：{ 主题id: step }，只收合法 id 与精调滑块范围内的数
@@ -80,7 +84,7 @@ export function saveThemePrefs(obj) {
     try { atomicWriteJson(_file, t) }
     catch (error) {
       // 场景面板区分“已同步”和“仅本机生效”；旧配色接口仍沿用原来的容错。
-      if (obj?.immersion) throw error
+      if (obj?.immersion || obj?.auto) throw error
     }
   }
   return t
