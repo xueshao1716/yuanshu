@@ -5,5 +5,5 @@
   "platforms": ["windows"],
   "windows": ["main"],
   "local": true,
-  "permissions": ["allow-ensure-local-service", "allow-enter-local-workspace"]
+  "permissions": ["allow-probe-local-workspace", "allow-ensure-local-service", "allow-enter-local-workspace"]
 }

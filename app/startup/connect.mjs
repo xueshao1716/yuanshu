@@ -34,23 +34,10 @@ export function shouldWaitLocal(desktop, url, navigation) {
   return desktop && !url && navigation !== 'back_forward';
 }
 
-export async function probeLocal(signal, request = fetch) {
-  const attempt = new AbortController();
-  const abort = () => attempt.abort();
-  signal.addEventListener('abort', abort, { once: true });
-  const timeout = setTimeout(abort, 1200);
+export async function probeLocal(signal, invoke = window.__TAURI__?.core?.invoke) {
   try {
-    const response = await request(localUrl + 'api/health', {
-      credentials: 'omit', redirect: 'error', cache: 'no-store', signal: attempt.signal,
-    });
-    if (!response.ok) return false;
-    const data = await response.json();
-    return data.ok === true && typeof data.version === 'string' && !!data.version;
+    return !signal.aborted && await invoke('probe_local_workspace') === true;
   } catch { return false; }
-  finally {
-    clearTimeout(timeout);
-    signal.removeEventListener('abort', abort);
-  }
 }
 
 export async function waitLocal(signal, probe = probeLocal, attempts = 15, delay = 900) {

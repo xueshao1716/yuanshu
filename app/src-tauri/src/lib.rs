@@ -17,10 +17,12 @@ fn open_download_folder(app: tauri::AppHandle) -> Result<(), String> {
         .map_err(|error| format!("无法打开下载目录：{error}"))
 }
 
-/// 本机 8787 是否有服务在听（服务主机安装场景）。800ms 快探，不阻塞启动体验。
-fn probe_local_service() -> bool {
-    let addr: std::net::SocketAddr = "127.0.0.1:8787".parse().expect("bad addr");
-    std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(800)).is_ok()
+mod local_health;
+use local_health::probe_local_service;
+
+#[tauri::command]
+async fn probe_local_workspace() -> bool {
+    tauri::async_runtime::spawn_blocking(probe_local_service).await.unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -58,7 +60,7 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
-        .invoke_handler(tauri::generate_handler![open_download_folder, startup::ensure_local_service, startup::enter_local_workspace,
+        .invoke_handler(tauri::generate_handler![open_download_folder, probe_local_workspace, startup::ensure_local_service, startup::enter_local_workspace,
             owner::owner_confirmation_status, owner::owner_confirmation_pair, owner::owner_confirmation_sign,
             bubble::configure_bubble, bubble::restore_workspace, bubble::bubble_ready])
         .setup(|app| {

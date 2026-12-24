@@ -21,16 +21,12 @@ test('本机稍晚就绪时进入，超时后停止，改地址后忽略迟到�
   assert.equal(await wait(async () => { controller.abort(); return true }), false)
 })
 
-test('固定本机健康检查不发送凭据，拒绝无版本响应或重定向', async () => {
-  for (const version of [undefined, '3.10.1']) {
-    const result = await connection.probeLocal(new AbortController().signal, async (url, opts) => {
-      assert.equal(url, 'http://127.0.0.1:8787/api/health')
-      assert.equal(opts.credentials, 'omit')
-      assert.equal(opts.redirect, 'error')
-      return Response.json({ ok: true, version })
-    })
-    assert.equal(result, Boolean(version))
-  }
+test('桌面健康检查仅调用无参数的只读命令，不依赖 WebView 本地网络权限', async () => {
+  const calls = []
+  const signal = new AbortController().signal
+  assert.equal(await connection.probeLocal(signal, async (...args) => { calls.push(args); return true }), true)
+  assert.deepEqual(calls, [['probe_local_workspace']])
+  assert.equal(await connection.probeLocal(signal, async () => { throw Error('offline') }), false)
 })
 
 test('首次启动不跳转，确认后重启恢复同一个工作台，不夹带登录信息', () => {
