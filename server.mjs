@@ -335,7 +335,7 @@ import { frontendVersionPayload } from "./engine/frontend-version.mjs";
 import { withSamplingParams } from './engine/sampling-params.mjs';
 import { initImproveApi, analyzeImprovements, openImprovements, getImprovementDiagnostics, setImprovementStatus } from "./engine/improve-api.mjs";
 import { initEvolutionApi, proposeEvolution, applyEvolution, listEvolution, dismissEvolution, nudgeSkill, applySkillNudge, dismissSkillNudge, listSkillNudges, startEvolutionEvaluation, proposeMemoryNudge, proposeLessonPromotion, listMemoryNudges, applyMemoryNudge, dismissMemoryNudge, analyzeMemoryCompress, proposeMemoryCompress, listMemoryCompress, applyMemoryCompress, dismissMemoryCompress } from "./engine/evolution-api.mjs";
-import { initSessionManager, initComputerTool, initPhoneTool, createSession, cloneSessionFromEntry, evictInactiveSessions, slimSessionImages, compactSession, openSession, initSearchTool, initShareTool, createSessionAgent, ensureAgent, isFirstTurn, deleteSession, setOnTheSpotFixRunner, ensureContextHeadroom, canAccessSessionOrigin, withIdleSession, compactSessionAgent } from "./engine/session/manager.mjs";
+import { initSessionManager, initComputerTool, initCuaRunCodeTool, initPhoneTool, createSession, cloneSessionFromEntry, evictInactiveSessions, slimSessionImages, compactSession, openSession, initSearchTool, initShareTool, createSessionAgent, ensureAgent, isFirstTurn, deleteSession, setOnTheSpotFixRunner, ensureContextHeadroom, canAccessSessionOrigin, withIdleSession, compactSessionAgent } from "./engine/session/manager.mjs";
 import { initUnifiedChat, unifiedChat, engineCurrentModel, initEngine, getCodeRuntime, getCodeMode, toolBindingDesc, toolBindingArgs, toolBindingArgsObj, handleNotices, handleUnifiedChat, touchTask, clearTask, taskProgress, handleAgentEventIn, handleAgentEventOut } from "./engine/unified-chat.mjs";
 import { completedTaskText } from "./engine/task-continuation.mjs";
 import { createApprovalInterceptor } from "./engine/tools/approval.mjs";
@@ -359,7 +359,8 @@ import { createComputerUse } from './engine/computer-use/controller.mjs';
 import { createWindowsAdapter } from './engine/computer-use/windows.mjs';
 import { createComputerRoutes } from './engine/computer-use/routes.mjs';
 import { createLiveStream } from './engine/computer-use/live.mjs';
-import { COMPUTER_TOOL_SCHEMA, computerTool, createPiComputerTool, initComputerDrive } from './engine/computer-use/tools.mjs';
+import { COMPUTER_TOOL_SCHEMA, computerTool, createPiComputerTool, createPiCuaRunCodeTool, initComputerDrive } from './engine/computer-use/tools.mjs';
+import { CUA_RUN_CODE_SCHEMA, createCuaCodeRuntime } from './engine/computer-use/cua-code.mjs';
 import { runDesktopDrive } from './engine/computer-use/drive.mjs';
 import { modelSupportsVision } from './engine/tool-vision.mjs';
 import { createPhoneHub } from './engine/phone/hub.mjs';
@@ -1617,6 +1618,8 @@ const OUTPUT_CHECK_TOOL = {
 const UNIFIED_TOOLS = [
   ...BASE_TOOL_SCHEMAS,
   COMPUTER_TOOL_SCHEMA,
+  // 2026-12-25：借鉴 DSH dsh-cua 的持久 REPL 电脑操作程序（底层复用同一套 ComputerUseService）
+  CUA_RUN_CODE_SCHEMA,
   // 2026-11-20：手机控制（手机 App 在线时可用，能力由手机上逐项开关）
   PHONE_TOOL_SCHEMA,
   CULTIVATION_TOOL_SCHEMA,
@@ -1719,6 +1722,7 @@ const extraToolExecutors = {
     // 2026-11-19：取回被工具档收起的工具（只改可见性，取回后照样过审核/开关）
     request_tool: (args, ctx) => requestToolExec(args, ctx),
     computer_use: (args, ctx) => computerTool(computerUse, args, ctx),
+    cua_run_code: (args, ctx) => lateRefs.cuaRunCode ? lateRefs.cuaRunCode.run(args, ctx) : { text: 'cua_run_code 尚未初始化', isError: true },
     phone: (args, ctx) => phoneTool(phoneHub, args, ctx, { wsRoot: WS_ROOT }),
     cultivation: (args, ctx) => {
       // 不能展开 ctx：培养身份是**非枚举属性**，展开复制会把它丢掉，工具就变成"没有母体身份"。
@@ -4882,6 +4886,23 @@ const computerRiskCheck = async (info) => {
   } catch { return null; }
 };
 const computerUse = createComputerUse({adapter:createWindowsAdapter(),registry:confirmRegistry,sessionExists:maintenanceSessionExists,push:busPush,wsRoot:WS_ROOT, escStop: process.platform === 'win32', live: computerLive, riskCheck: computerRiskCheck});
+// 2026-12-25：cua_run_code —— 借鉴 DSH dsh-cua 的持久 REPL；每个 cua.* 调用仍走 computerTool → 授权/风险确认/审计。
+const cuaRunCode = createCuaCodeRuntime({
+  runComputer: async (action, payload, ctx) => {
+    if (action === 'status') return { ok: true, value: computerUse.status() };
+    if (action === 'windows') {
+      const r = await computerTool(computerUse, { action: 'windows' }, { ...ctx, sessionId: ctx?.sessionId, signal: ctx?.signal });
+      if (r?.isError) return { ok: false, text: r.text };
+      try { return { ok: true, value: JSON.parse(String(r?.text || '{}')) }; } catch { return { ok: true, value: String(r?.text || '') }; }
+    }
+    const r = await computerTool(computerUse, { action, ...(payload || {}) }, { ...ctx, sessionId: ctx?.sessionId, signal: ctx?.signal });
+    if (r?.isError) return { ok: false, text: r?.text };
+    let value;
+    try { value = JSON.parse(String(r?.text ?? '')); } catch { value = String(r?.text ?? ''); }
+    return { ok: true, value, text: r?.text, imagePath: r?.imagePath, media: r?.media };
+  },
+});
+lateRefs.cuaRunCode = cuaRunCode;
 // 2026-12-16：桌面驾驶（连续规划循环）——用当前会话的视觉模型每步看最新截图、出 JSON 命令，
 // 动作仍全部走 controller 的授权/确认/风险快判；当前通道的 computer_use 工具（统一引擎与 pi）都会走这里。
 const resolveDriveModel = (sessionId) => {
@@ -4904,6 +4925,7 @@ initComputerDrive((service, args, ctx) => runDesktopDrive({
   log: (...a) => { try { console.log(...a); } catch {} },
 }));
 initComputerTool((Type, sessionId) => createPiComputerTool(Type, () => computerUse, sessionId));
+initCuaRunCodeTool((Type, sessionId) => createPiCuaRunCodeTool(Type, cuaRunCode, sessionId));
 // 2026-11-20 手机控制通道。USB 调试回落是开发捷径：记忆/运行时/手机控制.json 写 {"adb":true} 才启用。
 const phoneAdbEnabled = () => { try { return JSON.parse(fs.readFileSync(path.join(WS_ROOT, '记忆', '运行时', '手机控制.json'), 'utf8'))?.adb === true; } catch { return false; } };
 const phoneHub = createPhoneHub({ adb: createAdbAdapter({ enabled: phoneAdbEnabled }) });

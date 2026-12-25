@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+## [3.12.0] - 2026-12-25
+
+### 移植 DSH 自动电脑操作 Phase 1：cua_run_code 持久 REPL
+
+- 新增 engine/computer-use/cua-code.mjs 与 cua-code-worker.mjs：每个会话一个持久 worker + Node REPL
+  · 同一会话跨调用保留 const/let/function 声明；顶层 await 可用；最后一条表达式作为返回值；顶层 return 不合法（与 DSH REPL 语义一致）
+  · Node 25 stripTypeScriptTypes 剥离 TS 类型注解；inspect(...) 与 console.* 收集为程序日志
+  · 超时自动终止 worker（默认 300000ms，可调 100–600000ms），下次调用自动重建；同一会话串行排队；程序出错后环境仍可继续使用
+  · 返回最近一张电脑操作截图（imagePath / media）；统一引擎走 tool-vision，pi 通道附 base64 图片
+- cua 对象：status / windows / observe / click / type / scroll / move / drag / key / drive / stop / act(action, params)
+  · 所有动作通过 computerTool → 元枢现有 ComputerUseService：会话授权卡、逐动作确认、风险快判、审计、dry-run、坐标校验、双 Esc 急停全部保持原样
+  · 支持 cua.windows() 列出窗口后 cua.observe({mode:'tree'|'screen', window})，把 observationId 带入后续动作
+- 工具接线：UNIFIED_TOOLS + extraToolExecutors、gateway 注册、yuanshu loop 执行器、pi 通道 customTool 与 FIRST_TURN_EXTRA、brain-regions keep list、前端 workTool 标签「执行电脑操作程序」
+- 测试：新增 tests/unit/cua-code.test.mjs 5 条（持久变量 / await / 日志 / 截图 / 错误恢复 / 超时重建 / 串行 / TS / 接线契约）；既有 computer-use 回归保持通过
+- 说明：本轮为 Phase 1（持久 REPL + cua 包装）；应用级持久授权、相对坐标、操作行/窗口高亮等留待后续阶段
+
+
 ## [3.11.0] - 2026-12-25
 
 ### 借鉴 Aieyra With：Codex / Qwen 隔离接入、等待态可观测、模型池健康

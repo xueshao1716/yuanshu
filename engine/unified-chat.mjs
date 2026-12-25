@@ -965,6 +965,8 @@ export async function initEngine() {
     nextGateway.tools.register(nextCodeMode.runCodeToolDef());
     const computerSchema = _unifiedTools.find(t => t.function?.name === 'computer_use');
     if (computerSchema) nextGateway.tools.register({...computerSchema.function,parallel:false,executor:(args,ctx)=>_executeUnifiedTool('computer_use',args,ctx)});
+    const cuaRunCodeSchema = _unifiedTools.find(t => t.function?.name === 'cua_run_code');
+    if (cuaRunCodeSchema) nextGateway.tools.register({...cuaRunCodeSchema.function,parallel:false,executor:(args,ctx)=>_executeUnifiedTool('cua_run_code',args,ctx)});
     const phoneSchema = _unifiedTools.find(t => t.function?.name === 'phone');
     if (phoneSchema) nextGateway.tools.register({...phoneSchema.function,parallel:false,executor:(args,ctx)=>_executeUnifiedTool('phone',args,ctx)});
     const cultivationSchema = _unifiedTools.find(t => t.function?.name === 'cultivation');
