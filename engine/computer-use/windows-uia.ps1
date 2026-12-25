@@ -392,6 +392,12 @@ namespace YuanshuDesk {
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($fg)
     $window = DescribeWindow $root
     @{ window = $window } | ConvertTo-Json -Depth 8 -Compress
+  } elseif ($request.mode -eq 'bounds') {
+    # 2026-12-25: Phase 4 overlay bounds (visible screen rect only; no activate or screenshot).
+    $null = ResolveWindow $request.window
+    Assert-WindowUsable $request.window.handle
+    $bounds = Get-VisibleBounds $request.window.handle
+    @{ bounds = @{ x = [int]$bounds.x; y = [int]$bounds.y; width = [int]$bounds.width; height = [int]$bounds.height } } | ConvertTo-Json -Depth 5 -Compress
   } elseif ($request.mode -eq 'screen') {
     $root = ResolveWindow $request.window
     Assert-WindowUsable $request.window.handle

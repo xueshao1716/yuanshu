@@ -45,5 +45,6 @@ export function createWindowsAdapter({platform=process.platform,spawn=spawnProce
     mark:(source,points,{signal,outPath}={})=>call({mode:'mark',source,points,outPath},{signal}),
     // 2026-12-16：全屏（Drive）观察——截整个虚拟桌面；需授权 fullScreen。
     screenFull:({signal,outPath}={})=>call({mode:'screen-full',outPath},{signal}),
+    bounds:async(window,opts)=>(await call({mode:'bounds',window},opts)).bounds,
     act:(args,opts)=>call({mode:'act',...args},opts)};
 }

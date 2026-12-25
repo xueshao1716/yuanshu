@@ -361,6 +361,7 @@ import { createComputerRoutes } from './engine/computer-use/routes.mjs';
 import { createLiveStream } from './engine/computer-use/live.mjs';
 import { COMPUTER_TOOL_SCHEMA, computerTool, createPiComputerTool, createPiCuaRunCodeTool, initComputerDrive } from './engine/computer-use/tools.mjs';
 import { CUA_RUN_CODE_SCHEMA, createCuaCodeRuntime } from './engine/computer-use/cua-code.mjs';
+import { createOverlay } from './engine/computer-use/overlay.mjs';
 import { runDesktopDrive } from './engine/computer-use/drive.mjs';
 import { modelSupportsVision } from './engine/tool-vision.mjs';
 import { createPhoneHub } from './engine/phone/hub.mjs';
@@ -4887,9 +4888,11 @@ const computerRiskCheck = async (info) => {
 };
 // 2026-12-25：电脑操作策略（可选）——记忆/运行时/电脑操作.json：appApproval:true 启用应用级持久授权；approvalTimeoutMs 调审批超时。
 const cuaPolicy = (() => { try { return JSON.parse(fs.readFileSync(path.join(WS_ROOT, '记忆', '运行时', '电脑操作.json'), 'utf8')) || {}; } catch { return {}; } })();
+const cuaOverlay = createOverlay({ enabled: process.platform === 'win32' && cuaPolicy.overlay !== false && process.env.YUANSHU_CUA_OVERLAY !== '0' });
 const computerUse = createComputerUse({adapter:createWindowsAdapter(),registry:confirmRegistry,sessionExists:maintenanceSessionExists,push:busPush,wsRoot:WS_ROOT, escStop: process.platform === 'win32', live: computerLive, riskCheck: computerRiskCheck,
   appApproval: process.env.YUANSHU_CUA_APP_APPROVAL === '1' || cuaPolicy.appApproval === true,
   approvalTimeoutMs: Number(cuaPolicy.approvalTimeoutMs || process.env.YUANSHU_CUA_APPROVAL_TIMEOUT_MS || 0) || undefined,
+  overlay: cuaOverlay,
 });
 // 2026-12-25：cua_run_code —— 借鉴 DSH dsh-cua 的持久 REPL；每个 cua.* 调用仍走 computerTool → 授权/风险确认/审计。
 const cuaRunCode = createCuaCodeRuntime({

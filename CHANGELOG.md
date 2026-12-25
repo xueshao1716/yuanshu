@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [3.14.0] - 2026-12-25
+
+### 自动电脑操作 Phase 4：窗口高亮边框、虚拟指针、对话内可折叠操作行
+
+- 原生视觉覆盖层（Windows，默认开启，可在 记忆/运行时/电脑操作.json 写 {"overlay":false} 或 env YUANSHU_CUA_OVERLAY=0 关闭）
+  · 新增 engine/computer-use/overlay.mjs + cua-overlay.ps1：每次 observe / 动作后异步拉起 WinForms 透明覆盖层，约 0.9 秒（可调 300–3000ms）淡出自动关闭
+  · 目标窗口钴蓝圆角高亮边框（含半透明外发光）、顶部标签（Yuanshu - Auto Desktop + 动作/观察类型；脚本保持 ASCII-only 兼容 PowerShell 5.1 编码）、亮色圆环+十字虚拟指针（click/move 一个点，drag 起止两个点；屏幕坐标 = 截图 bounds 原点 + 像素）
+  · 窗口属性 WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW + ShowWithoutActivation：点击穿透、不抢焦点、不进任务栏；SetProcessDpiAwarenessContext(PerMonitorV2) 坐标用物理像素
+  · 覆盖层失败/超时/非 Windows 一律静默忽略，绝不阻塞或影响电脑操作；dry-run 预览也会显示（不触达真实输入）
+  · windows-uia.ps1 新增 mode:"bounds"（按窗口读取可见屏幕区域，不激活/不截图）；windows.mjs 暴露 adapter.bounds；树模式窗口缺 bounds 时由 controller 异步补齐覆盖层，不阻塞返回
+  · 新增 controller overlay 注入点 + server 注入（可在测试中替换成 spy）
+- 对话内可折叠操作行
+  · 新增 frontend/src/lib/cua-steps.mjs：解析 cua_run_code 文本中的「── 操作步骤 ──」，映射为中文标签（列出窗口/读取控件树/截图观察/左键点击/右键双击/移动鼠标/拖动/输入文本/按键/滚动/连续驾驶/停止授权等）与参数摘要
+  · Message.tsx 的 ToolCard 展开 cua_run_code 时渲染编号步骤行；程序输出/返回值收进可折叠 <details>；非 cua_run_code 工具保持原渲染
+  · 输入正文仍只显示长度；aria/键盘沿用原 ToolCard 折叠按钮
+- 测试：新增 computer-use-overlay.test.mjs 3 条（overlay 启动参数/JSON/禁用/平台、controller overlay 坐标与 tree bounds、cua 步骤解析与 UI 契约）
+- 本机 记忆/运行时/电脑操作.json 当前：appApproval:true（应用级持久授权）；overlay 默认 true
+
+
 ## [3.13.0] - 2026-12-25
 
 ### 自动电脑操作 Phase 2/3：应用级持久授权（可选）、相对坐标、右键/双击/按住

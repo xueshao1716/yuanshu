@@ -33,6 +33,7 @@ import ProcessVisibilityToggle from '../ProcessVisibilityToggle'
 import SpeechControls from '../voice/SpeechControls'
 // 2026-11-08：工具执行中不再只说"运行中"——把命令/文件/URL/查询等压成一行摘要。
 import { toolRunningSummary } from '../../lib/tool-summary'
+import { parseCuaSteps } from '../../lib/cua-steps.mjs'
 import { useApp } from '../../store'
 
 // 2026-10-08 子智能体派单记录折叠块：把「研究员·」行集中显示在执行记录下方
@@ -85,6 +86,7 @@ function ToolCard({ tool }: { tool: Partial<RunningTool> & { name: string } }) {
   // 运行中：说明"具体在跑什么"（命令首行/文件/URL/查询…）。完成后保持原来的 argsText 展示。
   const app = useApp()
   const runningSummary = running ? toolRunningSummary(tool.name, tool.argsText || '', { cwd: app?.cwd || '' }) : ''
+  const cuaSteps = tool.name === 'cua_run_code' ? parseCuaSteps(tool.output || '') : null
 
   return (
     <div className={`tool-row min-w-0 border-b text-[13px] ${isError ? 'border-pi-danger/40' : 'border-pi-border-soft'}`}>
@@ -116,9 +118,26 @@ function ToolCard({ tool }: { tool: Partial<RunningTool> & { name: string } }) {
       </button>
       {open && (
         <div className="bg-pi-bg2">
-          <div className="font-mono text-[12px] text-pi-dim whitespace-pre-wrap max-h-56 overflow-auto px-3 py-2 leading-relaxed">
-            {tool.output || (status === 'running' ? '(运行中…)' : status === 'canceled' ? '(已停止)' : '(无输出)')}
-          </div>
+          {cuaSteps?.steps?.length ? (
+            <div className="px-3 py-2 space-y-1.5">
+              <div className="text-[11px] text-pi-dim2">操作步骤（{cuaSteps.steps.length}）</div>
+              {cuaSteps.steps.map(s => (
+                <div key={s.index} className="flex items-start gap-2 text-[12px] min-w-0">
+                  <span className="w-5 flex-shrink-0 text-right font-mono text-pi-dim2">{s.index}.</span>
+                  <span className="flex-shrink-0 font-medium text-pi-text">{s.label}</span>
+                  <span className="font-mono text-pi-dim truncate flex-1 min-w-0" title={s.detail}>{s.detail}</span>
+                </div>
+              ))}
+              <details className="pt-1 border-t border-pi-border-soft/60">
+                <summary className="cursor-pointer text-[11px] text-pi-dim2 py-1">程序输出 / 返回值</summary>
+                <div className="font-mono text-[12px] text-pi-dim whitespace-pre-wrap max-h-56 overflow-auto py-1 leading-relaxed">{cuaSteps.rest || '（无输出）'}</div>
+              </details>
+            </div>
+          ) : (
+            <div className="font-mono text-[12px] text-pi-dim whitespace-pre-wrap max-h-56 overflow-auto px-3 py-2 leading-relaxed">
+              {tool.output || (status === 'running' ? '(运行中…)' : status === 'canceled' ? '(已停止)' : '(无输出)')}
+            </div>
+          )}
         </div>
       )}
     </div>

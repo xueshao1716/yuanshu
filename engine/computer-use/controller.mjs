@@ -27,7 +27,7 @@ const FULLSCREEN_TARGET = Object.freeze({ handle: 'screen', pid: 0, title: '全�
 // 2026-12-15 改版：授权是「会话级桌面授权」，不再绑定单个窗口。
 // 观察哪个窗口由 observe 决定：传 window（列表里的 id / 标题 / 进程名 / handle）或省略用当前前台窗口；
 // 观察结果把目标窗口锁进 observation.window，后续动作只针对它，不再读 grant.window。
-export function createComputerUse({ adapter, registry, sessionExists, push = () => {}, now = Date.now, wsRoot = '', log = (...args) => { try { console.log(...args); } catch {} }, escStop = false, live = null, riskCheck = null, approvalTimeoutMs, appApproval = false }) {
+export function createComputerUse({ adapter, registry, sessionExists, push = () => {}, now = Date.now, wsRoot = '', log = (...args) => { try { console.log(...args); } catch {} }, escStop = false, live = null, riskCheck = null, approvalTimeoutMs, appApproval = false, overlay = null }) {
   // 2026-12-25：授权/单步确认的超时可配（5s–10min），默认保持原 120s。环境变量也可调。
   const approvalTimeout = Math.min(600000, Math.max(5000, Number(approvalTimeoutMs || process.env.YUANSHU_CUA_APPROVAL_TIMEOUT_MS) || GRANT_SETTLE_MS));
   let grant = null, observation = null, pending = null, grantPending = null, operation = null, escWatch = null;
@@ -46,6 +46,22 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
     try { log('[computer-use]', line); } catch {}
   };
   const shortError = e => String(e?.message || e || '').slice(0, 160);
+  // 2026-12-25 Phase 4：视觉反馈（目标窗口高亮 + 虚拟指针）由宿主注入；失败绝不阻塞/影响操作。
+  const fireOverlay = (payload) => { if (typeof overlay !== 'function') return; try { overlay(payload); } catch {} };
+  const windowOverlay = w => w ? { handle: w.handle, pid: w.pid, title: w.title, process: w.process, ...(w.fullScreen === true ? { fullScreen: true } : {}) } : undefined;
+  const boundsOverlay = w => {
+    const b = w?.bounds;
+    if (!b) return null;
+    const x = Number(b.x), y = Number(b.y), width = Number(b.width), height = Number(b.height);
+    return [x, y, width, height].every(Number.isFinite) && width > 0 && height > 0 ? { x, y, width, height } : null;
+  };
+  // 树模式窗口描述里没有 bounds（真实 UIA 列表只有身份字段）；按需调用 adapter.bounds，异步补一次覆盖层，不阻塞操作返回。
+  const fireTreeOverlay = (w, extra = {}, signal) => {
+    const direct = boundsOverlay(w);
+    if (direct) { fireOverlay({ ...extra, bounds: direct }); return; }
+    if (typeof overlay !== 'function' || typeof adapter.bounds !== 'function') return;
+    (async () => { try { const got = await adapter.bounds(w, { signal }); if (got) fireOverlay({ ...extra, bounds: got }); } catch {} })();
+  };
   const requireSession = sid => {
     if (typeof sid !== 'string' || !sid.trim() || sid.length > 200 || !sessionExists(sid)) throw new Error('请选择有效会话');
   };
@@ -428,11 +444,13 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
         };
         // 非枚举属性：给 pi 通道把 PNG 作为 ImageContent 附给模型；不进 JSON/路由响应。
         Object.defineProperty(out, 'screenshotPath', { value: shot.absPath, enumerable: false });
+        fireOverlay({ bounds: shot.result.bounds, points: [], action: 'observe', mode: 'screen', title: target.title || '', window: windowOverlay(target), ...(target.fullScreen === true ? { fullScreen: true } : {}) });
         return out;
       }
       const result = await adapter.observe(target, { signal: ctrl.signal });
       if (ctrl.signal.aborted || check(sid) !== current) throw new Error('授权已变化，请重新观察');
       observation = { id:randomUUID(), expiresAt:now()+60000, mode:'tree', window:target, result };
+      fireTreeOverlay(target, { points: [], action: 'observe', mode: 'tree', title: target.title || '', window: windowOverlay(target) }, ctrl.signal);
       return {...result, window:target, mode:'tree', observationId:observation.id, notice:TREE_NOTICE};
     } finally { release(); }
   };
@@ -441,6 +459,16 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
     const normalized = validateCoordinateAction(args, seen.result?.bounds);
     const win = seen.window;
     const baseAudit = { event:'coordinate', sessionId:sid, window:{handle:win.handle,pid:win.pid,title:win.title,process:win.process}, action:normalized.action, ...auditFields(normalized), observationId:seen.id };
+    // 屏幕坐标的指针点：截图 bounds.x/y 是目标窗口在虚拟桌面的原点，x/y 是截图像素。
+    const ob = seen.result?.bounds;
+    const overlayPoints = (() => {
+      if (!ob) return [];
+      const pt = (x, y) => [Number(ob.x) + Number(x), Number(ob.y) + Number(y)];
+      if (normalized.action === 'click' || normalized.action === 'move') return [pt(normalized.x, normalized.y)];
+      if (normalized.action === 'drag') return [pt(normalized.x1, normalized.y1), pt(normalized.x2, normalized.y2)];
+      return [];
+    })();
+    const showActOverlay = (extra = {}) => fireOverlay({ bounds: boundsOverlay({ bounds: ob }), points: overlayPoints, action: normalized.action, mode: 'screen', title: win.title || '', window: windowOverlay(win), ...extra });
     // 2026-12-16：试运行（dry-run）——校验照做，但不弹确认、不触达原生输入；observation 保留，方便连续预览多步。
     if (current.dryRun === true) {
       audit({ ...baseAudit, approval:'dry-run', phase:'preview', ok:true });
@@ -465,6 +493,7 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
           }
         }
       } catch { /* 标注失败不影响预览文字 */ }
+      showActOverlay({ dryRun: true });
       return preview;
     }
     observation = null;
@@ -493,6 +522,7 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
       const { action, ...payload } = normalized;
       const step = { ...baseAudit, approval, phase:'dispatch', ...(risk ? { risk: { dangerous: risk.dangerous, reason: risk.reason.slice(0, 80), model: risk.model } } : {}) };
       audit(step);
+      showActOverlay();
       try {
         // 窗口身份、位置/大小、是否遮挡、是否在前台都由本机原生层再校验一遍；坐标不离开观察窗口。
         const result = await adapter.act({window:win,coordinate:true,action,...payload,bounds:seen.result.bounds, ...(win.fullScreen === true ? { fullScreen: true } : {})},{signal:ctrl.signal});
@@ -518,6 +548,7 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
     // 2026-12-16：试运行（dry-run）——只返回将执行的动作，不弹确认、不触碰原生输入；observation 保留。
     if (current.dryRun === true) {
       audit({ event:'preview', sessionId:sid, window:{handle:win.handle,pid:win.pid,title:win.title,process:win.process}, action:args.action, elementId:args.elementId, ...(args.action==='type'?{textLength:args.text.length}:{}), approval:'dry-run', phase:'preview', ok:true, observationId:seen.id });
+      fireTreeOverlay(win, { points: [], action: args.action, mode: 'tree', title: win.title || '', window: windowOverlay(win), dryRun: true }, ctrl.signal);
       return {
         dryRun:true, executed:false, window:{title:win.title,process:win.process}, action:args.action,
         element:{id:target.id,name:target.name || '',type:target.type},
@@ -550,6 +581,7 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
       const fresh = await adapter.observe(win,{signal:ctrl.signal});
       if(!isDeepStrictEqual(fresh,seen.result)) throw new Error('窗口内容发生变化，已取消；请重新观察');
       if(ctrl.signal.aborted || check(sid)!==current) throw new Error('操作已停止');
+      fireTreeOverlay(win, { points: [], action: args.action, mode: 'tree', title: win.title || '', window: windowOverlay(win) }, ctrl.signal);
       try {
         return await adapter.act({window:win,target,action:args.action,text:args.text,direction:args.direction},{signal:ctrl.signal});
       } catch {
