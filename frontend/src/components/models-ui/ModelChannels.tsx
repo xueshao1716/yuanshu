@@ -7,6 +7,7 @@ import ModelConnectionForm from '../models/ModelConnectionForm'
 import ProviderModelsPanel from '../models/ProviderModelsPanel'
 import MediaObservations from '../models/MediaObservations'
 import type { ConnectionProvider } from '../models/ModelConnectionForm'
+import { summarizeModelHealth, providerHealth } from '../../lib/model-health.mjs'
 
 export default function ModelChannels() {
   const { refreshModels } = useApp()
@@ -31,6 +32,11 @@ export default function ModelChannels() {
     await load()
     try { await refreshModels() } catch { setError('配置已保存，但模型列表刷新失败，请刷新页面') }
   }
+  const health = summarizeModelHealth(providers)
+  const providerHealthText = (p: ConnectionProvider) => {
+    const h = providerHealth(p)
+    return ` · 文本通过 ${h.ok}/失败 ${h.failed}/未验证 ${h.unverified}`
+  }
   const refreshAfterVerify = async () => {
     try { await load() } catch {}
     try { await refreshModels() } catch {}
@@ -53,6 +59,10 @@ export default function ModelChannels() {
           onClick={() => { setEditing('new'); setError(''); setMessage('') }}><Plus className="w-4 h-4" />添加 API</button>
       </div>
       <p className="text-sm text-pi-dim mt-2 mb-3">接入密钥与协议，读取模型目录，再按需验证。</p>
+      {!loading && providers.length > 0 && <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-pi-dim2" aria-label="模型池健康汇总">
+        <span>文本模型健康：<strong className={health.failed > 0 ? 'text-pi-danger' : 'text-pi-success'}>通过 {health.ok}</strong> / 失败 {health.failed} / 未验证 {health.unverified}</span>
+        {health.failed > 0 && <span className="text-pi-danger">有 {health.failed} 个上次验证失败，展开对应「管理模型」可单独重验</span>}
+      </div>}
       {message && <p role="status" className="text-sm text-pi-success my-3 break-words">{message}</p>}
       {error && <div role="alert" className="text-sm text-pi-danger my-3 break-words">{error}
         <button className="btn-tool touch-hit ml-2" disabled={Boolean(busy)} onClick={() => { setError(''); void load() }}>重载列表</button>
@@ -65,7 +75,7 @@ export default function ModelChannels() {
             <div className="flex flex-col sm:flex-row sm:items-center gap-2">
             <div className="min-w-0 flex-1">
               <h3 className="font-medium text-sm text-pi-text break-all">{p.provider}</h3>
-              <p className="text-sm text-pi-dim break-all">{p.modelCount} 个已配置 · {p.hasKey ? '密钥已保存' : '缺少密钥'} · {p.api === 'anthropic-messages' ? 'Messages' : 'OpenAI Chat'}</p>
+              <p className="text-sm text-pi-dim break-all">{p.modelCount} 个已配置 · {p.hasKey ? '密钥已保存' : '缺少密钥'} · {p.api === 'anthropic-messages' ? 'Messages' : 'OpenAI Chat'}{providerHealthText(p)}</p>
               <p className="text-sm text-pi-dim truncate" title={p.baseUrl}>{p.baseUrl || '专用服务商接口'}</p>
             </div>
             <div className="flex gap-1 flex-wrap">

@@ -17,10 +17,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { readPauseGate } from "./degradation.mjs";
+import { readConfig as qqReadConfig, sendQq } from "./qq-channel.mjs";
 
 export const LEDGER_REL = path.join("记忆", "运行时", "投递.json");
 export const MAX_LEDGER = 200;
-export const CHANNELS = ["wechat", "email", "webhook", "pushplus"];
+export const CHANNELS = ["wechat", "email", "webhook", "pushplus", "qq"];
 
 const ledgerFile = (ws) => path.join(String(ws || "."), LEDGER_REL);
 
@@ -90,6 +91,8 @@ export async function sendOut(p = {}) {
 
   for (const channel of order) {
     if (!CHANNELS.includes(channel)) { tried.push(`${channel}:未知`); continue }
+    // QQ 是可选兜底：未配置时直接跳过，不占 tried、不记失败
+    if (channel === "qq" && !qqReadConfig(wsRoot) && !p.deps?.qq) continue;
     if (tried.length) fallbacks += 1;
     tried.push(channel);
     try {
@@ -149,6 +152,19 @@ async function sendVia(channel, body, deps, wsRoot) {
     if (typeof pp !== "function") return { ok: false, error: "PushPlus 未配置（面板里存 token）" };
     const r = await pp(body);
     return r?.ok ? { ok: true, detail: r.detail || "PushPlus 已推送" } : { ok: false, error: r?.error || "PushPlus 失败" };
+  }
+
+  if (channel === "qq") {
+    if (typeof deps.qq === "function") {
+      const r = await deps.qq(body);
+      return r?.ok ? { ok: true, detail: r.detail || "QQ 已推送" } : { ok: false, error: r?.error || "QQ 失败" };
+    }
+    try {
+      await sendQq(wsRoot, body.text);
+      return { ok: true, detail: "QQ 已推送" };
+    } catch (e) {
+      return { ok: false, error: String(e?.message || e).slice(0, 120) };
+    }
   }
 
   return { ok: false, error: `未知通道 ${channel}` };

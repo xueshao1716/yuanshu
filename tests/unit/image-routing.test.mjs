@@ -117,7 +117,25 @@ test('automatic selection is bounded and skips disabled or edit-only backups', (
     { provider: 'off', id: 'image-pro', enabled: false, capabilities: { image: true } },
     { provider: 'edit', id: 'step-image-edit-2', capabilities: { image: true } },
     models[1], { ...models[1], provider: 'other' }]);
-  assert.deepEqual(candidates, models);
+  assert.deepEqual(candidates, [...models, { ...models[1], provider: 'other' }]);
+  assert.ok(candidates.length <= 3);
+  assert.ok(!candidates.some(m => m.provider === 'off' || m.provider === 'edit'));
+});
+
+test('automatic routing ranks 2.6 above 2.5 and keeps a bounded provider chain', () => {
+  const pool = [
+    { provider: 'agnes', id: 'agnes-image-2.5-flash', capabilities: { image: true } },
+    { provider: 'relay', id: 'gpt-image-2.5-flare', capabilities: { image: true } },
+    { provider: 'aieyra', id: 'gpt-image-2.6-flare', capabilities: { image: true } },
+    { provider: 'aiken', id: 'gpt-image-2.5-sunburst', capabilities: { image: true } },
+    { provider: 'other', id: 'gpt-image-2.5-backup', capabilities: { image: true } },
+  ];
+  const candidates = imageCandidates(pool);
+  assert.deepEqual(candidates.map(m => `${m.provider}/${m.id}`), [
+    'aieyra/gpt-image-2.6-flare',
+    'agnes/agnes-image-2.5-flash',
+    'relay/gpt-image-2.5-flare',
+  ]);
 });
 
 test('failed fallback is visible to the agent, including both attempts', async () => {

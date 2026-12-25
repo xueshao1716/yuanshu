@@ -36,6 +36,7 @@ import { createSessionViewOwner } from '../../realtime/session-owner.mjs'
 import MorningPanel from '../panels/MorningPanel'
 import GoalLoopPanel from '../panels/GoalLoopPanel'
 import { CHOICE_EVENT } from '../../lib/choice-reply.mjs'
+import { waitStatus } from '../../lib/wait-status.mjs'
 
 // 流式状态：覆盖服务端全部 SSE 事件（delta/think/think_end/tool/tool_output/
 // tool_end/turn_end/file/image/media/note/emotion/done/error）
@@ -1353,6 +1354,11 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
   )
 
   const idleWarned = idleSeconds * 1000 >= IDLE_WARN_MS && streaming
+  const wait = waitStatus({
+    streaming, idleSeconds,
+    think: stream?.think || '', thinkDone: !!stream?.thinkDone,
+    tools: stream?.tools || [], hasText: !!stream?.text,
+  })
 
   // 情绪指示器：与工作台共用 emotion-live，SSE 写回同一份缓存
   const [agentStatus, setAgentStatus] = useState<'idle'|'busy'|'error'>('idle')
@@ -1501,6 +1507,12 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
       {idleWarned && (
         <div className="px-6 py-1.5 bg-amber-500/10 border-b border-amber-500/20 text-amber-400 text-xs flex-shrink-0">
           ⏳ 已 {idleSeconds}s 无新事件——任务不会因息屏或断连自动停止；可稍候回来查看，执行状态以服务端为准。如需结束，请点「停止」
+        </div>
+      )}
+      {wait.show && wait.level !== 'warn' && (
+        <div role="status" aria-live="polite" className={`px-6 py-1 text-[11px] flex-shrink-0 flex items-center gap-1.5 ${wait.level === 'deep' ? 'text-pi-warning' : 'text-pi-dim2'}`}>
+          <span className={`inline-block h-1.5 w-1.5 rounded-full flex-shrink-0 ${wait.level === 'deep' ? 'bg-pi-warning' : 'bg-pi-accent'} ${wait.level === 'deep' ? 'animate-pulse' : ''}`} aria-hidden="true" />
+          {wait.label} · 任务仍在运行
         </div>
       )}
 

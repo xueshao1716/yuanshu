@@ -6,6 +6,7 @@ import { formatWechatPush } from './wechat/push-format.mjs';
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { readToken as ppReadToken, send as ppSend } from "./notify-channel.mjs";
+import { readConfig as qqReadConfig, sendQq } from "./qq-channel.mjs";
 // 2026-11-09：退化自救的全局暂停闸。闸开时**外发全停**（微信 / PushPlus），
 // 站内 SSE 与落盘照旧——它们不是"往外发"，本地界面还得看得见发生了什么。
 import { readPauseGate } from "./degradation.mjs";
@@ -51,6 +52,7 @@ export function createNotifier({ file, wechat = null, now = Date.now, log = cons
       result.pauseReason = gate.reason || "";
       result.wechat = "paused";
       result.pushplus = "paused";
+      result.qq = "paused";
       log.warn?.(`[notifier] 全局暂停中，只记不发：${kind}`);
       return result;
     }
@@ -71,6 +73,23 @@ export function createNotifier({ file, wechat = null, now = Date.now, log = cons
       } else {
         result.pushplus = "skipped";
       }
+    }
+    // QQ 支路（2026-12-22：微信老限流，QQ 作独立兜底；未配置时跳过）
+    {
+      try {
+        if (qqReadConfig(wsRoot)) {
+          try {
+            await sendQq(wsRoot, `${t}${b ? `\n${b}` : ""}`);
+            result.qq = "sent";
+            log.info?.(`[notifier] QQ 已发：${kind}`);
+          } catch (e) {
+            result.qq = `failed: ${String(e?.message || e).slice(0, 80)}`;
+            log.warn?.(`[notifier] QQ 通知失败: ${result.qq}`);
+          }
+        } else {
+          result.qq = "skipped";
+        }
+      } catch { result.qq = "skipped"; }
     }
     return result;
   }

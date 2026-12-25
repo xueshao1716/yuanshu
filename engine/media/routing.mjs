@@ -17,12 +17,37 @@ export function imageCandidates(models, intent = {}, prompt = '') {
     }
   }
   if (!hits.length) throw new Error(explicit ? '指定的绘图模型未配置或不存在，请用 list_channels 核对 provider / modelId' : '未配置可用绘图模型');
-  const rank = m => /2\.5|3\.|latest|pro/.test(m.id) ? 0 : /2\.0/.test(m.id) ? 2 : 1;
-  hits.sort((a, b) => rank(a) - rank(b));
-  // Explicit selection must never silently become another model. Auto retries at most one other provider.
-  const first = hits[0];
-  const backup = !explicit && hits.find(m => m.provider !== first.provider && !/-edit(?:-|$)/i.test(m.id));
-  return backup ? [first, backup] : [first];
+  // Parse the highest numeric model version instead of maintaining a brittle list
+  // of special cases (2.6 must naturally outrank 2.5, 2.0, and 1.x).
+  const versionOf = id => {
+    const versions = [...String(id).matchAll(/(?:^|[-_.])([0-9]+)(?:\.([0-9]+))?(?=[-_.]|$)/g)];
+    if (!versions.length) return -1;
+    return Math.max(...versions.map(([, major, minor = '0']) => Number(`${major}.${minor}`)));
+  };
+  const rank = m => {
+    const id = String(m.id || '').toLowerCase();
+    return {
+      version: versionOf(id),
+      latest: id.includes('latest') ? 1 : 0,
+      pro: id.includes('pro') ? 1 : 0,
+    };
+  };
+  hits.sort((a, b) => {
+    const ar = rank(a), br = rank(b);
+    return br.version - ar.version || br.latest - ar.latest || br.pro - ar.pro;
+  });
+  // Explicit selection must never silently become another model. Auto uses a
+  // short, provider-diverse chain so one unhealthy provider cannot dominate.
+  if (explicit) return [hits[0]];
+  const candidates = [hits[0]];
+  const providers = new Set([hits[0].provider]);
+  for (const model of hits.slice(1)) {
+    if (candidates.length >= 3) break;
+    if (providers.has(model.provider) || /-edit(?:-|$)/i.test(model.id)) continue;
+    candidates.push(model);
+    providers.add(model.provider);
+  }
+  return candidates;
 }
 
 export async function runImageCandidates(candidates, generate) {

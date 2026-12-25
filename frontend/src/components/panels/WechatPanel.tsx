@@ -5,6 +5,11 @@ import { MessageCircle, LogOut, Power, PowerOff } from 'lucide-react'
 import { api } from '../../api'
 import SectionHeader from '../SectionHeader'
 
+type QqStatus = {
+  configured: boolean; provider: string; masked: string; target: string
+  ok: boolean | null; at: number; detail: string; okCount: number; failCount: number
+}
+
 type WechatStatus = {
   loggedIn: boolean; bot: string; owner: string; since: string
   enabled: boolean; notify: boolean; running: boolean; friends: number
@@ -84,6 +89,35 @@ export default function WechatPanel() {
       const body = e?.body || {}
       setWechatMsg([body.error || e?.message || '发送失败', body.hint].filter(Boolean).join(' · '))
     } finally { if (mounted.current) setBusy(false) }
+  }
+
+  // 2026-12-22：QQ 推送通道（微信限流时兜底）——配置 + 测试
+  const { data: qq, mutate: mutateQq } = useSWR<QqStatus>('qq-status', () => api('/api/notify/qq'), { shouldRetryOnError: false })
+  const [qqProvider, setQqProvider] = useState<'qmsg' | 'onebot'>('qmsg')
+  const [qqKey, setQqKey] = useState('')
+  const [qqGroup, setQqGroup] = useState('')
+  const [qqBaseUrl, setQqBaseUrl] = useState('http://127.0.0.1:3000')
+  const [qqUserId, setQqUserId] = useState('')
+  const [qqToken, setQqToken] = useState('')
+  const [qqMsg, setQqMsg] = useState('')
+  const qqPost = async (body: unknown) => callNotify('/api/notify/qq', 'POST', body)
+  const saveQq = async () => {
+    const cfg = qqProvider === 'qmsg'
+      ? { provider: 'qmsg', key: qqKey.trim(), group: qqGroup.trim() || undefined }
+      : { provider: 'onebot', baseUrl: qqBaseUrl.trim(), userId: qqUserId.trim() || undefined, group: qqGroup.trim() || undefined, accessToken: qqToken.trim() || undefined }
+    const r = await qqPost(cfg)
+    if (r.ok) { setQqKey(''); setQqToken(''); setQqMsg('✓ 已保存，点「发测试」验证一下'); void mutateQq() }
+    else setQqMsg(r.error || '保存失败')
+  }
+  const testQq = async () => {
+    const r = await qqPost({ action: 'test' })
+    setQqMsg(r.ok ? '✓ 已发送，去 QQ 看看' : (r.error || '发送失败'))
+    void mutateQq()
+  }
+  const clearQq = async () => {
+    if (!window.confirm('清除 QQ 通道配置？')) return
+    await qqPost({ action: 'clear' })
+    setQqMsg('已清除'); void mutateQq()
   }
 
   const logging = !!s && ['starting', 'waiting', 'scanned'].includes(s.login.state)
@@ -169,6 +203,37 @@ export default function WechatPanel() {
             <button type="button" className="btn-ghost min-h-11 px-3" disabled={busy} onClick={() => act('/api/wechat/login/cancel')}>取消</button>
           </div>
         </div>}
+
+        <div className="border-t border-pi-border-soft pt-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-sm font-medium text-pi-text">QQ 推送（微信限流时兜底）</span>
+            <span className={`text-xs ${qq?.configured ? (qq.ok === false ? 'text-pi-danger' : 'text-pi-dim2') : 'text-pi-dim2'}`}>
+              {qq?.configured ? `${qq.provider === 'qmsg' ? 'Qmsg酱' : 'OneBot'} · ${qq.masked}${qq.target ? ` · ${qq.target}` : ''}` : '未配置'}
+            </span>
+          </div>
+          {qq?.detail && <p className={`text-xs break-words ${qq.ok === false ? 'text-pi-warning' : 'text-pi-dim2'}`}>最近：{qq.detail}</p>}
+          <div className="flex gap-2 text-xs">
+            <button type="button" className={`btn-ghost px-2 py-1 ${qqProvider === 'qmsg' ? 'text-pi-accent' : ''}`} onClick={() => setQqProvider('qmsg')}>Qmsg酱</button>
+            <button type="button" className={`btn-ghost px-2 py-1 ${qqProvider === 'onebot' ? 'text-pi-accent' : ''}`} onClick={() => setQqProvider('onebot')}>OneBot</button>
+          </div>
+          {qqProvider === 'qmsg' ? <>
+            <input className="input w-full" placeholder="Qmsg酱 key" value={qqKey} onChange={e => setQqKey(e.target.value)} />
+            <input className="input w-full" placeholder="群号（可选，留空发单聊）" value={qqGroup} onChange={e => setQqGroup(e.target.value)} />
+            <p className="text-xs text-pi-dim2">在 qmsg.zendee.cn 扫码登录拿 key；免费版有频率限制。</p>
+          </> : <>
+            <input className="input w-full" placeholder="OneBot HTTP 地址，如 http://127.0.0.1:3000" value={qqBaseUrl} onChange={e => setQqBaseUrl(e.target.value)} />
+            <input className="input w-full" placeholder="QQ 号（userId）" value={qqUserId} onChange={e => setQqUserId(e.target.value)} />
+            <input className="input w-full" placeholder="群号（可选）" value={qqGroup} onChange={e => setQqGroup(e.target.value)} />
+            <input className="input w-full" placeholder="accessToken（可选）" value={qqToken} onChange={e => setQqToken(e.target.value)} />
+            <p className="text-xs text-pi-dim2">需要一个在跑的 OneBot 实现（NapCat / LLOneBot 等）开着 HTTP 接口。</p>
+          </>}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn-ghost px-3 py-1 text-xs" disabled={busy} onClick={saveQq}>保存</button>
+            <button type="button" className="btn-ghost px-3 py-1 text-xs" disabled={busy || !qq?.configured} onClick={testQq}>发测试</button>
+            {qq?.configured && <button type="button" className="btn-ghost px-3 py-1 text-xs" disabled={busy} onClick={clearQq}>清除</button>}
+          </div>
+          {qqMsg && <p className="text-xs text-pi-dim2 break-words">{qqMsg}</p>}
+        </div>
 
         {s?.loggedIn && <>
           <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3">

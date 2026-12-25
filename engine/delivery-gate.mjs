@@ -14,6 +14,18 @@
 import path from "node:path";
 
 export const CHANGE_TOOLS = new Set(["write", "edit", "apply_patch", "patch", "multiedit", "notebook_edit", "str_replace_editor"]);
+
+/**
+ * 临时探针/草稿路径不算交付物（2026-12-24）：
+ * 分析型任务常把一次性验证脚本写到 tmp/、临时/、系统 Temp/，跑完看一眼输出就结束；
+ * 这些文件不应让整轮被标记“检测到文件改动但没有验证、任务尚未完成”。
+ * 只忽略临时目录，不忽略仓库里的正式交付文件。
+ */
+export function isScratchPath(file) {
+  const p = String(file || "").replace(/\\/g, "/").replace(/^\.\//, "");
+  if (!p) return false;
+  return p.split("/").some(seg => /^(?:tmp|temp|\.tmp|临时)(?:[-_].*)?$/i.test(seg));
+}
 // 脚本里跑测试时命令本身看不到关键字（如 node scripts/run-tests.mjs），但输出里会有结果行
 export const VERIFY_OUTPUT = /(\d+\s*(passed|passing|个?测试通过)|\bPASS\b|\bok\s*\d+|0\s*fail|tests?\s+\d+.*\bpass|全部通过|用例通过|通过\s*\d+)/i;
 const VERIFY_CMD = /(npm\s+(run\s+)?(test|build|lint|check)|node\s+--test|node\s+--check|pytest|vitest|jest|tsc\b|go\s+test|cargo\s+(test|check)|评测|跑分|bench)/i;
@@ -100,6 +112,7 @@ export function extractEvidence(rows = []) {
       if (tool) lastByTool.set(tool, preview);
       if (CHANGE_TOOLS.has(tool)) {
         const file = pathOfRow(row);
+        if (isScratchPath(file)) continue;
         if (file) changes.set(file, Math.max(changes.get(file) || 0, at));
       }
       continue;
@@ -257,7 +270,10 @@ export function checkAuditedRunCompletion(rows, runId) {
     if (row.phase !== 'after') continue;
     const before = pending.get(key);
     pending.delete(key);
-    if (CHANGE_TOOLS.has(row.tool) && row.ok === true) writes.set(pathOfRow(before || row), i);
+    if (CHANGE_TOOLS.has(row.tool) && row.ok === true) {
+      const file = pathOfRow(before || row);
+      if (!isScratchPath(file)) writes.set(file, i);
+    }
     const command = commandOf(String(before?.argsPreview || row.argsPreview || ""));
     if (row.tool === 'verify_check' || isVerification(row.tool,command,row.resultPreview || "")) {
       checks.push({ at:i, command, retryKey:JSON.stringify([key,command]), ok:row.ok === true });

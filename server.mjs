@@ -440,6 +440,8 @@ import { syncPatches, patchLine, readPatchState, readConfig as readMergeConfig }
 import { sweepProactive, addWatch, stopWatch, listProactive, proactiveLine } from "./engine/proactive-manager.mjs";
 // 2026-10-27：推送通道界面化（保存 token / 测试 / 清除），不用再手写文件
 import { channelStatus, saveToken, clearToken, sendTest, openConsole } from "./engine/notify-channel.mjs";
+// 2026-12-22：QQ 推送通道（Qmsg酱 / OneBot），微信限流时的兜底
+import { channelStatus as qqStatus, saveConfig as qqSave, clearConfig as qqClear, sendTest as qqTest } from "./engine/qq-channel.mjs";
 // 2026-10-27：向外发的统一口子（降级链 + 投递账本）
 import { sendOut, recentDeliveries, outboundLine } from "./engine/outbound.mjs";
 // 2026-11-09：退化自评 + 自救阶梯 + 全局暂停闸（外发/主动触达/媒体入口都会读它写的闸）
@@ -5852,6 +5854,18 @@ const API_ROUTES = [
     catch (e) { return json(res, 500, { ok: false, error: String(e?.message || e).slice(0, 160) }); }
   }],
   ["POST", "/api/notify/open", (res) => json(res, 200, openConsole())],
+  // 2026-12-22：QQ 推送通道（Qmsg酱 / OneBot）
+  ["GET", "/api/notify/qq", (res) => json(res, 200, { ok: true, ...qqStatus(WS_ROOT) })],
+  ["POST", "/api/notify/qq", async (res, req) => {
+    try {
+      const b = await readBody(req, 4e3).catch(() => ({}));
+      const action = String(b?.action || "save");
+      if (action === "clear") return json(res, 200, qqClear(WS_ROOT));
+      if (action === "test") return json(res, 200, await qqTest(WS_ROOT));
+      const out = qqSave(WS_ROOT, b?.config || b);
+      return json(res, out.ok ? 200 : 400, out);
+    } catch (e) { return json(res, 500, { ok: false, error: String(e?.message || e).slice(0, 160) }); }
+  }],
   // 2026-10-27：发一句试试——把 iLink 的真实错误原样带回面板（不再只写日志）
   // 2026-10-27：发一条语音条（文字 → SILK）
   // 2026-10-27：向外发——一个口子管所有出站（微信/邮件/Webhook/PushPlus），失败自动降级并落账

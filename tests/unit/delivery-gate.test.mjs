@@ -1,7 +1,7 @@
 // 交付门：证据抽取与 GREEN/YELLOW/RED 判定（2026-10-31）
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { extractEvidence, judgeDelivery, describeVerdict, pathOfRow, CHANGE_TOOLS, checkAuditedRunCompletion } from "../../engine/delivery-gate.mjs";
+import { extractEvidence, judgeDelivery, describeVerdict, pathOfRow, CHANGE_TOOLS, checkAuditedRunCompletion, isScratchPath } from "../../engine/delivery-gate.mjs";
 
 const rows = [
   { at: 1000, phase: "before", tool: "write", argsPreview: '{"path":"src/a.mjs","content":"x"}' },
@@ -21,6 +21,35 @@ test('completion uses the latest run-local verification after successful file ch
   assert.equal(complete([...events, { runId: 'task', tool: 'verify_check', phase: 'after', ok: false }]), false);
   assert.equal(complete([events[1], { runId: 'task', tool: 'image', phase: 'after', ok: true }]), false);
   assert.equal(complete([events[1], { runId: 'task', tool: 'verify_check', phase: 'after', ok: true }]), true);
+});
+
+test('临时探针/草稿脚本不算交付物：分析型任务的临时 write 不应把整轮标成任务尚未完成', () => {
+  assert.equal(isScratchPath('D:\\pi-workspace\\工程\\临时\\probe-image-candidates.mjs'), true);
+  assert.equal(isScratchPath('tmp/peek-delivery.cjs'), true);
+  assert.equal(isScratchPath('C:\\Users\\x\\AppData\\Local\\Temp\\probe.mjs'), true);
+  assert.equal(isScratchPath('.tmp-baseline/x.mjs'), true);
+  assert.equal(isScratchPath('D:\\pi-web\\engine\\media\\routing.mjs'), false);
+  assert.equal(isScratchPath('src/template.mjs'), false);
+  assert.equal(isScratchPath('D:\\pi-workspace\\工程\\临时报告\\a.md'), false, '只认临时目录整段，不误伤同前缀目录');
+  const scratchRows = [
+    { at: 1000, phase: 'before', tool: 'write', runId: 'probe', argsHash: 'w1', argsPreview: JSON.stringify({ path: 'D:\\pi-workspace\\工程\\临时\\probe-image-candidates.mjs', content: 'x' }) },
+    { at: 1001, phase: 'after', tool: 'write', runId: 'probe', argsHash: 'w1', ok: true },
+  ];
+  assert.equal(checkAuditedRunCompletion(scratchRows, 'probe').complete, true, '只写临时脚本、没跑验证 → 不再判未完成');
+  assert.equal(judgeDelivery({ rows: scratchRows }).verdict, 'GREEN');
+  const realWrite = [
+    { at: 2000, phase: 'before', tool: 'write', runId: 'probe', argsHash: 'rw', argsPreview: JSON.stringify({ path: 'src/a.mjs' }) },
+    { at: 2001, phase: 'after', tool: 'write', runId: 'probe', argsHash: 'rw', ok: true },
+  ];
+  const verified = [
+    ...scratchRows, ...realWrite,
+    { at: 3000, phase: 'before', tool: 'bash', runId: 'probe', argsHash: 'v', argsPreview: JSON.stringify({ command: 'node --test tests/a.test.mjs' }) },
+    { at: 3001, phase: 'after', tool: 'bash', runId: 'probe', argsHash: 'v', ok: true, resultPreview: '1 passed' },
+  ];
+  assert.equal(checkAuditedRunCompletion(verified, 'probe').complete, true, '临时脚本 + 正式文件且正式文件有验证 → 完成');
+  const badge = checkAuditedRunCompletion([...scratchRows, ...realWrite], 'probe');
+  assert.equal(badge.complete, false, '正式交付文件没验证仍应拦住');
+  assert.match(badge.message, /检测到文件改动/);
 });
 
 test("改动 + 之后有验证 → GREEN", () => {

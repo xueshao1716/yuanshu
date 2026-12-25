@@ -14,6 +14,7 @@ import type { ModelFacets, ModelTypeFilter } from '../components/models/ModelFil
 import { useApp } from '../store'
 import type { Model } from '../types'
 import { effectiveCapabilities } from '../../../shared/model-capabilities.mjs'
+import { cacheHitRate } from '../lib/model-health.mjs'
 
 const fmtTokens = (value: number) => value >= 1e9 ? `${(value / 1e9).toFixed(2)}B` : value >= 1e6 ? `${(value / 1e6).toFixed(1)}M` : value >= 1e3 ? `${(value / 1e3).toFixed(1)}K` : String(value || 0)
 const fmtCost = (value: number) => `$${(value || 0).toFixed(2)}`
@@ -32,6 +33,7 @@ function ProviderUsageTable({ providers }: { providers: ProviderStat[] }) {
             <th className="px-4 py-2 font-medium">输入</th>
             <th className="px-4 py-2 font-medium">输出</th>
             <th className="px-4 py-2 font-medium">缓存命中</th>
+            <th className="px-4 py-2 font-medium">命中率</th>
             <th className="px-4 py-2 font-medium">消息</th>
             <th className="px-4 py-2 font-medium">成本</th>
           </tr>
@@ -43,11 +45,12 @@ function ProviderUsageTable({ providers }: { providers: ProviderStat[] }) {
               <td className="px-4 py-2 text-pi-dim">{fmtTokens(provider.input)}</td>
               <td className="px-4 py-2 text-pi-dim">{fmtTokens(provider.output)}</td>
               <td className="px-4 py-2 text-pi-dim">{fmtTokens(provider.cacheRead || 0)}</td>
+              <td className="px-4 py-2 text-pi-dim">{cacheHitRate(provider)}%</td>
               <td className="px-4 py-2 text-pi-dim">{provider.messages}</td>
               <td className="px-4 py-2 text-pi-dim">{fmtCost(provider.cost)}</td>
             </tr>
           ))}
-          {!providers.length && <tr><td colSpan={6} className="px-4 py-6 text-center text-pi-dim2">暂无用量数据</td></tr>}
+          {!providers.length && <tr><td colSpan={7} className="px-4 py-6 text-center text-pi-dim2">暂无用量数据</td></tr>}
         </tbody>
       </table>
     </div>

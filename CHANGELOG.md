@@ -2,6 +2,40 @@
 
 ## [Unreleased]
 
+## [3.11.0] - 2026-12-25
+
+### 借鉴 Aieyra With：Codex / Qwen 隔离接入、等待态可观测、模型池健康
+
+- 外部 Codex 隔离接入（借鉴 clients.cjs）
+  · 新增 engine/external-profile.mjs：为元枢派出的 Codex 生成独立 CODEX_HOME 与最小 config.toml（model / model_provider / base_url / env_key / wire_api=responses）
+  · 密钥沿用元枢 auth.json（不另存副本），只在拉起子进程时经 YUANSHU_EXT_CODEX_KEY 环境变量注入；config.toml / profile.json 均不写密钥
+  · profile 目录 ~/.pi/agent/external-profiles/codex；不读/不改用户全局 ~/.codex 的 skills、旧线程 provider 或大体积配置
+  · 缺 API Key 或 baseUrl 明确报错，不悄悄退回全局配置；codexProfile 为空时保持旧行为
+  · external-agent.mjs：配置读写 codexProfile、externalStatus 返回只读状态（ready/reason，不含 key）、委派 codex 时注入 env；外部智能体开关/额度/子目录校验保持不变
+  · 协作 agent 页新增「Codex 隔离接入（可选）」表单：服务商、模型、Base URL 覆盖、就绪提示、保存/清除
+  · 实测：隔离 profile 调 aieyra / gpt-6.3-astra 返回 ISOLATED_OK（exit 0），config.toml 不含密钥；元枢 auth.json 的 aieyra key 已更新为可用 key（备份 auth.json.bak-aieyra-20261225）
+- Qwen Code 隔离接入（沿用同一套 external-profile 机制）
+  · 新增 QWEN 支持：为元枢派出的 Qwen Code 生成独立 QWEN_HOME 与最小 settings.json（openai provider + wireApi=responses + model.name 固定选中），并把系统级 settings/defaults 指到隔离目录内的空文件
+  · 密钥沿用元枢 auth.json，只在拉起子进程时经 YUANSHU_EXT_QWEN_KEY 环境变量注入；settings.json / profile.json 不写密钥；不读/不改用户全局 ~/.qwen
+  · profile 目录 ~/.pi/agent/external-profiles/qwen；缺 API Key 或 baseUrl 明确报错，不悄悄退回全局配置
+  · external-agent 配置读写 qwenProfile、externalStatus 返回只读状态（ready/reason，不含 key）、委派 qwen 时注入 env；协作 agent 页新增「Qwen Code 隔离接入（可选）」表单
+  · 修复本机损坏的 Qwen Code 安装（qwen 0.31.1，重新安装 @qwen-code/qwen-code）
+  · 实测：隔离 profile 调 aieyra / gpt-6.3-astra 返回 QWEN_ISOLATED_OK，isError=false、无工具调用；settings.json 不含密钥
+- 等待态可观测（借鉴 v0.4.4 的等待/心跳分离与阶段显示）
+  · 新增 frontend/src/lib/wait-status.mjs：10s 起轻提示、45s 起加强、600s 仍是旧黄色告警
+  · 按真实阶段显示：模型深度思考中 / 工具执行中（工具名）/ 等待模型输出 / 等待模型继续输出；文案含「已 N 秒没有新内容 · 任务仍在运行」
+  · ChatArea 沿用只由真实流事件更新的 lastEventAtRef，不用心跳重置静默计时；原有 600s 告警保留
+- 模型池健康与缓存可观测（借鉴 provider/usage 面板）
+  · 新增 frontend/src/lib/model-health.mjs：汇总可验证文本模型的通过/失败/未验证与失败明细；cacheHitRate = cacheRead / input
+  · 服务商通道页顶部显示「文本模型健康：通过 / 失败 / 未验证」，每个服务商显示自己的计数，失败项提示去「管理模型」单独重验（沿用已有验证功能）
+  · 模型页用量表新增「命中率」列（缓存读 / 输入），保留原有缓存命中 tokens 列
+- 一起收录的既有修复
+  · 图片路由：按模型 ID 最高数字版本排序（2.6 > 2.5 > 2.0 > 1.x，latest/pro 作次级排序）；自动候选最多 3 个不同 provider 的链，显式指定仍只走该模型
+  · QQ 推送通道：新增 Qmsg酱 / OneBot 两种 QQ 推送兜底，设置页可保存 / 测试 / 清除，接入 notifier 与 outbound
+  · 交付门：临时探针 / 草稿（tmp、temp、.tmp、临时 目录）的写入不算交付改动，不再把只跑探针的分析轮误判为「检测到文件改动但没有通过验证」；真实交付文件仍需验证
+- 测试：新增 external-profile 9 条（Codex 6 + Qwen 3）、wait-status 3 条、model-health 3 条；external-agent、naming、frontend-ui 等既有测试通过；computer_use 相关 77 条回归通过
+- 版本 3.11.0，前端同步 public/app/dist
+
 ## [3.10.1] - 2026-12-24
 
 - Windows 客户端：本机服务稍晚启动时自动等待，可重试或改连其他电脑，不再直接弹出手机填址页。返回连接页时恢复系统标题栏。

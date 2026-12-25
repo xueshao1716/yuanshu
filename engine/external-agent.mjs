@@ -9,6 +9,7 @@
 //   3) 工作目录只能是工作区或它下面的子目录，Codex 用 workspace-write 沙箱。
 import fs from 'node:fs';
 import path from 'node:path';
+import { rawCodexProfile, validateCodexProfile, prepareCodexProfileEnv, codexProfileStatus, rawQwenProfile, validateQwenProfile, prepareQwenProfileEnv, qwenProfileStatus } from './external-profile.mjs';
 
 export const EXTERNAL_AGENT_FILE = path.join('记忆', '运行时', '外部智能体.json');
 export const DEFAULT_DAILY_CAP = 5;
@@ -55,6 +56,8 @@ export function readExternalConfig(wsRoot) {
     agents: Object.fromEntries(Object.keys(AGENTS).map((id) => [id, typeof on[id] === 'boolean' ? on[id] : DEFAULT_ON.includes(id)])),
     dailyCap: Number.isInteger(cap) && cap >= 0 ? cap : DEFAULT_DAILY_CAP,
     usage: raw.usage && typeof raw.usage === 'object' ? raw.usage : {},
+    codexProfile: rawCodexProfile(raw),
+    qwenProfile: rawQwenProfile(raw),
     raw,
   };
 }
@@ -112,7 +115,7 @@ function outcomeText(outcome) {
  * 跑一次外部智能体。
  * @returns {Promise<{text:string, isError:boolean, tools?:string[]}>}
  */
-export async function runExternalAgent({ agent, task, cwd, signal, timeoutMs = DEFAULT_TIMEOUT_MS, load = defaultLoad, onEvent } = {}) {
+export async function runExternalAgent({ agent, task, cwd, signal, timeoutMs = DEFAULT_TIMEOUT_MS, load = defaultLoad, onEvent, env } = {}) {
   if (!AGENTS[agent]) return { text: `不认识的外部智能体：${agent}（支持 ${Object.keys(AGENTS).join(' / ')}）`, isError: true };
   const label = labelOf(agent);
   let mod;
@@ -128,7 +131,7 @@ export async function runExternalAgent({ agent, task, cwd, signal, timeoutMs = D
   try {
     // Codex 默认是 danger-full-access，这里收到只能写工作目录
     if (agent === 'codex') process.env.OAR_CODEX_SANDBOX = 'workspace-write';
-    session = await mod.runtime.session(inst, { cwd, ...(agent === 'claude' ? { userConfiguration: 'exclude' } : {}) });
+    session = await mod.runtime.session(inst, { cwd, ...(env ? { env } : {}), ...(agent === 'claude' ? { userConfiguration: 'exclude' } : {}) });
   } catch (e) {
     return { text: `${label} 启动失败：${clip(e?.message || e, 200)}`, isError: true };
   } finally {
@@ -167,7 +170,7 @@ export async function runExternalAgent({ agent, task, cwd, signal, timeoutMs = D
 }
 
 /** 工具执行器：闸门 → 记账 → 跑。submit 由调用方注入（server 里是作业池 + 认领）。 */
-export function createDelegateExternal({ wsRoot, run = runExternalAgent, now = () => Date.now() } = {}) {
+export function createDelegateExternal({ wsRoot, run = runExternalAgent, now = () => Date.now(), agentDir } = {}) {
   return async (args = {}, { signal } = {}) => {
     const agent = String(args.agent || '').trim().toLowerCase();
     const task = String(args.task || '').trim();
@@ -175,6 +178,30 @@ export function createDelegateExternal({ wsRoot, run = runExternalAgent, now = (
     if (!task) return { text: '请给出任务说明', isError: true };
     const cwd = resolveExternalCwd(wsRoot, args.subdir);
     if (!cwd) return { text: `子目录不在工作区内或不存在：${clip(args.subdir, 80)}`, isError: true };
+    // 2026-12-25：配了*Profile 时用隔离 HOME（不读/不改用户全局 ~/.codex / ~/.qwen），密钥只走运行期环境变量。
+    let env;
+    if (agent === 'codex') {
+      const profile = readExternalConfig(wsRoot).codexProfile;
+      if (profile) {
+        try {
+          const prep = prepareCodexProfileEnv({ profile, agentDir });
+          env = prep?.env;
+        } catch (e) {
+          return { text: `Codex 隔离接入配置不可用：${clip(e?.message || e, 200)}`, isError: true };
+        }
+      }
+    }
+    if (agent === 'qwen') {
+      const profile = readExternalConfig(wsRoot).qwenProfile;
+      if (profile) {
+        try {
+          const prep = prepareQwenProfileEnv({ profile, agentDir });
+          env = prep?.env;
+        } catch (e) {
+          return { text: `Qwen Code 隔离接入配置不可用：${clip(e?.message || e, 200)}`, isError: true };
+        }
+      }
+    }
     const slot = claimExternalSlot(wsRoot, now(), agent);
     if (!slot.ok) {
       if (slot.reason === 'disabled') return { text: '外部智能体没开启。需要用户在 系统设置 → 外部智能体 里打开开关。', isError: true };
@@ -182,12 +209,12 @@ export function createDelegateExternal({ wsRoot, run = runExternalAgent, now = (
       if (slot.reason === 'quota') return { text: `今天的外部智能体次数用完了（${slot.used}/${slot.cap}），明天再派。`, isError: true };
       return { text: '外部智能体台账写不进去，这次不派。', isError: true };
     }
-    return run({ agent, task, cwd, signal });
+    return run({ agent, task, cwd, signal, ...(env ? { env } : {}) });
   };
 }
 
 // 设置页用：开关、次数、今天用了几次、本机装没装
-export function saveExternalConfig(wsRoot, { enabled, dailyCap, agents } = {}) {
+export function saveExternalConfig(wsRoot, { enabled, dailyCap, agents, codexProfile, qwenProfile } = {}) {
   const cfg = readExternalConfig(wsRoot);
   const next = { ...cfg.raw };
   if (typeof enabled === 'boolean') next.enabled = enabled;
@@ -201,6 +228,14 @@ export function saveExternalConfig(wsRoot, { enabled, dailyCap, agents } = {}) {
     if (!Number.isInteger(cap) || cap < 0 || cap > 50) throw Object.assign(new Error('每天次数只能是 0–50 的整数'), { localStatus: 400 });
     next.dailyCap = cap;
   }
+  if (codexProfile !== undefined) {
+    const p = codexProfile === null ? null : validateCodexProfile(codexProfile);
+    if (p) next.codexProfile = p; else delete next.codexProfile;
+  }
+  if (qwenProfile !== undefined) {
+    const p = qwenProfile === null ? null : validateQwenProfile(qwenProfile);
+    if (p) next.qwenProfile = p; else delete next.qwenProfile;
+  }
   const file = path.join(wsRoot, EXTERNAL_AGENT_FILE);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(next, null, 2), 'utf8');
@@ -209,7 +244,11 @@ export function saveExternalConfig(wsRoot, { enabled, dailyCap, agents } = {}) {
 
 export function externalStatus(wsRoot, now = Date.now()) {
   const cfg = readExternalConfig(wsRoot);
-  return { enabled: cfg.enabled, dailyCap: cfg.dailyCap, usedToday: Number(cfg.usage[today(now)]) || 0, on: cfg.agents };
+  return {
+    enabled: cfg.enabled, dailyCap: cfg.dailyCap, usedToday: Number(cfg.usage[today(now)]) || 0, on: cfg.agents,
+    codexProfile: codexProfileStatus(cfg.codexProfile),
+    qwenProfile: qwenProfileStatus(cfg.qwenProfile),
+  };
 }
 
 export async function detectExternalAgents(load = defaultLoad) {
