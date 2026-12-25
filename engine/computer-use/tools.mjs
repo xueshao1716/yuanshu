@@ -17,11 +17,16 @@ const properties = {
   y1:{type:'number',description:'drag 起点 y（整数，相对截图左上角）'},
   x2:{type:'number',description:'drag 终点 x（整数，相对截图左上角）'},
   y2:{type:'number',description:'drag 终点 y（整数，相对截图左上角）'},
+  relative:{type:'boolean',description:'坐标动作是否用相对坐标：true 时 x/y/x1/y1/x2/y2 为 0–999 的整数，按观察窗口尺寸换算成截图坐标'},
+  button:{type:'string',enum:['left','right','middle'],description:'click 的鼠标键，默认 left（右键菜单/中键）'},
+  double:{type:'boolean',description:'click 是否双击'},
+  holdMs:{type:'integer',minimum:0,maximum:5000,description:'click 按住毫秒数（0–5000）；大于 0 时使用按住时长'},
   keys:{type:'string',description:'key 的按键组合，如 "ctrl+s"、"enter"、"ctrl+shift+tab"；只支持 ctrl/alt/shift，不支持 Win 键'},
   goal:{type:'string',description:'仅 drive 用：想完成的桌面目标（1~2000 字）'},
   maxSteps:{type:'number',description:'仅 drive 用：最多规划/执行几步（默认 8，上限 30）'},
 };
-export const COMPUTER_TOOL_SCHEMA = {type:'function',parallel:false,function:{name:'computer_use',description:COMPUTER_DESCRIPTION,parameters:{type:'object',properties,required:['action'],additionalProperties:false}}};
+export const COMPUTER_DESCRIPTION_EXTRA = '补充（2026-12-25）：click 支持 button:"left"|"right"|"middle"、double:true、holdMs(0–5000ms)；坐标动作支持 relative:true（x/y/x1/y1/x2/y2 给 0–999 相对坐标，按观察窗口尺寸换算成截图像素）。';
+export const COMPUTER_TOOL_SCHEMA = {type:'function',parallel:false,function:{name:'computer_use',description:COMPUTER_DESCRIPTION + COMPUTER_DESCRIPTION_EXTRA,parameters:{type:'object',properties,required:['action'],additionalProperties:false}}};
 
 // windows 动作的返回要短：只给 id / 标题 / 进程 / 是否前台，前台排最前，最多 15 个。
 function summarizeWindows(list) {
@@ -71,7 +76,7 @@ export async function computerTool(service,args={},ctx={}) {
   } catch(e) {return {text:e.message,isError:true};}
 }
 export function createPiComputerTool(Type,service,sessionId) {
-  return {name:'computer_use',label:'电脑操作',description:COMPUTER_DESCRIPTION,parallel:false,
+  return {name:'computer_use',label:'电脑操作',description:COMPUTER_DESCRIPTION + COMPUTER_DESCRIPTION_EXTRA,parallel:false,
     parameters:Type.Object({
       action:Type.Union(['windows','observe','click','type','scroll','stop','move','drag','key','drive'].map(x=>Type.Literal(x))),
       mode:Type.Optional(Type.Union(['tree','screen'].map(x=>Type.Literal(x)))),
@@ -80,6 +85,10 @@ export function createPiComputerTool(Type,service,sessionId) {
       x:Type.Optional(Type.Number()),y:Type.Optional(Type.Number()),x1:Type.Optional(Type.Number()),y1:Type.Optional(Type.Number()),x2:Type.Optional(Type.Number()),y2:Type.Optional(Type.Number()),
       keys:Type.Optional(Type.String()),
       goal:Type.Optional(Type.String()),maxSteps:Type.Optional(Type.Number()),
+      relative:Type.Optional(typeof Type.Boolean==='function'?Type.Boolean():Type.String()),
+      button:Type.Optional(Type.Union(['left','right','middle'].map(x=>Type.Literal(x)))),
+      double:Type.Optional(typeof Type.Boolean==='function'?Type.Boolean():Type.String()),
+      holdMs:Type.Optional(Type.Number()),
     }),
     execute:async(_id,args,signal)=>{
       const result=await computerTool(typeof service==='function'?service():service,args,{sessionId:sessionId(),signal});

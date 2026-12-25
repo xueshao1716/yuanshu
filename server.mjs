@@ -4885,7 +4885,12 @@ const computerRiskCheck = async (info) => {
     return { dangerous: obj.dangerous === true, reason: String(obj.reason || '').slice(0, 80), model: r.model || '' };
   } catch { return null; }
 };
-const computerUse = createComputerUse({adapter:createWindowsAdapter(),registry:confirmRegistry,sessionExists:maintenanceSessionExists,push:busPush,wsRoot:WS_ROOT, escStop: process.platform === 'win32', live: computerLive, riskCheck: computerRiskCheck});
+// 2026-12-25：电脑操作策略（可选）——记忆/运行时/电脑操作.json：appApproval:true 启用应用级持久授权；approvalTimeoutMs 调审批超时。
+const cuaPolicy = (() => { try { return JSON.parse(fs.readFileSync(path.join(WS_ROOT, '记忆', '运行时', '电脑操作.json'), 'utf8')) || {}; } catch { return {}; } })();
+const computerUse = createComputerUse({adapter:createWindowsAdapter(),registry:confirmRegistry,sessionExists:maintenanceSessionExists,push:busPush,wsRoot:WS_ROOT, escStop: process.platform === 'win32', live: computerLive, riskCheck: computerRiskCheck,
+  appApproval: process.env.YUANSHU_CUA_APP_APPROVAL === '1' || cuaPolicy.appApproval === true,
+  approvalTimeoutMs: Number(cuaPolicy.approvalTimeoutMs || process.env.YUANSHU_CUA_APPROVAL_TIMEOUT_MS || 0) || undefined,
+});
 // 2026-12-25：cua_run_code —— 借鉴 DSH dsh-cua 的持久 REPL；每个 cua.* 调用仍走 computerTool → 授权/风险确认/审计。
 const cuaRunCode = createCuaCodeRuntime({
   runComputer: async (action, payload, ctx) => {
@@ -7933,6 +7938,7 @@ const API_ROUTES = [
       // 2026-12-15：聊天里弹的「电脑操作授权」卡会建立会话级桌面授权，等同于 POST /api/computer/grant，
       // 所以批准仍只许本机；手机/远程只能看到或拒绝（拒绝会 settle 掉卡片，模型收到"已拒绝"）。
       if (ok && pending?.toolName === 'computer-grant' && !isLocalMaintenanceApproval(req)) return json(res, 403, { error: '开启电脑操作授权只允许在运行元枢的电脑上确认；手机上可以查看、拒绝或停止电脑操作。' });
+      if (ok && pending?.toolName === 'computer-app' && !isLocalMaintenanceApproval(req)) return json(res, 403, { error: '应用级电脑操作授权只允许在运行元枢的电脑上确认；手机上可以查看、拒绝或停止电脑操作。' });
       if (ok && pending?.toolName === 'maintenance' && !isLocalMaintenanceApproval(req)) return json(res, 403, { error: '请在运行元枢的电脑上，通过 http://127.0.0.1:8787 的超维面板人工确认。远程入口不能批准。' });
       if (ok && ['gene-governance', 'persona-governance'].includes(pending?.toolName) && !isLocalMaintenanceApproval(req)) return json(res, 403, { error: '人格及基线批准与回退须在运行元枢的电脑上，通过本地人工确认。' });
       // 2026-11-09：换代/回滚同属人格级变化，同样只许本机确认（远程入口不能批准）。

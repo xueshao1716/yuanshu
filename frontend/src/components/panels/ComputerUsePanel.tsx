@@ -8,6 +8,7 @@ import { useApp } from '../../store'
 
 type Status = {
   supported: boolean; enabled: boolean; busy: boolean
+  appApproval?: boolean; apps?: { process: string; name: string; approvedAt: number }[]
   grant: { scope?: 'desktop'; sessionId: string; trust?: boolean; coordinates?: boolean; fullScreen?: boolean; dryRun?: boolean; expiresAt: number } | null
   pending: { id: string; sessionId: string; reason: string }[]
 }
@@ -106,7 +107,9 @@ export default function ComputerUsePanel() {
   }, [liveOpen, status?.enabled, status?.grant?.sessionId, status?.grant?.expiresAt])
   return (
     <section data-slot="computer-use" className="mb-8">
-      <SectionHeader title="电脑操作（一次授权）" description="只需开一个本次桌面授权：会话级授权覆盖整个桌面，不需要分别给元枢、应用或窗口开权限。观察哪个窗口在 observe 时决定（默认前台窗口，也可按标题/进程/列表 id 指定）；真正改变内容时只确认那一步。" />
+      <SectionHeader title="电脑操作（一次授权）" description={status?.appApproval
+        ? '已开启应用级持久授权：先给一个本次桌面会话授权，每个新应用第一次观察时会单独弹「允许操作应用」卡，批准后长期记住（仅本机可批，可随时撤销）。观察哪个窗口在 observe 时决定；真正改变内容时只确认那一步。'
+        : '只需开一个本次桌面授权：会话级授权覆盖整个桌面，不需要分别给元枢、应用或窗口开权限。观察哪个窗口在 observe 时决定（默认前台窗口，也可按标题/进程/列表 id 指定）；真正改变内容时只确认那一步。'} />
       <div className="panel space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <span className="inline-flex items-center gap-2 text-sm font-medium text-pi-text"><Monitor size={18} aria-hidden="true" />
@@ -191,6 +194,19 @@ export default function ComputerUsePanel() {
             <button type="button" className="btn-primary min-h-11 px-4" disabled={busy} onClick={() => perform(() => answer(p.sessionId, p.id, true))}>仅允许这一步</button>
           </div>
         </div>)}
+        {status?.appApproval && <div className="border-t border-pi-border-soft pt-4 space-y-2">
+          <p className="font-medium text-sm text-pi-text">应用级长期授权（已记住 {status.apps?.length || 0} 个）</p>
+          {!status.apps?.length && <p className="text-xs text-pi-dim2">还没有长期允许的应用；第一次观察新应用并批准后会出现在这里。</p>}
+          {!!status.apps?.length && <ul className="divide-y divide-pi-border-soft text-sm">
+            {status.apps.map(a => <li key={a.process} className="flex items-center justify-between gap-2 py-2">
+              <span className="min-w-0 break-words">{a.name} <span className="text-pi-dim2 text-xs">（{a.process}）</span></span>
+              <button type="button" className="btn-ghost min-h-11 px-3 text-xs flex-shrink-0" disabled={busy} onClick={() => perform(async () => {
+                await api('/api/computer/apps/revoke', { method: 'POST', body: { process: a.process } })
+                if (mounted.current) setMessage(`已撤销应用「${a.name}」的长期授权`)
+              })}>撤销长期授权</button>
+            </li>)}
+          </ul>}
+        </div>}
         {(error || statusError) && <p role="alert" className="text-sm text-pi-danger break-words">{error || statusError?.message}</p>}
         {message && <p role="status" className="text-sm text-pi-dim break-words">{message}</p>}
       </div>

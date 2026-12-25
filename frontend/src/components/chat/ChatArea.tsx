@@ -519,7 +519,7 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
       // session can recover its card.
       if (alive && event?.type === 'confirm') {
         const data = event.data
-        if ((data?.toolName === 'gene-governance' || data?.toolName === 'computer-grant') && data.id && data.sessionId === currentSessionId && data.expiresAt > Date.now()) setConfirm(data)
+        if ((data?.toolName === 'gene-governance' || data?.toolName === 'computer-grant' || data?.toolName === 'computer-app') && data.id && data.sessionId === currentSessionId && data.expiresAt > Date.now()) setConfirm(data)
         return
       }
       if (!event?.type && Number.isInteger(event?.lastSeq)) { primed = true; return }
@@ -1597,11 +1597,11 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
           <div className="pointer-events-auto max-w-sm w-full rounded-pi-xl bg-pi-bg1 border border-pi-red/30 shadow-2xl p-5">
             <div className="flex items-center gap-2 mb-3">
               <div className="w-8 h-8 rounded-pi-md bg-pi-red/15 text-pi-red flex items-center justify-center flex-shrink-0">
-                {confirm.toolName === 'computer-grant' ? <Monitor className="w-4 h-4" /> : <ShieldAlert className="w-4 h-4" />}
+                {(confirm.toolName === 'computer-grant' || confirm.toolName === 'computer-app') ? <Monitor className="w-4 h-4" /> : <ShieldAlert className="w-4 h-4" />}
               </div>
               <div>
-                <div className="text-[13px] font-semibold text-pi-text">{confirm.toolName === 'computer-grant' ? '允许操作电脑' : '危险操作确认'}</div>
-                <div className="text-[11px] text-pi-dim2 font-mono">{confirm.toolName === 'computer-grant' ? '会话级桌面授权' : (confirm.toolName || '工具')}</div>
+                <div className="text-[13px] font-semibold text-pi-text">{confirm.toolName === 'computer-grant' ? '允许操作电脑' : confirm.toolName === 'computer-app' ? '允许操作应用' : '危险操作确认'}</div>
+                <div className="text-[11px] text-pi-dim2 font-mono">{confirm.toolName === 'computer-grant' ? '会话级桌面授权' : confirm.toolName === 'computer-app' ? '应用级长期授权' : (confirm.toolName || '工具')}</div>
               </div>
             </div>
             <div className="text-[12px] text-pi-dim leading-relaxed mb-3 whitespace-pre-wrap break-words">{confirm.reason || '该操作需要你确认后才会执行。'}</div>
@@ -1609,8 +1609,8 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
               <pre className="bg-black/25 border border-pi-border-soft rounded-pi-md p-2.5 text-[11px] text-pi-dim font-mono whitespace-pre-wrap break-all max-h-28 overflow-auto mb-3">{confirm.args.command}</pre>
             )}
             <div className="flex gap-2">
-              <button className="btn-tool text-xs flex-1" onClick={() => answerConfirm(false)}>{confirm.toolName === 'computer-grant' ? '不允许' : '拒绝'}</button>
-              <button className="btn-primary text-xs flex-1 bg-pi-red/90 hover:bg-pi-red border-pi-red" onClick={() => answerConfirm(true)}>{confirm.toolName === 'computer-grant' ? '允许 30 分钟' : '允许执行一次'}</button>
+              <button className="btn-tool text-xs flex-1" onClick={() => answerConfirm(false)}>{confirm.toolName === 'computer-grant' || confirm.toolName === 'computer-app' ? '不允许' : '拒绝'}</button>
+              <button className="btn-primary text-xs flex-1 bg-pi-red/90 hover:bg-pi-red border-pi-red" onClick={() => answerConfirm(true)}>{confirm.toolName === 'computer-grant' ? '允许 30 分钟' : confirm.toolName === 'computer-app' ? '允许并记住应用' : '允许执行一次'}</button>
             </div>
           </div>
         </div>

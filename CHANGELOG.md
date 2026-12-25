@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+## [3.13.0] - 2026-12-25
+
+### 自动电脑操作 Phase 2/3：应用级持久授权（可选）、相对坐标、右键/双击/按住
+
+- 相对坐标（Phase 3）：click/move/drag 支持 `relative:true`，x/y/x1/y1/x2/y2 用 0–999 整数，按观察窗口截图尺寸换算为像素；越界/小数/负值拒绝。computer_use 与 cua_run_code 都可用
+- click 细节（Phase 3）：支持 button:"left"|"right"|"middle"、double:true、holdMs(0–5000ms)；Windows 原生 windows-uia.ps1 新增 ClickAtEx（右键/中键/双击/按住时长，SendInput 同一套坐标与窗口归属复核）；工具描述/确认卡片/审计字段同步
+- 应用级持久授权（Phase 2，opt-in）：记忆/运行时/电脑操作.json 写 {"appApproval":true}（或 env YUANSHU_CUA_APP_APPROVAL=1）后，新应用第一次 observe 弹「电脑操作应用授权」卡（toolName=computer-app，仅本机可批）；批准后按进程名持久记在 记忆/运行时/电脑应用授权.json，后续新会话的桌面授权里同一应用不再逐次弹应用卡
+  · 可撤销：POST /api/computer/apps/revoke {process}；GET /api/computer/apps 查看已长期授权应用
+  · ChatArea 支持 computer-app 卡；agent-pending 标为「电脑操作应用授权」仅本机确认
+  · 授权中心「桌面操作」面板展示已长期授权的应用并可逐个撤销（status.apps / apps.revoke）
+  · 默认关闭，保持元枢原有“会话级全桌面授权”行为；子智能体沿用同一 sessionId/本机应用表
+- 审批超时（Phase 2）：新增 approvalTimeoutMs（记忆/运行时/电脑操作.json 或 env YUANSHU_CUA_APPROVAL_TIMEOUT_MS），clamp 5000–600000ms，默认仍 120000ms；授权卡/应用卡/单步确认统一使用
+- cua_run_code 结果新增「── 操作步骤 ──」：每个 cua.* 调用编号记录 action+参数摘要（输入正文只显示字数）；最多 200 条
+- 测试：新增 computer-use-relative-click 4 条、computer-use-app-approval 2 条；原有 computer-use/grant/risk/drive 等回归通过
+- 尚未包含：窗口高亮边框/虚拟指针动画（需要原生顶层覆盖层窗口）与交互式操作行组件；本轮操作步骤以文本行提供
+
+
 ## [3.12.0] - 2026-12-25
 
 ### 移植 DSH 自动电脑操作 Phase 1：cua_run_code 持久 REPL

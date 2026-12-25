@@ -8,6 +8,8 @@
 // PowerShell 侧会再按同一套名字转换成虚拟键码（双重校验）。
 
 export const COORDINATE_ACTIONS = new Set(['click', 'move', 'drag', 'type', 'key']);
+export const RELATIVE_MAX = 999;
+const CLICK_BUTTONS = new Set(['left', 'right', 'middle']);
 const MODIFIERS = { ctrl: 'ctrl', control: 'ctrl', alt: 'alt', shift: 'shift' };
 const KEY_ALIASES = {
   return: 'enter', escape: 'esc', del: 'delete', ins: 'insert',
@@ -62,6 +64,12 @@ export function validateCoordinateAction(args = {}, bounds = null) {
     throw new Error('截图观察已失效或缺少窗口区域，请重新 observe mode:"screen"');
   }
   const integer = v => typeof v === 'number' && Number.isInteger(v);
+  const relative = args?.relative === true;
+  const rel = (v, size, label) => {
+    if (!relative) return v;
+    if (!integer(v) || v < 0 || v > RELATIVE_MAX) throw new Error(`${label}相对坐标必须是 0–${RELATIVE_MAX} 的整数，收到 ${JSON.stringify(v)}；relative:true 时不要给像素坐标`);
+    return Math.min(size - 1, Math.max(0, Math.floor(v / 1000 * size)));
+  };
   const checkPoint = (x, y, label) => {
     if (!integer(x) || !integer(y) || x < 0 || y < 0 || x >= width || y >= height) {
       throw new Error(`${label}坐标必须是授权窗口截图内的整数（0≤x<${width}，0≤y<${height}），收到 x=${JSON.stringify(x)} y=${JSON.stringify(y)}；坐标以截图左上角为原点`);
@@ -72,19 +80,27 @@ export function validateCoordinateAction(args = {}, bounds = null) {
       if (args.elementId !== undefined && (args.x !== undefined || args.y !== undefined)) {
         throw new Error('click 只能二选一：elementId（tree 模式）或 x/y（screen 坐标模式），不要同时给');
       }
-      checkPoint(args.x, args.y, '点击');
-      return { action: 'click', x: args.x, y: args.y };
+      const button = args.button === undefined ? 'left' : String(args.button);
+      if (!CLICK_BUTTONS.has(button)) throw new Error('click 的 button 只能是 left / right / middle');
+      if (args.double !== undefined && typeof args.double !== 'boolean') throw new Error('click 的 double 必须是布尔值');
+      if (args.holdMs !== undefined && (!integer(args.holdMs) || args.holdMs < 0 || args.holdMs > 5000)) throw new Error('click 的 holdMs 必须是 0–5000 的整数（毫秒）');
+      const x = rel(args.x, width, '点击 x '), y = rel(args.y, height, '点击 y ');
+      checkPoint(x, y, '点击');
+      return { action: 'click', x, y, ...(button !== 'left' ? { button } : {}), ...(args.double === true ? { double: true } : {}), ...(args.holdMs > 0 ? { holdMs: args.holdMs } : {}), ...(relative ? { relative: true } : {}) };
     }
     case 'move': {
-      checkPoint(args.x, args.y, '移动');
-      return { action: 'move', x: args.x, y: args.y };
+      const x = rel(args.x, width, '移动 x '), y = rel(args.y, height, '移动 y ');
+      checkPoint(x, y, '移动');
+      return { action: 'move', x, y, ...(relative ? { relative: true } : {}) };
     }
     case 'drag': {
-      const x1 = args.x1 !== undefined ? args.x1 : args.x;
-      const y1 = args.y1 !== undefined ? args.y1 : args.y;
+      const x1raw = args.x1 !== undefined ? args.x1 : args.x;
+      const y1raw = args.y1 !== undefined ? args.y1 : args.y;
+      const x1 = rel(x1raw, width, '拖动起点 x '), y1 = rel(y1raw, height, '拖动起点 y ');
+      const x2 = rel(args.x2, width, '拖动终点 x '), y2 = rel(args.y2, height, '拖动终点 y ');
       checkPoint(x1, y1, '拖动起点');
-      checkPoint(args.x2, args.y2, '拖动终点');
-      return { action: 'drag', x1, y1, x2: args.x2, y2: args.y2 };
+      checkPoint(x2, y2, '拖动终点');
+      return { action: 'drag', x1, y1, x2, y2, ...(relative ? { relative: true } : {}) };
     }
     case 'type': {
       if (typeof args.text !== 'string' || args.text.length === 0) throw new Error('坐标输入需要 text（1~2000 字）');
@@ -102,7 +118,13 @@ export function validateCoordinateAction(args = {}, bounds = null) {
 /** 写日志用：绝不记录输入正文（可能含密码/隐私），只记长度。 */
 export function auditFields(normalized = {}) {
   switch (normalized.action) {
-    case 'click':
+    case 'click': return {
+      ...(normalized.relative ? { relative: true } : {}),
+      x: normalized.x, y: normalized.y,
+      ...(normalized.button && normalized.button !== 'left' ? { button: normalized.button } : {}),
+      ...(normalized.double ? { double: true } : {}),
+      ...(normalized.holdMs > 0 ? { holdMs: normalized.holdMs } : {}),
+    };
     case 'move': return { x: normalized.x, y: normalized.y };
     case 'drag': return { x1: normalized.x1, y1: normalized.y1, x2: normalized.x2, y2: normalized.y2 };
     case 'type': return { textLength: normalized.text.length };
@@ -114,7 +136,11 @@ export function auditFields(normalized = {}) {
 /** 确认卡片上给伙伴看的动作描述（输入文字会完整展示，便于判断后果）。 */
 export function describeCoordinate(normalized = {}) {
   switch (normalized.action) {
-    case 'click': return `点击：(${normalized.x}, ${normalized.y})`;
+    case 'click': {
+      const label = normalized.double ? '双击' : normalized.button === 'right' ? '右键点击' : normalized.button === 'middle' ? '中键点击' : '点击';
+      const hold = normalized.holdMs > 0 ? `，按住 ${normalized.holdMs}ms` : '';
+      return `${label}：(${normalized.x}, ${normalized.y})${hold}${normalized.relative ? '（相对坐标 0–999，已换算到截图像素）' : ''}`;
+    }
     case 'move': return `移动鼠标到：(${normalized.x}, ${normalized.y})`;
     case 'drag': return `拖动：(${normalized.x1}, ${normalized.y1}) → (${normalized.x2}, ${normalized.y2})`;
     case 'type': return `在已聚焦位置输入文字（${normalized.text.length} 字）：\n${normalized.text}`;

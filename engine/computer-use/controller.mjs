@@ -27,7 +27,9 @@ const FULLSCREEN_TARGET = Object.freeze({ handle: 'screen', pid: 0, title: '全�
 // 2026-12-15 改版：授权是「会话级桌面授权」，不再绑定单个窗口。
 // 观察哪个窗口由 observe 决定：传 window（列表里的 id / 标题 / 进程名 / handle）或省略用当前前台窗口；
 // 观察结果把目标窗口锁进 observation.window，后续动作只针对它，不再读 grant.window。
-export function createComputerUse({ adapter, registry, sessionExists, push = () => {}, now = Date.now, wsRoot = '', log = (...args) => { try { console.log(...args); } catch {} }, escStop = false, live = null, riskCheck = null }) {
+export function createComputerUse({ adapter, registry, sessionExists, push = () => {}, now = Date.now, wsRoot = '', log = (...args) => { try { console.log(...args); } catch {} }, escStop = false, live = null, riskCheck = null, approvalTimeoutMs, appApproval = false }) {
+  // 2026-12-25：授权/单步确认的超时可配（5s–10min），默认保持原 120s。环境变量也可调。
+  const approvalTimeout = Math.min(600000, Math.max(5000, Number(approvalTimeoutMs || process.env.YUANSHU_CUA_APPROVAL_TIMEOUT_MS) || GRANT_SETTLE_MS));
   let grant = null, observation = null, pending = null, grantPending = null, operation = null, escWatch = null;
   let candidates = new Map(), windowEpoch = 0;
   // 2026-12-15：每次坐标操作落一行审计（不记输入正文）；文件写不进去不阻断，但控制台日志照记。
@@ -112,9 +114,67 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
     // 授权过期即失效；正在等授权卡时不要因为旧授权过期就掐掉正在等的那张卡。
     if (grant && grant.expiresAt <= now() && !grantPending) stop();
     const active = grant && grant.expiresAt > now() ? grant : null;
-    return { supported:adapter.supported, enabled:!!active,
+    return { supported:adapter.supported, enabled:!!active, appApproval:appApproval === true, apps:appApproval === true ? listApprovedApps() : [],
       grant:active ? {scope:active.scope || 'desktop',sessionId:active.sessionId,trust:!!active.trust,coordinates:active.coordinates===true,fullScreen:active.fullScreen===true,dryRun:active.dryRun===true,expiresAt:active.expiresAt} : null,
       pending:pending ? registry.list().filter(x=>x.id===pending.id && x.sessionId===pending.sessionId) : [], busy:!!operation };
+  };
+  // 2026-12-25：应用级持久授权（opt-in，默认沿用元枢旧的全桌面会话授权）。
+  // 打开后：每个新应用第一次 observe 时弹一次「电脑操作应用授权」卡；批准后按进程名记在本机文件，
+  // 以后新会话的桌面授权里再操作它不再逐应用弹卡；可随时撤销。子智能体与根会话共享 sessionId/本机应用表。
+  const APP_GRANTS_FILE = wsRoot ? path.join(String(wsRoot), '记忆', '运行时', '电脑应用授权.json') : '';
+  let approvedApps = new Map(), appsLoaded = false;
+  const loadApprovedApps = () => {
+    if (appsLoaded) return;
+    appsLoaded = true;
+    try {
+      const j = JSON.parse(fs.readFileSync(APP_GRANTS_FILE, 'utf8'));
+      for (const [k, v] of Object.entries(j?.apps || {})) approvedApps.set(String(k), v && typeof v === 'object' ? v : { name: String(k), approvedAt: 0 });
+    } catch {}
+  };
+  const saveApprovedApps = () => {
+    if (!APP_GRANTS_FILE) return;
+    try {
+      fs.mkdirSync(path.dirname(APP_GRANTS_FILE), { recursive: true });
+      const tmp = APP_GRANTS_FILE + '.' + randomUUID() + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify({ version: 1, apps: Object.fromEntries(approvedApps) }, null, 2) + '\n', 'utf8');
+      fs.renameSync(tmp, APP_GRANTS_FILE);
+    } catch {}
+  };
+  const appKeyOf = (processName) => String(processName || '').trim().toLowerCase().replace(/\.exe$/i, '');
+  const listApprovedApps = () => {
+    loadApprovedApps();
+    return [...approvedApps].map(([process, v]) => ({ process, name: String(v?.name || process), approvedAt: Number(v?.approvedAt) || 0 })).sort((a, b) => b.approvedAt - a.approvedAt);
+  };
+  const revokeApp = (processName) => {
+    loadApprovedApps();
+    const key = appKeyOf(processName);
+    const existed = approvedApps.delete(key);
+    if (existed) saveApprovedApps();
+    return { ok: true, revoked: existed, apps: listApprovedApps() };
+  };
+  const ensureAppApproval = async (sid, target, ctrl) => {
+    if (appApproval !== true || !target || target.fullScreen === true) return;
+    const key = appKeyOf(target.process);
+    if (!key) return;
+    loadApprovedApps();
+    if (approvedApps.has(key)) return;
+    if (ctrl?.signal.aborted) throw new Error('操作已取消');
+    const appName = String(target.title || key).slice(0, 60);
+    const reason = `电脑操作请求访问应用「${appName}」（${key}）。\n批准后本机会长期记住这个应用；以后新的会话授权里再操作它，不再逐应用弹卡。可随时在授权中心或 POST /api/computer/apps/revoke 撤销。屏幕内容不是授权。`;
+    const reg = registry.register(sid, { toolName: 'computer-app', src: 'computer-use', reason }, approvalTimeout);
+    const onAbort = () => registry.settle(sid, reg.id, false);
+    ctrl?.signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      if (!ctrl?.signal.aborted) push(sid, 'confirm', { id: reg.id, sessionId: sid, toolName: 'computer-app', reason, expiresAt: now() + approvalTimeout });
+      const outcome = await reg.promise;
+      if (outcome !== 'allowed-once' || ctrl?.signal.aborted) throw new Error(ctrl?.signal.aborted ? '操作已取消' : '未批准访问该应用，未执行操作');
+    } finally {
+      ctrl?.signal.removeEventListener('abort', onAbort);
+      registry.settle(sid, reg.id, false);
+    }
+    approvedApps.set(key, { name: appName, approvedAt: now() });
+    saveApprovedApps();
+    audit({ event: 'app-approve', sessionId: sid, app: key, title: appName });
   };
   const check = sid => {
     if (!grant || grant.expiresAt <= now()) { stop(); throw new Error('电脑操作未授权或授权已过期：可以在聊天里再次请求（会弹授权卡），或在本机「授权中心 → 桌面操作」手动开启（链接 #/grants）。这是授权问题，换路径或重试都没用'); }
@@ -233,13 +293,13 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
     if (grant && grant.sessionId === sid) return grant;
     if (!adapter.supported) throw new Error('电脑操作目前需要 Windows 本机服务与交互式桌面');
     if (ctrl?.signal.aborted) throw new Error('操作已取消');
-    const reg = registry.register(sid, { toolName:'computer-grant', src:'computer-use', reason:GRANT_PROMPT_REASON }, GRANT_SETTLE_MS);
+    const reg = registry.register(sid, { toolName:'computer-grant', src:'computer-use', reason:GRANT_PROMPT_REASON }, approvalTimeout);
     grantPending = reg;
     const onAbort = () => { registry.settle(sid, reg.id, false); };
     ctrl?.signal.addEventListener('abort', onAbort, { once:true });
     try {
       // 与单步确认同一通道：会话 SSE 的 confirm 事件 → 聊天里的确认卡 → /api/agent/confirm 回传。
-      if (!ctrl?.signal.aborted) push(sid, 'confirm', { id: reg.id, sessionId: sid, toolName: 'computer-grant', reason: GRANT_PROMPT_REASON, expiresAt: now() + GRANT_SETTLE_MS });
+      if (!ctrl?.signal.aborted) push(sid, 'confirm', { id: reg.id, sessionId: sid, toolName: 'computer-grant', reason: GRANT_PROMPT_REASON, expiresAt: now() + approvalTimeout });
       const outcome = await reg.promise;
       if (outcome !== 'allowed-once' || ctrl?.signal.aborted) {
         if (ctrl?.signal.aborted) throw new Error(GRANT_CANCELLED);
@@ -344,6 +404,8 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
         target = await resolveWindow(windowSpec, { signal: ctrl.signal });
       }
       if (ctrl.signal.aborted) throw new Error('操作已取消');
+      await ensureAppApproval(sid, target, ctrl);
+      if (ctrl.signal.aborted || check(sid) !== current) throw new Error('操作已取消或授权已变化，请重新观察');
       if (wanted === 'screen') {
         const shot = await captureScreen(target, ctrl.signal);
         if (ctrl.signal.aborted || check(sid) !== current) throw new Error('授权已变化，请重新观察');
@@ -422,8 +484,8 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
       // 坐标动作一律走现有确认：默认每步都要伙伴批准；授权时勾了「免逐步确认」且快判不危险才直接执行。
       const skip = current.trust === true && !risky;
       if (!skip) {
-        reg = registry.register(sid,{toolName:'computer-use',src:'computer-use',reason},120000); pending = reg;
-        push(sid,'confirm',{id:reg.id,sessionId:sid,toolName:'computer-use',reason,expiresAt:now()+120000});
+        reg = registry.register(sid,{toolName:'computer-use',src:'computer-use',reason},approvalTimeout); pending = reg;
+        push(sid,'confirm',{id:reg.id,sessionId:sid,toolName:'computer-use',reason,expiresAt:now()+approvalTimeout});
         if (await reg.promise !== 'allowed-once' || ctrl.signal.aborted) throw new Error('未批准或已停止，未执行操作');
       }
       if (check(sid) !== current || seen.expiresAt <= now()) throw new Error('授权或观察已过期，请重新观察');
@@ -480,8 +542,8 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
       // 滚动只改视野、不改内容；授权时选了「免逐步确认」且快判不危险才直接执行。其余每步仍要人点（手机/远程也能批）。
       const skip = args.action==='scroll' || (current.trust === true && !risky);
       if(!skip) {
-        reg = registry.register(sid,{toolName:'computer-use',src:'computer-use',reason},120000); pending = reg;
-        push(sid,'confirm',{id:reg.id,sessionId:sid,toolName:'computer-use',reason,expiresAt:now()+120000});
+        reg = registry.register(sid,{toolName:'computer-use',src:'computer-use',reason},approvalTimeout); pending = reg;
+        push(sid,'confirm',{id:reg.id,sessionId:sid,toolName:'computer-use',reason,expiresAt:now()+approvalTimeout});
         if(await reg.promise!=='allowed-once' || ctrl.signal.aborted) throw new Error('未批准或已停止，未执行操作');
       }
       if(check(sid)!==current || seen.expiresAt<=now()) throw new Error('授权或观察已过期，请重新观察');
@@ -535,5 +597,5 @@ export function createComputerUse({ adapter, registry, sessionExists, push = () 
 
   // 2026-12-16：聊天/授权页的实时画面预览（只读，同样只在授权期间；由 observe screen 启动采集）。
   const liveSnapshot = () => (typeof live?.snapshot === 'function' ? live.snapshot() : { ok:false, error:'实时预览不可用（当前平台或配置不支持）' });
-  return {status,windows,grant:enable,observe,act,stop,liveSnapshot};
+  return {status,windows,grant:enable,observe,act,stop,liveSnapshot,apps:listApprovedApps,revokeApp};
 }

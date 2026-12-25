@@ -52,6 +52,10 @@ namespace YuanshuDesk {
     const uint KEYEVENTF_UNICODE = 0x0004;
     const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
     const uint MOUSEEVENTF_LEFTUP = 0x0004;
+    const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
+    const uint MOUSEEVENTF_RIGHTUP = 0x0010;
+    const uint MOUSEEVENTF_MIDDLEDOWN = 0x0020;
+    const uint MOUSEEVENTF_MIDDLEUP = 0x0040;
     static INPUT KeyInput(ushort vk, ushort scan, uint flags) {
       INPUT i = new INPUT(); i.type = 1; i.u.ki.wVk = vk; i.u.ki.wScan = scan; i.u.ki.dwFlags = flags; return i;
     }
@@ -91,11 +95,21 @@ namespace YuanshuDesk {
       Thread.Sleep(30);
     }
     public static void ClickAt(int x, int y) {
+      ClickAtEx(x, y, "left", 1, 0);
+    }
+    public static void ClickAtEx(int x, int y, string button, int count, int holdMs) {
       if (!Native.SetCursorPos(x, y)) throw new InvalidOperationException("SetCursorPos failed");
       Thread.Sleep(40);
-      Native.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
-      Thread.Sleep(40);
-      Native.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
+      string b = (button ?? "left").ToLowerInvariant();
+      uint down = b == "right" ? MOUSEEVENTF_RIGHTDOWN : b == "middle" ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_LEFTDOWN;
+      uint up = b == "right" ? MOUSEEVENTF_RIGHTUP : b == "middle" ? MOUSEEVENTF_MIDDLEUP : MOUSEEVENTF_LEFTUP;
+      int times = count == 2 ? 2 : 1;
+      for (int i = 0; i < times; i++) {
+        Native.mouse_event(down, 0, 0, 0, UIntPtr.Zero);
+        Thread.Sleep(holdMs > 0 ? Math.Min(holdMs, 5000) : 40);
+        Native.mouse_event(up, 0, 0, 0, UIntPtr.Zero);
+        if (i + 1 < times) Thread.Sleep(120);
+      }
       Thread.Sleep(80);
     }
     public static void DragTo(int x1, int y1, int x2, int y2) {
@@ -410,7 +424,10 @@ namespace YuanshuDesk {
         $y = Get-IntInRange $request.y 'y' $bh
         $sx = $bx + $x; $sy = $by + $y
         Assert-PointSafe $sx $sy
-        [YuanshuDesk.Injector]::ClickAt($sx, $sy)
+        $btn = if ($request.button) { ([string]$request.button).ToLowerInvariant() } else { 'left' }
+        $clicks = if ($request.double -eq $true) { 2 } else { 1 }
+        $hold = if ($null -ne $request.holdMs) { [int]$request.holdMs } else { 0 }
+        [YuanshuDesk.Injector]::ClickAtEx($sx, $sy, $btn, $clicks, $hold)
         @{ ok = $true; action = 'click'; x = $x; y = $y; fullScreen = $true; message = 'Click dispatched. Observe again to verify; do not blindly repeat.' } | ConvertTo-Json -Compress
       }
       'move' {
@@ -464,7 +481,10 @@ namespace YuanshuDesk {
         $y = Get-IntInRange $request.y 'y' ([int]$bounds.height)
         $sx = [int]$bounds.x + $x; $sy = [int]$bounds.y + $y
         Assert-PointOwned $hwnd $watchedPid $sx $sy $bounds
-        [YuanshuDesk.Injector]::ClickAt($sx, $sy)
+        $btn = if ($request.button) { ([string]$request.button).ToLowerInvariant() } else { 'left' }
+        $clicks = if ($request.double -eq $true) { 2 } else { 1 }
+        $hold = if ($null -ne $request.holdMs) { [int]$request.holdMs } else { 0 }
+        [YuanshuDesk.Injector]::ClickAtEx($sx, $sy, $btn, $clicks, $hold)
         @{ ok = $true; action = 'click'; x = $x; y = $y; message = 'Click dispatched. Observe again to verify; do not blindly repeat.' } | ConvertTo-Json -Compress
       }
       'move' {

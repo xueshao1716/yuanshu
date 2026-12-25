@@ -12,6 +12,9 @@ export function createComputerRoutes({service,json,readBody}) {
   };
   return [
     ['GET','/api/computer/status',handle(()=>service.status(),false)],
+    // 2026-12-25：应用级持久授权列表（opt-in 后生效）；撤销只允许本机操作。
+    ['GET','/api/computer/apps',handle(()=>({apps:typeof service.apps==='function'?service.apps():[]}),false)],
+    ['POST','/api/computer/apps/revoke',handle(async req=>{const body=await readBody(req,0.01);if(typeof service.revokeApp!=='function')return {ok:true,revoked:false,apps:[]};return service.revokeApp(body?.process||body?.name||'');})],
     ['GET','/api/computer/windows',handle(async()=>({windows:await service.windows()}))],
     // 2026-12-16：授权期间的实时画面预览（JPEG data URL，由 observe screen 触发的后台采集提供）。
     ['GET','/api/computer/live',handle(async()=>(typeof service.liveSnapshot === 'function' ? service.liveSnapshot() : {ok:false,error:'实时预览不可用'}))],
