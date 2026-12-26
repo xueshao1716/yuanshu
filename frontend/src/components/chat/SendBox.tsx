@@ -14,6 +14,8 @@ import { audioFocus } from '../../realtime/focus.mjs'
 import { useCallActive } from '../../realtime/use-call-active'
 import { composerToken, removeComposerToken, type ComposerToken } from '../../lib/composer-token.mjs'
 import { useComposerMenuHeight } from '../../hooks/useComposerMenuHeight'
+import { snapshotFile } from '../../lib/supplement-file'
+import type { Attachment } from '../../lib/supplement-outbox'
 
 const SLASH_COMMANDS = [
   { cmd: '/new', desc: '新建会话' },
@@ -23,7 +25,7 @@ const SLASH_COMMANDS = [
   { cmd: '/help', desc: '显示所有命令' },
 ]
 
-export interface FileAttachment { path: string; content: string }
+export type FileAttachment = Attachment
 
 export interface ExecutionBudget {
   rounds: number
@@ -40,8 +42,11 @@ interface Props {
   executionBudget?: ExecutionBudget
   onStop: () => void
   onSend: (text: string, files: FileAttachment[], onSaved: () => void) => void
-  /** 任务进行中时发送 = 中途插话；返回是否送达（失败保留输入）。 */
-  onSteer?: (text: string) => Promise<boolean>
+  /** 成功只表示原件已写入本机，不代表服务端收到。 */
+  onSteer?: (text: string, files: FileAttachment[], target?: string) => Promise<boolean>
+  scope?: string
+  target?: string
+  insertSupplement?: React.MutableRefObject<((text:string)=>void) | null>
   onCommand?: (cmd: string) => void
   onVoice?: (dataB64: string, format: string) => void
   voiceBusy?: boolean
@@ -59,13 +64,28 @@ interface Props {
   onUploaded?: (r: { attachedTo?: string | null; guessedSession?: boolean }) => void
 }
 
-export default function SendBox({ drafts, streaming, executionBudget, onStop, onSend, onSteer, onCommand, onVoice, voiceBusy, onOpenCall, onVoiceTextReady, sessionId, ensureSession, onUploaded }: Props) {
+export default function SendBox({ scope, target, insertSupplement, drafts, streaming, executionBudget, onStop, onSend, onSteer, onCommand, onVoice, voiceBusy, onOpenCall, onVoiceTextReady, sessionId, ensureSession, onUploaded }: Props) {
   const callActive = useCallActive()
   const taRef = useRef<HTMLTextAreaElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const draftKey = sessionId || ''
-  const [value, setValue] = useState(() => drafts?.get(draftKey) || '')
+  const draftKey = (scope || '') + ':' + (sessionId || '')
+  const [value, updateValue] = useState(() => drafts?.get(draftKey) || '')
+  const revision = useRef(0)
+  const saving = useRef(false)
+  const filesFor = useRef(new WeakMap<FileAttachment,string>())
+  const [notice,setNotice] = useState('')
+  const setValue = (next:React.SetStateAction<string>) => { revision.current++; updateValue(next) }
+  useEffect(()=>{
+    if (!insertSupplement) return
+    insertSupplement.current = text => {
+      if (streaming || value.trim() || files.length) { setNotice('请在任务结束后，用空白输入框接收草稿。'); return }
+      setNotice('')
+      setValue(text)
+      taRef.current?.focus()
+    }
+    return ()=>{insertSupplement.current=null}
+  })
   useEffect(() => {
     if (value) drafts?.set(draftKey, value)
     else drafts?.delete(draftKey)
@@ -206,15 +226,16 @@ export default function SendBox({ drafts, streaming, executionBudget, onStop, on
   }
   const pickAt = async (r: { path: string }) => {
     if (readingRef.current) return
-    const token = tokenRef.current, draft = taRef.current?.value
+    const token = tokenRef.current, draft = taRef.current?.value, initial = revision.current
     readingRef.current = true; setAtReading(true); setAtError('')
     try {
       if (!files.some(f => f.path === r.path)) {
-        const d = await WsApi.read(r.path)
-        setFiles(prev => prev.some(f => f.path === r.path) ? prev : [...prev, { path: r.path, content: d.content || '' }])
+        const file = canSteer ? await snapshotFile(r.path) : {path:r.path,content:(await WsApi.read(r.path)).content || ''}
+        if (canSteer && target) filesFor.current.set(file,target)
+        setFiles(prev => prev.some(f => f.path === r.path) ? prev : [...prev,file])
       }
       // Do not erase text that the user edited while the file was loading.
-      if (taRef.current?.value === draft) {
+      if (taRef.current?.value === draft && initial === revision.current) {
         setValue(v => removeComposerToken(v, token)); setAtQuery(null); tokenRef.current = null
         requestAnimationFrame(() => { taRef.current?.focus(); taRef.current?.setSelectionRange(token?.start || 0, token?.start || 0) })
       }
@@ -255,15 +276,31 @@ export default function SendBox({ drafts, streaming, executionBudget, onStop, on
       setTimeout(() => document.documentElement.classList.remove('nav-tap-guard'), 400)
     } catch {}
     const v = value.trim()
+    if (readingRef.current || uploading) { setNotice('附件正在读取，请等读取完成后再发送。'); return }
+    if (saving.current) { setNotice('上一条正在本机保存，请稍后再发。'); return }
+    if (files.some(f=>filesFor.current.get(f) !== (canSteer ? target : undefined))) {
+      setNotice('任务已变化，请移除旧附件并重新选择。')
+      return
+    }
+    setNotice('')
     if (canSteer) {
-      if (!v || files.length || v.startsWith('/')) return
-      void onSteer!(v).then(ok => { if (ok) { setValue(''); dismissKeyboardOnTouch() } })
+      if (!v && !files.length) return
+      if (v.startsWith('/')) { setNotice('补充要求不能使用斜杠命令。'); return }
+      const submitted = revision.current
+      saving.current = true
+      void onSteer!(v,files,target).then(ok => {
+        if (!ok) return
+        if (revision.current === submitted) { setValue(''); dismissKeyboardOnTouch() }
+        setFiles(prev=>prev.filter(f=>!files.includes(f)))
+      }).catch(()=>setNotice('未能保存补充，请稍后重试。')).finally(()=>{saving.current=false})
       return
     }
     if (!v || streaming || readingRef.current) return
+    const submitted = revision.current
     onSend(v, files, () => {
-      setValue(prev => prev === value ? '' : prev)
       setFiles(prev => prev.filter(f => !files.includes(f)))
+      if (submitted !== revision.current) return
+      setValue(prev => prev === value ? '' : prev)
       setSlashQuery(null); setAtQuery(null)
       if (drafts?.get(draftKey) === value) drafts.delete(draftKey)
     })
@@ -273,7 +310,14 @@ export default function SendBox({ drafts, streaming, executionBudget, onStop, on
   const onUploadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0]; if (!f) return
     setUploading(true)
+    setNotice('')
     try {
+      if (canSteer) {
+        const file = await snapshotFile(f.name,f)
+        if (target) filesFor.current.set(file,target)
+        setFiles(prev=>[...prev,file])
+        return
+      }
       const buf = await f.arrayBuffer()
       let bin = ''; const bytes = new Uint8Array(buf)
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
@@ -287,11 +331,13 @@ export default function SendBox({ drafts, streaming, executionBudget, onStop, on
         // 服务端刚往这个会话追加了一条带 file 的消息 → 让外层立刻刷新，卡片才会出现在对话里
         try { onUploaded?.({ attachedTo: d.attachedTo ?? d.sessionId ?? null, guessedSession: !!d.guessedSession }) } catch {}
       }
-    } catch {} finally { setUploading(false); if (fileInputRef.current) fileInputRef.current.value = '' }
+    } catch (e:any) { setNotice(canSteer ? e.message : '文件上传或读取失败，请重新选择。') }
+    finally { setUploading(false); if (fileInputRef.current) fileInputRef.current.value = '' }
   }
 
   return (
     <div ref={rootRef} className="relative">
+      {(notice || uploading) && <p className="text-xs text-pi-dim" role="status">{uploading ? '正在读取附件…' : notice}</p>}
       {/* 麦克风错误提示*/}
       {requestingMic && <div role="status" className="text-xs text-pi-dim2">请在浏览器或系统弹窗中允许麦克风。<button type="button" className="touch-hit underline" onClick={() => stopRec(true)}>取消申请</button></div>}
       {convertingVoice && <div role="status" className="text-xs text-pi-dim2">正在处理录音…</div>}
@@ -331,10 +377,10 @@ export default function SendBox({ drafts, streaming, executionBudget, onStop, on
       {/* 已引用文件 chips */}
       {files.length > 0 && (
         <div className="flex flex-wrap gap-1.5 px-1 pb-1.5">
-          {files.map(f => (
-            <span key={f.path} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-pi-pill bg-pi-accent/12 border border-pi-accent/25 text-[11px] text-pi-text">
+          {files.map((f,index) => (
+            <span key={f.path+index} className="inline-flex max-w-full break-all items-center gap-1 px-2 py-0.5 rounded-pi-pill bg-pi-accent/12 border border-pi-accent/25 text-[11px] text-pi-text">
               <FileText className="w-3 h-3 flex-shrink-0" /> {f.path.split('/').pop() || f.path}
-              <button className="text-pi-dim2 hover:text-pi-red ml-0.5" onClick={() => setFiles(prev => prev.filter(x => x.path !== f.path))}>✕</button>
+              <button aria-label={'移除附件 '+f.path} className="touch-hit text-pi-dim2 hover:text-pi-red ml-0.5" onClick={() => setFiles(prev => prev.filter(x => x !== f))}>✕</button>
             </span>
           ))}
         </div>
@@ -407,7 +453,7 @@ export default function SendBox({ drafts, streaming, executionBudget, onStop, on
           )}
 
           {/* 附件 */}
-          <button className="btn-tool-sm touch-hit" title="附加文件" aria-label="附加文件" onClick={() => fileInputRef.current?.click()} disabled={streaming || uploading}>
+          <button className="btn-tool-sm touch-hit" title="附加文件" aria-label="附加文件" onClick={() => fileInputRef.current?.click()} disabled={(streaming && !canSteer) || uploading}>
             {uploading ? <span className="w-4 h-4 rounded-full border-[1.5px] border-pi-accent border-t-transparent animate-spin inline-block" /> : <Paperclip className="w-4 h-4" strokeWidth={1.8} />}
           </button>
 
@@ -418,7 +464,7 @@ export default function SendBox({ drafts, streaming, executionBudget, onStop, on
           <div className="composer-submit">
           {streaming ? (
             <>
-            {canSteer && value.trim() && (
+            {canSteer && (value.trim() || files.length > 0) && (
               <button onMouseDown={e => e.preventDefault()}
                 onPointerDown={sendOnPointerDown} onClick={sendOnClick} title="插话 (Enter)" aria-label="发送插话"
                 className="press btn-send h-7 w-7 rounded-full text-white flex items-center justify-center touch-hit">

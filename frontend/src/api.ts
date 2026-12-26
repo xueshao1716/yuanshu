@@ -220,6 +220,7 @@ function directBase(path: string): string {
   try { return (directBridge()?.directBase?.() || '').replace(/\/+$/, '') } catch { return '' }
 }
 async function fetchViaDirect(path: string, init: RequestInit): Promise<Response> {
+  const originalBase = getApiBase()
   const direct = directBase(path)
   if (!direct) return fetch(apiUrl(path), init)
   try {
@@ -229,6 +230,9 @@ async function fetchViaDirect(path: string, init: RequestInit): Promise<Response
     try { directBridge()?.directFailed?.() } catch {}
     // A lost acknowledgement does not mean the server failed to start this job.
     if (init.method === 'POST' && path === '/api/runs') throw e
+    if (init.method === 'POST' && path === '/api/runs/supplement') throw e
+    if (path.startsWith('/api/runs/') && (originalBase !== getApiBase() ||
+        new Headers(init.headers).get('Authorization') !== 'Bearer ' + getToken())) throw e
     if (init.method === 'POST' && (path === '/api/image' || path === '/api/theme-packs')) {
       throw new Error('直连中断，请先检查资产库或主题库，确认结果后再操作')
     }
@@ -394,6 +398,8 @@ export interface RunStateView {
 }
 
 export const RunsApi = {
+  supplement: (body: object) => api<unknown>('/api/runs/supplement', { method: 'POST', body }),
+  supplementReceipt: (body: object) => api<unknown>('/api/runs/supplement/receipt', { method: 'POST', body, timeoutMs: 12000 }),
   receipt: (body: object) => api<unknown>('/api/runs/receipt', {
     method: 'POST', body: { ...body, stream: true }, timeoutMs: 12_000,
   }),

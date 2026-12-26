@@ -13,6 +13,7 @@ const bundle = await build({
       if (id === '\0' + entry) return [
         "export * from '/src/lib/message-outbox.ts'",
         "export * from '/src/lib/message-storage.ts'",
+        "export * from '/src/lib/supplement-outbox.ts'",
         "export { RunsApi, setApiBase, setToken } from '/src/api.ts'",
       ].join('\n')
     },
@@ -30,6 +31,15 @@ try {
     const url = new URL(req.url())
     if (req.method() !== 'POST' || !url.pathname.includes('/api/runs')) return route.abort()
     calls.push({ url: url.pathname, host:url.host, body:req.postDataJSON() })
+    if (url.pathname.endsWith('/supplement')) {
+      const {id, sequence} = req.postDataJSON()
+      if (sequence === 1) return route.abort()
+      return route.fulfill({json:{id,state:'received'}})
+    }
+    if (url.pathname.endsWith('/supplement/receipt')) {
+      const {id} = req.postDataJSON()
+      return route.fulfill({json:{id,state:'applied'}})
+    }
     if (calls.length < 3) return route.abort()
     return route.fulfill({ json:{runId:'r',sessionId:'s',status:'completed',lastSeq:0} })
   })
@@ -70,4 +80,31 @@ try {
   assert.equal(calls[0].body.files[0].content,'原件')
   assert.equal(calls[0].body.stream,true)
   console.log('PASS: IndexedDB concurrent send, direct failure, reload, scoped receipt, original attachment, cleanup')
+  const start = calls.length
+  await page.evaluate(async origin => {
+    const {queueSupplement, drainSupplements, RunsApi} = delivery
+    for (const message of ['一','二','三']) await queueSupplement({
+      scope:'profile', sessionId:'s', origin, attempt:0, message, files:[{path:'a.txt',content:message}],
+    })
+    await drainSupplements('profile','s',()=>'other', RunsApi)
+  },calls[0].body)
+  assert.equal(calls.length,start)
+  const drain = tab => tab.evaluate(async () => {
+    await delivery.drainSupplements('profile','s',()=>'profile',delivery.RunsApi)
+    return (await delivery.listSupplements('profile','s')).map(r=>r.state)
+  })
+  assert.deepEqual(await drain(page),['pending','queued','queued'])
+  assert.deepEqual(calls.slice(start).map(c=>c.url),['/direct/api/runs/receipt','/direct/api/runs/supplement'])
+  assert.deepEqual(calls[start].body,calls[0].body)
+  await page.reload()
+  await prepare()
+  const other = await context.newPage()
+  await other.goto('https://chat.test/')
+  await other.addScriptTag({content:script})
+  await Promise.all([drain(page),drain(other)])
+  assert.deepEqual(await drain(page),['applied','applied','applied'])
+  const deliveries = calls.slice(start).filter(c=>c.url.endsWith('/supplement')).map(c=>c.body)
+  assert.deepEqual(deliveries.map(c=>[c.sequence,c.runId,c.message,c.files[0].content]),[[1,'r','一','一'],[2,'r','二','二'],[3,'r','三','三']])
+  assert.equal(new Set(deliveries.map(c=>c.id)).size,3)
+  console.log('PASS: supplements bound by creation receipt, ordered across reload and tabs, no automatic resend')
 } finally { await browser.close() }

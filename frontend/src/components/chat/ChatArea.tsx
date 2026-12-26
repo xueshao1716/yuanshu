@@ -11,6 +11,8 @@ import { speech, autoSpeechEnabled } from '../../lib/speech'
 import ChatMediaProvider from './ChatMediaProvider'
 import SendBox from './SendBox'
 import MessageOutbox from './MessageOutbox'
+import SupplementOutbox from './SupplementOutbox'
+import { queueSupplement } from '../../lib/supplement-outbox'
 import { getApiBase, getToken } from '../../api'
 import { deliver, deliveryScope, newMessage, type Outgoing } from '../../lib/message-outbox'
 import { messageStorage } from '../../lib/message-storage'
@@ -76,6 +78,9 @@ const RIGHT_PANEL_LABELS: Record<string, string> = {
 const IDLE_WARN_MS = 600_000
 
 interface ActiveRunRecord extends RunCursor {
+  attempt?: number
+  goal?: string
+  ownerScope?: string
   sessionId: string
   assistantMessageId: string
   stream: StreamState
@@ -152,7 +157,8 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
   const { currentSessionId, currentModel, sessions, refreshSessions, selectSession } = useApp()
   const sessionView = useRef(createSessionViewOwner())
   const sessionViewKey = sessionView.current.keyFor(currentSessionId)
-  const viewOwner = `${currentSessionId || ''}:${sessionViewKey}`
+  const profile = currentScope()
+  const viewOwner = `${profile}:${currentSessionId || ''}:${sessionViewKey}`
   const viewOwnerRef = useRef(viewOwner)
   viewOwnerRef.current = viewOwner
   const isCurrentView = () => viewOwnerRef.current === viewOwner
@@ -223,6 +229,8 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
   const [idleSeconds, setIdleSeconds] = useState(0)
   const streamCloseRef = useRef<(() => void) | null>(null)
   const activeRunRef = useRef<ActiveRunRecord | null>(null)
+  const originRef = useRef<Outgoing | null>(null)
+  const insertSupplement = useRef<((text:string)=>void) | null>(null)
   const pendingModelRef = useRef<{ provider: string; id: string } | undefined>(undefined)
   // ref 是唯一事实源：SSE 事件可能在一个渲染批次内全部到达，useEffect 同步会滞后导致 done 时读到旧值
   const streamRef = useRef<StreamState | null>(null)
@@ -501,6 +509,7 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
     streamCloseRef.current?.()
     streamCloseRef.current = null
     activeRunRef.current = null
+    originRef.current = null
     assistantMsgIdRef.current = null
     streamRef.current = null
     finalizedStreamRef.current = null // 2026-10-19：runId 维度守卫跟着会话清零，别让旧 key 误挡新一轮
@@ -508,7 +517,7 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
     setStream(null)
     setRequestInFlight(false)
     lastProbeAtRef.current = 0
-  }, [currentSessionId])
+  }, [currentSessionId, profile])
   // 多端同步：只在新消息或一轮完成的提交边界合并历史。
   // 不能把每个 delta/工具事件都转成整段 messages 请求，否则长会话会持续闪屏并跳阅读位置。
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -888,6 +897,12 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
           })
         }
         break
+      case 'resumed':
+        if (Number.isSafeInteger(d.attempt) && d.attempt > (nextActive.attempt ?? 0)) {
+          nextActive.attempt = d.attempt
+          updStream(p=>({...p}))
+        }
+        break
       case 'recovery_scheduled':
         updStream(p => ({ ...p, notes: [...p.notes, d.message || '正在后台接续任务…'] }))
         break
@@ -982,6 +997,7 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
     let alive = true
     const restore = async () => {
       let record = loadActiveRun(currentSessionId)
+      if (record?.ownerScope && record.ownerScope !== profile) record = null
       if (!record) {
         const overview = await RunApi.overview(currentSessionId)
         const active = overview.active.find(run => run.sessionId === currentSessionId)
@@ -1028,14 +1044,14 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
         finalize()
         return
       }
-      connectRun({ ...record, status: run.status })
+      connectRun({ ...record, status: run.status, attempt:run.checkpoint?.attempt, ownerScope:profile, goal:run.input?.messagePreview })
     }
     restore().catch(() => {
       // A transient lookup failure is not proof the task is gone. Keep its
       // recovery cursor, and never erase a newer task created while awaiting.
     })
     return () => { alive = false; streamCloseRef.current?.(); streamCloseRef.current = null }
-  }, [currentSessionId]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [currentSessionId, profile]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const runCommand = async (cmd: string) => {
     if (cmd === '/new') {
@@ -1054,7 +1070,6 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
   const creatingSessionRef = useRef(false)
   const pendingSendRef = useRef<{ sessionId: string; owner: string; raw: string; files: FileAttachment[]; onSaved?: () => void } | null>(null)
   const [outboxRevision, refreshOutbox] = useState(0)
-  const profile = currentScope()
   const [unsaved, setUnsaved] = useViewState<Outgoing | null>(viewOwner, null)
   const send = async (raw: string, attachFiles: FileAttachment[] = [], onSaved?: () => void, original?: Outgoing) => {
     const content = raw.trim(); if (!content || streamRef.current) return
@@ -1098,6 +1113,7 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
       files: attachFiles.length ? attachFiles : undefined, params,
     })
     const assistantMessageId = 'a' + item.id
+    originRef.current = item
     const initialStream = emptyStream()
     assistantMsgIdRef.current = assistantMessageId
     wasBackgroundRef.current = false
@@ -1137,7 +1153,7 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
       } else {
         const record: ActiveRunRecord = {
           runId: created.runId, sessionId: sid, lastSeq: 0, status: created.status,
-          assistantMessageId, stream: initialStream,
+          assistantMessageId, stream: initialStream, attempt:0, ownerScope:item.scope, goal:item.body.message.slice(0,500),
         }
         if (!ownsSend()) {
           if (sessionIdRef.current === sid) return
@@ -1170,7 +1186,7 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
       const cursor = loadActiveRun(item.body.sessionId)
       if (cursor && cursor.runId !== receipt.runId) return false
       if (!activeRunRef.current && !streamRef.current) {
-        const record = cursor || { ...receipt, assistantMessageId, stream: emptyStream() }
+        const record = cursor || { ...receipt, assistantMessageId, stream: emptyStream(), attempt:0, ownerScope:item.scope, goal:item.body.message.slice(0,500) }
         speech.skipReply(record.assistantMessageId)
         connectRun(record)
       }
@@ -1262,21 +1278,28 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
   }
 
   // 中途插话：任务跑着时输入框不锁，发出去的话在下一步模型调用前送达，不用停掉重派。
-  const steer = async (raw: string) => {
+  const steer = async (raw: string, files: FileAttachment[] = [], target?: string) => {
     const text = raw.trim()
-    if (!text) return false
-    if (!isCurrentView()) return false
+    if ((!text && !files.length) || !isCurrentView()) return false
     const active = activeRunRef.current
-    if (!active) { toast('任务还没建好，插话没送出；稍等再发。', 'error'); return false }
-    if (active.sessionId !== sessionIdRef.current || active.status === 'stopping') return false
+    const origin = originRef.current
+    const sessionId = sessionIdRef.current
+    if (!sessionId || (!active && !origin)) { toast('无法确认原任务，补充仍在输入框。', 'error'); return false }
+    if (currentScope() !== profile || (target && target !== assistantMsgIdRef.current + ':' + (active?.attempt ?? 0)) ||
+        (active ? active.sessionId !== sessionId || active.ownerScope !== profile || active.attempt == null ||
+          !['running','queued'].includes(active.status) :
+          origin?.scope !== profile || origin.body.sessionId !== sessionId || assistantMsgIdRef.current !== 'a' + origin.id)) {
+      toast('原任务或登录已变化，请核对后再发。','error')
+      return false
+    }
     try {
-      await RunsApi.steer(active.runId, text)
-      if (isCurrentView() && activeRunRef.current?.runId === active.runId)
-        updStream(p => ({ ...p, notes: [...p.notes, `已插话：${text.slice(0, 80)}`] }))
+      await queueSupplement({ scope:profile, sessionId, runId:active?.runId, attempt:active?.attempt ?? 0,
+        origin:active ? undefined : origin?.body, goal:active ? active.goal : origin?.body.message.slice(0,500),
+        message:text, files:files.map(f=>({...f})) })
+      refreshOutbox(n=>n+1)
       return true
     } catch (error: any) {
-      const msg = String(error?.message || error)
-      toast(/409|not_steerable/.test(msg) ? '这一轮已经收尾，插话没送到；等它结束后直接发新消息。' : `插话失败：${msg}`, 'error')
+      if (isCurrentView()) toast(error instanceof RangeError ? error.message : '本机未保存补充，请检查存储空间。','error')
       return false
     }
   }
@@ -1291,6 +1314,7 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
         runId: run.id,
         sessionId: run.sessionId,
         lastSeq: resumed.lastSeq || 0,
+        attempt:resumed.checkpoint?.attempt, ownerScope:profile, goal:resumed.input?.messagePreview,
         status: resumed.status,
         assistantMessageId,
         stream,
@@ -1689,7 +1713,9 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
         </button>
       )}
       <div className="mobile-composer border-t border-pi-border bg-pi-bg1 px-3 sm:px-4 py-2.5 flex-shrink-0">
-        <div className="chat-reading-column mx-auto">
+        <div className="chat-reading-column mx-auto" key={profile}>
+          {currentSessionId && <SupplementOutbox key={viewOwner} scope={profile} sessionId={currentSessionId}
+            revision={outboxRevision} current={currentScope} insert={text=>insertSupplement.current?.(text)} />}
           {currentSessionId && <MessageOutbox key={viewOwner + profile} scope={profile} sessionId={currentSessionId}
             revision={outboxRevision} busy={requestInFlight} unsaved={unsaved?.scope === profile ? unsaved : null}
             check={checkMessage} retry={item => {
@@ -1697,6 +1723,7 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
               else void send(item.body.message, item.body.files, undefined, item)
             }} />}
           <SendBox key={sessionViewKey} drafts={chatDrafts} streaming={requestInFlight} executionBudget={stream?.executionBudget} onStop={stop} onSend={send} onSteer={steer} onCommand={runCommand}
+            insertSupplement={insertSupplement} scope={profile} target={assistantMsgIdRef.current + ':' + (activeRunRef.current?.attempt ?? 0)}
             onOpenCall={() => setVoiceOpen(true)}
             voiceBusy={voiceBusy} onVoice={handleVoice} onVoiceTextReady={fn => { voiceTextRef.current = fn }}
             sessionId={currentSessionId} ensureSession={ensureSessionId}

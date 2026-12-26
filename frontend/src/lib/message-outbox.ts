@@ -33,7 +33,7 @@ export function newMessage(scope: string, body: MessageBody): Outgoing {
   return { scope, id, at: Date.now(), state: 'prepared', body: snapshot }
 }
 
-function matches(value: any, session: string): value is Receipt {
+export function matches(value: any, session: string): value is Receipt {
   if (typeof value?.control === 'string' && value.control.trim() && !value.runId) return true
   return value?.sessionId === session && typeof value.runId === 'string' && !!value.runId &&
     ['queued','running','stopping','completed','failed','stopped','interrupted'].includes(value.status) &&

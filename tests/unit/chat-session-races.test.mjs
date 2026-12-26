@@ -28,7 +28,7 @@ function sendEnv() {
   const streamRef = { current: null }, assistantMsgIdRef = { current: null };
   const scope = { ...env, currentSessionId: 'A', currentModel: 'auto/auto', streamRef, assistantMsgIdRef,
     currentScope: () => 'profile', newMessage, deliver, loadActiveRun: () => saved.at(-1),
-    activeRunRef: {current:null}, finalizedStreamRef: {current:null},
+    activeRunRef: {current:null}, originRef: {current:null}, finalizedStreamRef: {current:null},
     messageStorage: { async add() {}, async transition() { return true; } },
     refreshOutbox() {}, setUnsaved() {}, toast() {}, teardownAssembler() {},
     // 2026-11-11：发送键改由"有请求在飞"驱动，send 会写这个 setter 和两个探针时间戳

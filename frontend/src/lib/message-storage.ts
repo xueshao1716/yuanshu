@@ -1,13 +1,18 @@
 import type { Outgoing } from './message-outbox'
 
 const storeName = 'outbox'
-function open(): Promise<IDBDatabase> {
+function open(supplements: boolean): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open('yuanshu-message-delivery', 1)
+    const req = indexedDB.open(supplements ? 'yuanshu-supplements' : 'yuanshu-message-delivery', 1)
     let blocked = false
     req.onblocked = () => { blocked = true; reject(new Error('outbox blocked')) }
     req.onerror = () => reject(req.error)
     req.onupgradeneeded = () => {
+      if (supplements) {
+        const queue = req.result.createObjectStore(storeName, { keyPath: 'sequence', autoIncrement: true })
+        queue.createIndex('session', ['scope', 'sessionId'])
+        return
+      }
       const store = req.result.createObjectStore(storeName, { keyPath: 'id' })
       store.createIndex('session', ['scope', 'body.sessionId'])
     }
@@ -16,8 +21,8 @@ function open(): Promise<IDBDatabase> {
 }
 
 // A successful put is not a committed transaction (quota checks can still abort).
-async function transaction<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => () => T): Promise<T> {
-  const db = await open()
+export async function transaction<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => () => T, supplements = false): Promise<T> {
+  const db = await open(supplements)
   try {
     return await new Promise<T>((resolve, reject) => {
       const tx = db.transaction(storeName, mode)
