@@ -12,7 +12,7 @@ export function partitionCompaction(history, keep = 10) {
       if (producer >= 0 && producer < start) start = producer;
     }
   }
-  const lastUser = history.findLastIndex(m => m.role === 'user');
+  const lastUser = history.findLastIndex(m => m.role === 'user' && !m._supplement);
   const system = [], retained = [], old = [];
   history.forEach((m, i) => {
     if (['system', 'developer'].includes(m.role) && !isSummary(m)) system.push(m);

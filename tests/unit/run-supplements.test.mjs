@@ -7,7 +7,58 @@ import { createRunManager } from '../../engine/run-manager.mjs'
 import { createRunStore } from '../../engine/run-store.mjs'
 import { createRunApi } from '../../engine/run-api.mjs'
 import { createRunEventLog } from '../../engine/run-event-log.mjs'
+import { createRunHistorySnapshot,restoreRunHistorySnapshot } from '../../engine/chat-history.mjs'
 const tick = () => new Promise(r=>setImmediate(r))
+const history = [{role:'user',content:'original'}]
+test('整批和可恢复的历史原子保存，失败时不更改原件；重读不二次注入',async t=>{
+  const {execution,store,send,item,eventLog} = await setup(t)
+  send()
+  send({id:item.id+'x',sequence:2,message:'second'})
+  const channel = execution.steering
+  const save=store.saveCheckpoint
+  store.saveCheckpoint=()=>{throw Error('disk')}
+  assert.throws(()=>channel.consume(history,2,{}),/disk/)
+  store.saveCheckpoint=save
+  assert.equal(send({},true).data.state,'received')
+  const append=eventLog.append
+  eventLog.append=()=>{throw Error('offline')}
+  const batch=channel.consume(history,2,{})
+  eventLog.append=append
+  assert.equal(batch.messages.length,2)
+  assert.equal(batch.messages[0].role,'user')
+  assert.match(batch.messages[0].content,/private-file/)
+  assert.match(batch.messages[1].content,/second/)
+  assert.equal(send({},true).data.state,'applied')
+  const cp=store.getCheckpoint(item.runId)
+  assert.equal(cp.historySnapshot.turn,2)
+  assert.deepEqual(restoreRunHistorySnapshot(cp.historySnapshot,channel.restore),[...history,...batch.messages])
+  assert.deepEqual(channel.consume(history,3,{}).messages,[])
+  assert.equal(createRunHistorySnapshot([...history,...batch.messages],{maxMessages:1}).messages[0].content,'original')
+})
+
+test('重大变更阻止整批，不能由继续自动接管；Pi 拒绝有明确记录',async t=>{
+  const {execution,send,item}=await setup(t)
+  send()
+  send({id:item.id+'x',message:'改成只打电脑端',sequence:2})
+  assert.ok(execution.steering.consume(history,1,{}).pause)
+  assert.equal(send({},true).data.state,'change')
+  assert.ok(execution.steering.consume(history,2,{}).pause)
+  send({id:item.id+'native',files:[],sequence:3})
+  execution.steering.attachNative(async()=>{throw Error('sdk')})
+  await tick()
+  assert.notEqual(send({id:item.id+'native'},true).data.state,'applied')
+})
+test('原生 SDK 收到不是已加入；拒绝或不支持不吞原件',async t=>{
+  const {execution,send,item}=await setup(t)
+  execution.steering.attachNative(async text=>{if(text.includes('bad')) throw Error('sdk')})
+  send({files:[]})
+  send({id:item.id+'b',files:[],message:'bad'})
+  send({id:item.id+'c'})
+  await tick()
+  assert.equal(send({},true).data.state,'received')
+  assert.equal(send({id:item.id+'b'},true).data.state,'unused')
+  assert.equal(send({id:item.id+'c'},true).data.state,'unused')
+})
 async function setup(t) {
   const rootDir = mkdtempSync(join(tmpdir(),'supplement-'))
   const store = createRunStore({rootDir}), eventLog = createRunEventLog({rootDir})

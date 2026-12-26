@@ -218,7 +218,7 @@ export function persistYuanshuToolTrace(sm, history = [], persisted = {}) {
   if (!sm?.appendMessage || !Array.isArray(history)) return;
   let userIndex = -1;
   for (let i = history.length - 1; i >= 0; i--) {
-    if (history[i]?.role === "user") { userIndex = i; break; }
+    if (history[i]?.role === "user" && !history[i]._supplement) { userIndex = i; break; }
   }
   if (userIndex < 0) return;
   const seen = new Set(persisted.toolCallIds || []);

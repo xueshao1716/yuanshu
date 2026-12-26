@@ -3612,12 +3612,17 @@ async function handleChat(req, res, body) {
       });
       // 中途插话走 SDK 原生 steer()：当前助手轮工具跑完、下一次模型调用前送达。先排空启动前已排队的。
       const steering = body.__runContext?.steering;
+      let goalChanged = false;
       if (steering && typeof agent.steer === 'function') {
         const deliver = text => {
           try { sseWrite(res, "note", { text: `收到插话，下一步按它调整：${String(text).slice(0, 120)}` }); } catch {}
           Promise.resolve(agent.steer(`【伙伴中途插话】${text}`)).catch(() => {});
         };
         steering.sink = deliver;
+        steering.attachNative?.(text=>agent.steer('【当前任务补充】'+text),()=>{
+          goalChanged=true;
+          Promise.resolve(agent.abort()).catch(()=>{});
+        });
         for (const text of steering.take()) deliver(text);
       }
       // 2026-11-07：后台子代理回执注入。与技能目录/当场修同一条口子（sendCustomMessage + nextTurn）：
@@ -3640,8 +3645,12 @@ async function handleChat(req, res, body) {
         },
       });
       try {
-        await withTeamToolContext(piTeamToolContext, () => withSamplingParams(agent, body.params, () => agent.prompt(promptMsg, { images })));
-      } finally { stopIdleWatch(); if (steering) steering.sink = null; }
+        if (!goalChanged) await withTeamToolContext(piTeamToolContext, () => withSamplingParams(agent, body.params, () => agent.prompt(promptMsg, { images })));
+        if (goalChanged) {
+          writer.push("interrupted",{reason:"supplement_change",resumeUnavailable:true,message:"目标变更，已暂停。请核对后重新规划。"});
+          return;
+        }
+      } finally { stopIdleWatch(); if (steering) { steering.sink = null; steering.attachNative?.(null); } }
     } finally {
       // 处理完恢复原模型（避免把会话默认模型悄悄改掉）
       if (visionSwitched && origAgentModel) {

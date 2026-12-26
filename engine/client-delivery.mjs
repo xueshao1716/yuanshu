@@ -105,7 +105,7 @@ export function createClientDelivery({ contract, runId, effects, save, restored,
     persist();
     return null;
   }
-  return { advance, check, blocker: () => invalid ? unavailable().message : null, reason: () => 'task_stage_state' };
+  return { advance, check, outputRoot:host.root, blocker: () => invalid ? unavailable().message : null, reason: () => 'task_stage_state' };
 }
 
 export async function checkClientRun(run, effects, host = clientHost()) {

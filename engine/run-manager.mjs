@@ -4,6 +4,7 @@ import { createBackgroundRecovery, newRecoveryPolicy, RUN_SLICE_MS, scopeKey, ch
 import { belongs, runControl } from './run-continuity.mjs'
 import { createMessageReceipts } from './message-receipts.mjs'
 import { createSupplements } from './run-supplements.mjs'
+import { supplementChannel } from './supplement-channel.mjs'
 import { admitVoiceRun } from './media/run-admission.mjs'
 import { createRunExecutionIdentity, isMotherExecutionCandidate } from './run-execution-identity.mjs'
 
@@ -205,6 +206,13 @@ export function createRunManager({ store, eventLog, executeChat, instanceId, onS
         return updated.checkpoint
       },
     }
+    Object.assign(runContext.steering,supplementChannel({
+      get:()=>store.get(run.id),save:patch=>runContext.saveCheckpoint(patch),notify:supplements.notify,root:workspaceScope(),
+      authorized:current=>current.status==='running' && !current.stopRequestedAt &&
+        current.checkpoint.attempt===runContext.attempt && executions.get(run.id)?.body.__runContext===runContext &&
+        (context.automaticRecovery ? current.continuityActor==='host' && belongs(current,'host',scopeKey(workspaceScope())) :
+          supplements.owns(current,context)),
+    }))
     if (effects && run.continuityActor && !run.clientContract && !run.checkpoint?.team) {
       runContext.roundRetry = {
         read: () => store.get(run.id)?.roundRetry,
@@ -494,6 +502,8 @@ export function createRunManager({ store, eventLog, executeChat, instanceId, onS
     resume(runId, context = {}) {
       const current = store.get(runId)
       if (!current) throw Object.assign(new Error('run_not_found'), { code: 'run_not_found' })
+      if (current.checkpoint?.supplements?.some(row=>row.state==='change'))
+        throw Object.assign(new Error('resume_unavailable'), {code:'resume_unavailable'})
       if (current.continuityActor && !context.automaticRecovery) {
         if (!belongs(current, continuityActor(context), scopeKey(workspaceScope())))
           throw Object.assign(new Error('run_not_found'), { code:'run_not_found' })

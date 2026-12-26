@@ -176,6 +176,8 @@ const RUN_HISTORY_SNAPSHOT_MAX_CHARS = 48 * 1024;
 export function snapshotMessage(message, maxChars) {
   if (!message || typeof message !== "object") return null;
   const out = { role: String(message.role || "") };
+  if (message.role === 'user' && message._supplement)
+    return { role:'user', _supplement:message._supplement };
   if (!out.role) return null;
   if ("content" in message) {
     if (typeof message.content === "string") out.content = message.content.slice(0, maxChars);
@@ -212,7 +214,7 @@ export function createRunHistorySnapshot(history, { turn = 0, maxMessages = RUN_
   const tail = list.filter(message => !isAuthority(message)).slice(-limit);
   // Pin the current request: tail-only snapshots lose the task after a few
   // tool rounds, which also makes resumed tool-trace persistence skip it.
-  const currentUser = list.findLast(message => message?.role === "user");
+  const currentUser = list.findLast(message => message?.role === "user" && !message._supplement);
   const fragment = textRecovery?.text && list.findLast(m => m.role === 'assistant' && !m.tool_calls?.length);
   // Allocate to the request and newest tool evidence before old instructions.
   // Emit in chronological order, with authorities first as in legacy snapshots.
@@ -248,9 +250,10 @@ export function createRunHistorySnapshot(history, { turn = 0, maxMessages = RUN_
   };
 }
 
-export function restoreRunHistorySnapshot(snapshot) {
+export function restoreRunHistorySnapshot(snapshot, restoreSupplement) {
   if (!snapshot || snapshot.v !== RUN_HISTORY_SNAPSHOT_VERSION || !Array.isArray(snapshot.messages)) return null;
-  const restored = snapshot.messages.map(message => snapshotMessage(message, 12_000)).filter(Boolean);
+  const restored = snapshot.messages.map(message => message?._supplement
+    ? restoreSupplement(message._supplement) : snapshotMessage(message, 12_000)).filter(Boolean);
   return restored.length ? restored : null;
 }
 

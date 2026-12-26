@@ -43,6 +43,22 @@ test('中途插话在工具结果之后、下一次模型调用之前注入，�
     assert.equal(msgs[steerIdx].role, 'system');
     assert.equal(msgs.findLast(m => m.role === 'user').content, '找最新设计', '当前任务仍是最后一条 user');
     assert.deepEqual(noted, ['别 grep 了，直接改 ea1006d0']);
+    const original = [{role:'user',content:'原始要求'}];
+    const stop = await unifiedChat(model,original,{supplements:{consume(){throw Error('disk')}}});
+    assert.equal(stop.pauseReason,'supplement_checkpoint');
+    assert.equal(requests.length,2,'保存失败不发模型请求');
+    requests.length=0;
+    const input={role:'user',content:'补充内容',_supplement:{id:'private-id'}};
+    const seen=[];
+    await unifiedChat(model,original,{maxTurns:4,supplements:{
+      consume(history,turn,{guardOnly}) {
+        if (guardOnly) return {};
+        seen.push(history.at(-1).role);
+        return {messages:turn===2 ? [input] : []};
+      }
+    }});
+    assert.deepEqual(seen,['user','tool']);
+    assert.deepEqual(requests[1].messages.at(-1),{role:'user',content:'补充内容'});
   } finally { await new Promise(r => server.close(r)); }
 });
 

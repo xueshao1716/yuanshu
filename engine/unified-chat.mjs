@@ -361,7 +361,12 @@ async function _unifiedChatCore(model, messages, opts = {}) {
   const baseNoV1 = base.endsWith("/v1") ? base.slice(0, -3) : base;
   const nativeMessages = (mdef?.api || model.api) === "anthropic-messages";
   let history = sanitizeToolCalls([...messages]);
-  const restoredHistory = restoreRunHistorySnapshot(opts.resumeSnapshot);
+  const supplements = opts.supplements;
+  const vision = modelSupportsVision({model,mdef});
+  let restoredHistory;
+  try { restoredHistory = restoreRunHistorySnapshot(opts.resumeSnapshot,ref=>supplements.restore(ref,vision)); }
+  catch { return {paused:true,pauseReason:'supplement_unavailable',resumeUnavailable:true,
+    message:'补充原件缺失、已变化或当前模型不支持，已暂停恢复。',history}; }
   const savedRecovery = restoredHistory && opts.resumeSnapshot?.textRecovery;
   if (restoredHistory?.length) {
     // Older snapshots did not retain the user request. Repair from the real
@@ -475,7 +480,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       messages: expandToolImages(history, {
         supportsImage: modelSupportsVision({ model, mdef }),
         readImage: makeImageReader({ fs }),
-      }).map(({ anthropic_content, anthropic_model, _imagePath, ...message }) => message),
+      }).map(({ anthropic_content, anthropic_model, _imagePath, _supplement, ...message }) => message),
       ...(toolDefs ? { tools: normTools(toolDefs), tool_choice: "auto" } : {}),
       stream: wantStream,
     };
@@ -584,6 +589,17 @@ async function _unifiedChatCore(model, messages, opts = {}) {
   const stagePause = (message, reason, resumeUnavailable = false) => ({
     paused: true, pauseReason: reason, message, resumeUnavailable, history, usedModel,
   });
+  const checkSupplements = (guardOnly=false) => {
+    if (!supplements?.consume) return null;
+    try {
+      const result = supplements.consume(history,turn+1,{vision,stage:taskStage,guardOnly,
+        textRecovery: recoveryActive ? {text:continuedText} : null});
+      if (result.pause) return stagePause(result.pause,'supplement_change',true);
+      if (!guardOnly) history.push(...result.messages);
+    } catch {
+      return stagePause('无法安全保存补充，已暂停。请核对原件和存储空间。','supplement_checkpoint',true);
+    }
+  };
   const jitInjected = new Set(); // 本会话 JIT 目录规则已注入集合（每目录一次）
   const seenCalls = new Map();
   const stuckEvents = [];
@@ -615,6 +631,8 @@ async function _unifiedChatCore(model, messages, opts = {}) {
   // whether each call is reusable or must remain fail-closed.
   const resumeCalls = toolDefs && !taskStage?.advance ? restorePendingToolPlan(history, opts.resumeToolPlan) : [];
   if (resumeCalls.length && toolDefs) {
+    const pause = checkSupplements(true);
+    if (pause) return pause;
     const resumeTurn = Number.isInteger(opts.resumeSnapshot?.turn) ? opts.resumeSnapshot.turn : turn;
     const resumed = await withToolIdentity(opts.executionContext, () => runYuanshuToolRound({
       toolCalls: resumeCalls,
@@ -672,6 +690,8 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       const elapsedSeconds = Math.max(1, Math.round((Date.now() - executionStartedAt) / 1000));
       opts.onNote?.(`执行进度：${turn - continuation.startTurn} 轮 · ${executionToolCount} 次工具 · ${usageTotal() === null ? "用量未知" : `${usageTotal()} token`} · ${elapsedSeconds}s；剩余约 ${Math.ceil(Math.max(0, continuation.deadline - Date.now()) / 60000)} 分钟，正在自动接续。`);
     }
+    const supplementPause = checkSupplements();
+    if (supplementPause) return supplementPause;
     if (taskStage?.advance) {
       turn++;
       opts.onCheckpoint?.({ phase: "tool_results", toolPlan: [], ...snapshot(turn) });
@@ -818,6 +838,8 @@ async function _unifiedChatCore(model, messages, opts = {}) {
     try { if (parsed.usage) opts.onUsage?.(parsed.usage, { model: usedModel, turn }); } catch {}
     reportBudget();
     const msg = parsed.message || {};
+    const change = checkSupplements(true);
+    if (change) return change;
     const inspected = inspectToolCalls(msg.tool_calls);
     if (retriedAfterTool && inspected.calls?.some(call => toolSandboxNeed(call.function?.name) !== 'read-only')) {
       return stagePause('重试后模型请求写入或设备操作，需先核对已完成的步骤。', 'review_after_switch', true);
@@ -1527,7 +1549,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
       const list = Array.isArray(history) ? history : [];
       // 只认本轮（最后一条 user 之后）的轨迹，别拿上一轮的回答前缀误吞本轮正文。
       let from = 0;
-      for (let i = list.length - 1; i >= 0; i--) if (list[i]?.role === "user") { from = i + 1; break; }
+      for (let i = list.length - 1; i >= 0; i--) if (list[i]?.role === "user" && !list[i]._supplement) { from = i + 1; break; }
       for (const m of list.slice(from)) {
         if (m?.role !== "assistant" || !Array.isArray(m.tool_calls) || !m.tool_calls.length) continue;
         if (typeof m.content === "string" && m.content.trim()) tracedAssistantBodies.add(m.content.trim());
@@ -1793,7 +1815,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   }
   async function runLockedChat(locked) {
     // history 末条已是 handleChat 改写后的规划指令消息（含需求），直接复用；只传只读工具定义
-    const result = await unifiedChat(chatModel, history, { executionBudgetMs: runContext?.executionBudgetMs, executionDeadlineAt: runContext?.executionDeadlineAt, onTool: onToolStart, onToolEnd, onCheckpoint, params, signal, takeSteering: steeringTake, onSteer: steeringNote, tools: locked, sandboxMode: "read-only", sandboxWsRoot: _cwd, sandboxAsk: approvalAsk, effects: runContext?.effects, resumeSnapshot: runContext?.resume ? runContext.checkpoint?.historySnapshot : null, resumeCheckpointKind: runContext?.resume ? runContext.checkpoint?.checkpointKind : null, resumeToolPlan: runContext?.resume && runContext.checkpoint?.checkpointKind === "tool_plan" ? runContext.checkpoint?.toolPlan : null, executionContext: { runId: runContext?.runId, executionIdentity: runContext?.executionIdentity, sessionId: runContext?.sessionId, attempt: runContext?.attempt, onEvent: runContext?.onEvent, aibodyContext: runContext?.aibodyContext, history } });
+    const result = await unifiedChat(chatModel, history, { executionBudgetMs: runContext?.executionBudgetMs, executionDeadlineAt: runContext?.executionDeadlineAt, onTool: onToolStart, onToolEnd, onCheckpoint, params, signal, supplements: runContext?.steering, takeSteering: steeringTake, onSteer: steeringNote, tools: locked, sandboxMode: "read-only", sandboxWsRoot: _cwd, sandboxAsk: approvalAsk, effects: runContext?.effects, resumeSnapshot: runContext?.resume ? runContext.checkpoint?.historySnapshot : null, resumeCheckpointKind: runContext?.resume ? runContext.checkpoint?.checkpointKind : null, resumeToolPlan: runContext?.resume && runContext.checkpoint?.checkpointKind === "tool_plan" ? runContext.checkpoint?.toolPlan : null, executionContext: { runId: runContext?.runId, executionIdentity: runContext?.executionIdentity, sessionId: runContext?.sessionId, attempt: runContext?.attempt, onEvent: runContext?.onEvent, aibodyContext: runContext?.aibodyContext, history } });
     if (!result || result.error) {
       clearTask(taskId, "error"); writer.push("error", { message: result?.error || "模型未返回内容" }); finishEmotion(); return;
     }
@@ -1903,6 +1925,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     taskStage,
     getStageCheckpoint: () => runContext?.getCheckpoint?.() || runContext?.checkpoint,
     takeSteering: steeringTake,
+    supplements: runContext?.steering,
     onSteer: steeringNote,
     resumeSnapshot: runContext?.resume ? runContext.checkpoint?.historySnapshot : null,
     resumeCheckpointKind: runContext?.resume ? runContext.checkpoint?.checkpointKind : null,
