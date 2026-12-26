@@ -42,6 +42,7 @@ export function problem(job, proof) {
       || proof.workbench !== job.version || !Number.isInteger(proof.coldStarts) || proof.coldStarts < 3)) return '真机待测：缺少设备、配套版本或三次冷启动记录';
   const checks = job.action === 'device' ? deviceChecks : packages[job.id].checks;
   const missing = checks.filter(k => proof.checks?.[k] !== true);
+  if (proof.checks?.nativeCapabilities === false) missing.push('安卓原生控制或更新接口缺失');
   return missing.length ? '验收未通过：' + missing.join('、') : '';
 }
 
@@ -54,10 +55,11 @@ export function validState(contract, runId, state) {
 }
 
 export async function auditClients({ contract, runId, state, effects, host, signal }) {
-  if (!validState(contract, runId, state) || !effects?.inspect(runId)?.ok)
+  if (!validState(contract, runId, state) || !effects?.inspect?.(runId)?.ok)
     return paused(contract?.block || '交付基线、版本、检查点或回执损坏，请重新建任务。', 'task_stage_state');
   const rows = [];
   const seen = new Set();
+  const changed = [];
   let complete = true;
   for (const id of contract.clients) {
     const item = state.items[id];
@@ -82,8 +84,12 @@ export async function auditClients({ contract, runId, state, effects, host, sign
       if (!item.inspect || count < 2) missing('已生成，' + (item.error || '包待检'));
       else if (needsDevice && count !== 3) missing('包检查通过，' + (item.error || '真机待测'));
       else rows.push(label + '：包检查通过' + (needsDevice ? '，真机通过' : '，未做运行实测') + ' · ' + path.basename(item.file));
-    } catch { missing('包或回执已变化，相关验收失效，请核查后重新建任务'); }
+    } catch {
+      changed.push(id);
+      missing('包或回执已变化，相关验收失效，请核查后重新建任务');
+    }
   }
   const message = rows.join('\n') + (complete ? '\n已通过本次要求的检查，未发布。' : '\n任务未完成，请按缺项补充证据。');
-  return complete ? { complete, message } : paused(message, message.includes('已变化') ? 'task_stage_changed' : 'task_stage_incomplete');
+  if (changed.length) return { ...paused(message, 'task_stage_changed'), changed };
+  return complete ? { complete, message } : paused(message);
 }

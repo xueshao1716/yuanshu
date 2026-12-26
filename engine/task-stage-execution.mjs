@@ -17,7 +17,11 @@ const currentStage = state => state.stages.find(stage => stage.status === 'activ
 
 export function createTaskStageExecution({ runId, wsRoot, effects, message, restored, legacyResume = false, save, note, contract, host }) {
   const requirements = taskStageRequirements(message, wsRoot);
-  contract ??= requirements?.kind === 'client-packages' ? requirements : null;
+  if (!runId) return null;
+  if (requirements?.kind === 'client-packages' && !contract) {
+    if (contract === null) return null;
+    contract = requirements;
+  }
   if (contract) return createClientDelivery({ contract, runId, effects, save, restored, host, note, legacyResume });
   if (!runId || !wsRoot || !effects || typeof save !== 'function' || legacyResume && restored == null) return null;
   if (!restored && !requirements) return null;

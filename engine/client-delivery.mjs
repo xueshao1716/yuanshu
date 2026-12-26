@@ -43,7 +43,9 @@ export function createClientDelivery({ contract, runId, effects, save, restored,
     if (restore) {
       restore = false;
       const verdict = await check(signal);
-      if (verdict.complete || verdict.reason !== 'task_stage_incomplete') return verdict;
+      if (verdict.complete || verdict.reason === 'task_stage_state') return verdict;
+      for (const id of verdict.changed || []) skipped.add(id);
+      if (signal?.aborted || Date.now() >= deadline) return paused('已停止调度，保留检查点。');
     }
     const [item, action] = next();
     if (!item) return check(signal);
@@ -105,6 +107,7 @@ export function createClientDelivery({ contract, runId, effects, save, restored,
   return { advance, check, blocker: () => invalid ? unavailable().message : null, reason: () => 'task_stage_state' };
 }
 
-export function checkClientRun(run, effects, host = clientHost()) {
-  return auditClients({ contract: run.clientContract, runId: run.id, state: run.checkpoint?.taskStages, effects, host });
+export async function checkClientRun(run, effects, host = clientHost()) {
+  const verdict = await auditClients({ contract: run.clientContract, runId: run.id, state: run.checkpoint?.taskStages, effects, host });
+  return { ...verdict, clientVerified: verdict.complete === true };
 }
