@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { createClientDelivery } from './client-delivery.mjs';
 import { canonicalArtifactPath, evidenceHash, inspectArtifacts } from './task-evidence-artifacts.mjs';
 import { STAGE_ACCEPT, STAGE_PLAN, STAGE_RECEIPT_TOOLS, sameStagePath, taskStageRequirements, validateTaskStagePlan } from './task-stage-plan.mjs';
 import {
@@ -14,9 +15,11 @@ const failure = (text, denied = false) => ({ text, isError: true, ...(denied ? {
 const success = text => ({ text, isError: false });
 const currentStage = state => state.stages.find(stage => stage.status === 'active');
 
-export function createTaskStageExecution({ runId, wsRoot, effects, message, restored, legacyResume = false, save, note }) {
-  if (!runId || !wsRoot || !effects || typeof save !== 'function' || legacyResume && restored == null) return null;
+export function createTaskStageExecution({ runId, wsRoot, effects, message, restored, legacyResume = false, save, note, contract, host }) {
   const requirements = taskStageRequirements(message, wsRoot);
+  contract ??= requirements?.kind === 'client-packages' ? requirements : null;
+  if (contract) return createClientDelivery({ contract, runId, effects, save, restored, host, note, legacyResume });
+  if (!runId || !wsRoot || !effects || typeof save !== 'function' || legacyResume && restored == null) return null;
   if (!restored && !requirements) return null;
   let state = restored;
   const persist = next => { save(next); state = next; };
