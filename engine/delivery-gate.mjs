@@ -12,6 +12,7 @@
 //   · 覆盖 = 有一个验证动作发生在这次改动**之后**
 //   · 失败项 → RED；有文件没被覆盖 → RED；只有外部阻塞 → YELLOW；全部覆盖 → GREEN
 import path from "node:path";
+import { createHash } from "node:crypto";
 
 export const CHANGE_TOOLS = new Set(["write", "edit", "apply_patch", "patch", "multiedit", "notebook_edit", "str_replace_editor"]);
 
@@ -33,8 +34,33 @@ const VERIFY_CMD = /(npm\s+(run\s+)?(test|build|lint|check)|node\s+--test|node\s
 /** 从审计行的 argsPreview 里抠路径（预览被截断到 80 字，所以用正则而不是 JSON.parse）。 */
 export function pathOfRow(row) {
   const preview = String(row?.argsPreview || "");
-  const m = preview.match(/"path"\s*:\s*"([^"]+)"/) || preview.match(/"file"\s*:\s*"([^"]+)"/);
-  return m ? m[1] : "";
+  const token = preview.match(/"(?:path|file)"\s*:\s*("(?:\\.|[^"\\])*")/)?.[1];
+  try { return token ? JSON.parse(token) : ""; } catch { return ""; }
+}
+
+// 多条断言可能超出审计预览长度。只保留路径摘要，不记录额外原文。
+function targetId(file) {
+  return createHash("sha256").update(path.posix.normalize(file.replace(/\\/g, "/"))).digest("hex").slice(0, 24);
+}
+
+export function claimTargetIds(args) {
+  const claims = Array.isArray(args?.claims) ? args.claims : [args?.claim];
+  return claims.slice(0, 8).filter(c => typeof c?.target === "string" && c.target.trim()
+    && !c.command && String(c.kind).trim().toUpperCase() !== "NOT_EXISTS")
+    .map(c => targetId(c.target.trim()));
+}
+
+function checkTargets(tool, row) {
+  if (tool !== "verify_check") return undefined;
+  if (Array.isArray(row.targetIds)) return row.targetIds;
+  if (!row.argsPreview) return [""]; // 仅兼容同样缺失路径的旧回执
+  try { return claimTargetIds(JSON.parse(row.argsPreview)); } catch { return []; }
+}
+
+function checkCovers(check, file) {
+  // 源码需要测试/语法检查；对文件做断言不能代替运行检查。
+  if (check.targets && /\.(?:[cm]?[jt]sx?|py|go|rs|java|cpp|c|cs|rb|php|sh|ps1)$/i.test(file)) return false;
+  return check.targets ? check.targets.includes(file ? targetId(file) : "") : covers(check.command, file);
 }
 
 /** 同一个文件的相对/绝对写法合并成一个（保留更长的那条，通常是绝对路径）。 */
@@ -90,41 +116,56 @@ function noMatches(f) {
     && (!f.output || f.output === f.error || !f.error);
 }
 
+function later(v, at, index) {
+  return v.at > at || (v.at === at && v.index > index);
+}
+
 function unresolved(item, checks) {
-  return !item.retryKey || !checks.some(v => v.ok && v.at > item.at && v.retryKey === item.retryKey);
+  return !item.retryKey || !checks.some(v => v.ok && later(v, item.at, item.index) && v.retryKey === item.retryKey);
 }
 
 /** 审计行 → {changes, verifications, failures}。 */
 export function extractEvidence(rows = []) {
   const changes = new Map();   // file -> lastAt
+  const lastWrite = new Map();
+  const readbacks = new Set();
   const verifications = [];    // {at, command, ok}
   const failures = [];         // {at, tool, error}
   const pending = new Map();   // argsHash -> {tool, preview, at}（after 行没有参数，要回查）
   const lastByTool = new Map(); // tool -> preview（老审计行没有 argsHash 时的兜底）
 
-  for (const row of rows) {
+  for (const [index, row] of rows.entries()) {
     const at = Number(row?.at) || 0;
     const tool = String(row?.tool || "");
     const hash = String(row?.argsHash || "");
     if (row?.phase === "before") {
       const preview = String(row?.argsPreview || "");
-      if (hash) pending.set(hash, { tool, preview, at });
+      if (hash) pending.set(hash, row);
       if (tool) lastByTool.set(tool, preview);
       if (CHANGE_TOOLS.has(tool)) {
         const file = pathOfRow(row);
         if (isScratchPath(file)) continue;
-        if (file) changes.set(file, Math.max(changes.get(file) || 0, at));
+        if (file) {
+          changes.set(file, Math.max(changes.get(file) || 0, at));
+          lastWrite.set(file, {row, index});
+          readbacks.delete(file);
+        }
       }
       continue;
     }
     if (row?.phase !== "after") continue;
     const before = hash ? pending.get(hash) : null;
-    const preview = String(before?.preview || row.argsPreview || (!hash && lastByTool.get(tool)) || "");
+    const preview = String(before?.argsPreview || row.argsPreview || (!hash && lastByTool.get(tool)) || "");
+    if (before && before.tool === tool && CHANGE_TOOLS.has(tool) && row.readback === true && row.ok === true) {
+      const file = pathOfRow(before);
+      if (file && lastWrite.get(file)?.row === before) readbacks.add(file);
+    }
+    const targets = checkTargets(tool, before || { argsPreview: preview });
     const command = commandOf(preview);
-    const retryKey = command && isVerification(tool, command, "")
-      ? JSON.stringify([row.runId, row.session, tool, hash, command]) : "";
+    const retryKey = targets || (command && isVerification(tool, command, ""))
+      ? JSON.stringify([row.runId, row.session, tool, hash, targets ? preview : command]) : "";
     if (row.ok === false) failures.push({
-      at,
+      at, index,
       retryKey,
       tool: String(before?.tool || tool || ""),
       error: String(row.error || "").slice(0, 160),
@@ -133,10 +174,11 @@ export function extractEvidence(rows = []) {
       output: String(row.resultPreview || row.error || "").slice(0, 240),
     });
     const output = String(row?.resultPreview || "");
+    if (targets) verifications.push({ at, index, retryKey, targets, command: tool, ok: row.ok === true });
     const looksLikeVerify = isVerification(tool, command, output);
-    if (looksLikeVerify) verifications.push({ at, retryKey, command: command || output.slice(0, 120), ok: row.ok !== false, viaOutput: !VERIFY_CMD.test(command) });
+    if (looksLikeVerify) verifications.push({ at, index, retryKey, command: command || output.slice(0, 120), ok: row.ok !== false, viaOutput: !VERIFY_CMD.test(command) });
   }
-  return { changes, verifications, failures };
+  return { changes, verifications, failures, readbacks, lastWrite };
 }
 
 /** 把多行输出压成一行可读摘要（日志/通知里不能换行）。 */
@@ -170,7 +212,7 @@ export function judgeDelivery({ rows = [], changedFiles = [], blockers = [], ver
   // 2026-11-01：strictness 由脑区 verification 权重决定；
   // strict = 声明已验证不算覆盖，loose = 声明即视为覆盖。
   const declareCounts = strictness !== "strict";
-  const { changes, verifications, failures } = extractEvidence(rows);
+  const { changes, verifications, failures, readbacks, lastWrite } = extractEvidence(rows);
   // 显式给出的改动（比如调用方自己有清单）也要算
   for (const f of changedFiles) if (f && !changes.has(f)) changes.set(f, 0);
   // 显式声明的已验证文件：把它当成"有证据"，但要写进 conditions 里提醒
@@ -179,7 +221,8 @@ export function judgeDelivery({ rows = [], changedFiles = [], blockers = [], ver
   const covered = [];
   const uncovered = [];
   for (const [file, changedAt] of changes) {
-    const ok = verifications.some((v) => v.ok && v.at > changedAt && covers(v.command, file));
+    const ok = readbacks.has(file) || verifications.some((v) =>
+      v.ok && later(v, changedAt, lastWrite.get(file)?.index) && checkCovers(v, file));
     if (ok || (declareCounts && declared.has(file))) covered.push(file);
     else uncovered.push(file);
   }
@@ -259,6 +302,7 @@ export function checkAuditedRunCompletion(rows, runId) {
   if (!runId) return { complete: true };
   const pending = new Map();
   const writes = new Map();
+  const readbacks = new Set();
   const checks = [];
   for (const [i, row] of rows.entries()) {
     if (row?.runId !== runId) continue;
@@ -272,14 +316,19 @@ export function checkAuditedRunCompletion(rows, runId) {
     pending.delete(key);
     if (CHANGE_TOOLS.has(row.tool) && row.ok === true) {
       const file = pathOfRow(before || row);
-      if (!isScratchPath(file)) writes.set(file, i);
+      if (!isScratchPath(file)) {
+        writes.set(file, i);
+        if (file && row.readback === true) readbacks.add(file);
+        else readbacks.delete(file);
+      }
     }
     const command = commandOf(String(before?.argsPreview || row.argsPreview || ""));
     if (row.tool === 'verify_check' || isVerification(row.tool,command,row.resultPreview || "")) {
-      checks.push({ at:i, command, retryKey:JSON.stringify([key,command]), ok:row.ok === true });
+      const targets = checkTargets(row.tool, before || row);
+      checks.push({ at:i, command, targets, retryKey:JSON.stringify([key,targets ? before?.argsPreview : command]), ok:row.ok === true });
     }
   }
-  const complete = [...writes].every(([file, at]) => checks.some(v => v.ok && v.at > at && covers(v.command,file)))
+  const complete = [...writes].every(([file, at]) => readbacks.has(file) || checks.some(v => v.ok && v.at > at && checkCovers(v,file)))
     && !checks.some(v => !v.ok && unresolved(v,checks));
   return !writes.size || complete
     ? { complete: true }

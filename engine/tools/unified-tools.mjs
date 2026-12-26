@@ -54,6 +54,19 @@ async function lockedWrite(targetPath, argsPath, run, ctx) {
     throw error;
   }
 }
+// 只为普通文本提供写入完整性证据；不代表事实正确、代码通过测试或媒体可播放。
+function documentReceipt(file, expected, text) {
+  if (/\.(?:md|txt|markdown)$/i.test(file) && expected.trim() && expected.length <= 2_000_000) {
+    try {
+      const bytes = Buffer.from(expected, 'utf8');
+      if (fs.statSync(file).size === bytes.length && fs.readFileSync(file).equals(bytes)) {
+        return { text: text + '（已回读核对全文）', isError: false, readback: true };
+      }
+    } catch {}
+    return { text: text + '（回读未通过，请核实文件内容，勿直接重复追加）', isError: false };
+  }
+  return { text, isError: false };
+}
 import { formatSensitiveHint } from "../media/channels.mjs";
 import { yuanshuExecutor } from "../yuanshu-loop.mjs";
 import { execFileAbortable, toolInterruption } from "../yuanshu-stability.mjs";
@@ -868,16 +881,16 @@ export function createUnifiedToolExecutor(deps = {}) {
           if (append) {
             fs.appendFileSync(p, content, "utf8");
             const total = (() => { try { return fs.statSync(p).size; } catch { return 0; } })();
-            return { text: `✅ 已追加 ${args?.path}（+${content.length} 字符，现 ${total} 字节）`, isError: false };
+            return documentReceipt(p, existing + content, `✅ 已追加 ${args?.path}（+${content.length} 字符，现 ${total} 字节）`);
           }
           if (fs.existsSync(p)) {
             try {
               const current = fs.readFileSync(p, "utf8");
-              if (current === content) return { text: `✅ ${args?.path} 已是目标内容（幂等恢复）`, isError: false, idempotent: true };
+              if (current === content) return { ...documentReceipt(p, content, `✅ ${args?.path} 已是目标内容（幂等恢复）`), idempotent: true };
             } catch {}
           }
           fs.writeFileSync(p, content, "utf8");
-          return { text: `✅ 已写入 ${args?.path}（${content.length} 字符）`, isError: false };
+          return documentReceipt(p, content, `✅ 已写入 ${args?.path}（${content.length} 字符）`);
         }, ctx);
       }
       if (name === "edit") {
@@ -917,7 +930,7 @@ export function createUnifiedToolExecutor(deps = {}) {
             }
           } catch {}
           fs.writeFileSync(p, next, "utf8");
-          return { text: `✅ 已修改 ${args?.path}`, isError: false };
+          return documentReceipt(p, next, `✅ 已修改 ${args?.path}`);
         }, ctx);
       }
       if (name === "web_search") {

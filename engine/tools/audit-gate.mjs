@@ -14,6 +14,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { currentInitiator, judgeAction } from "./initiator.mjs";
 import { currentRound } from "../round-context.mjs";
+import { claimTargetIds } from "../delivery-gate.mjs";
 
 export const AUDIT_REL = path.join("记忆", "运行时", "动作审计.jsonl");
 
@@ -77,6 +78,7 @@ export function createAuditGate({ wsRoot = ".", file = "", now = Date.now, soft 
       // 2026-10-30：先判"谁让它干的"。定时任务不许干的（删东西/对外发），人让做就放行。
       const verdict = judgeAction({ tool, args, initiator: who, rules });
       const base = { at: now(), tool: String(tool).slice(0, 64), session: scope.session, runId: scope.runId, initiator: who, argsHash: s.hash, argsPreview: s.preview, argsBytes: s.bytes, ...(scope.title ? { title: scope.title } : {}) };
+      if (tool === "verify_check") base.targetIds = claimTargetIds(args);
       if (!verdict.allow) {
         append({ ...base, phase: "denied", ruleId: verdict.ruleId, reason: verdict.reason });
         return { ok: false, denied: true, ruleId: verdict.ruleId, error: `被策略拒绝（${verdict.ruleId}）：${verdict.reason}` };
@@ -86,9 +88,9 @@ export function createAuditGate({ wsRoot = ".", file = "", now = Date.now, soft 
       return { ok: false, error: `审计写不进去，拒绝执行：${r.error}` };
     },
     /** 动作结束：补一行结果。失败不阻断（已经执行了）。 */
-    after({ tool = "", argsHash = "", ok = true, ms = 0, error = "", session = "", runId = "", title = "", initiator = "", resultPreview = "" } = {}) {
+    after({ tool = "", argsHash = "", readback = false, ok = true, ms = 0, error = "", session = "", runId = "", title = "", initiator = "", resultPreview = "" } = {}) {
       const scope = scopeOf({ session, runId, title });
-      append({ at: now(), phase: "after", tool: String(tool).slice(0, 64), argsHash: String(argsHash).slice(0, 32), ok: !!ok, ms: Number(ms) || 0, error: String(error).slice(0, 200), resultPreview: redactPreview(resultPreview).slice(0, 200), session: scope.session, runId: scope.runId, initiator: String(initiator || "").slice(0, 24), ...(scope.title ? { title: scope.title } : {}) });
+      append({ at: now(), phase: "after", ...(readback && ok ? {readback:true} : {}), tool: String(tool).slice(0, 64), argsHash: String(argsHash).slice(0, 32), ok: !!ok, ms: Number(ms) || 0, error: String(error).slice(0, 200), resultPreview: redactPreview(resultPreview).slice(0, 200), session: scope.session, runId: scope.runId, initiator: String(initiator || "").slice(0, 24), ...(scope.title ? { title: scope.title } : {}) });
     },
     /**
      * 轮次边界（2026-11-07）：定时任务/子代理/值班唤醒即使一整轮没调工具，
@@ -135,7 +137,7 @@ export function withAuditGate(execute, { gate, rules = [], sessionOf = (ctx) => 
     if (!begin.ok) return { text: `⛔ ${begin.error}`, isError: true, denied: !!begin.denied, ruleId: begin.ruleId || "" };
     try {
       const r = await execute(name, args, ctx);
-      gate.after({ tool: name, argsHash: begin.id, ok: !r?.isError, ms: Date.now() - started, error: r?.isError ? String(r?.text || "").slice(0, 160) : "", resultPreview: r?.text ? String(r.text).slice(0, 200) : "", session: sessionOf(ctx), runId: ctx?.runId || "", title: begin.title || "", initiator: begin.initiator || "" });
+      gate.after({ tool: name, argsHash: begin.id, readback: r?.readback === true && ["write","edit"].includes(name), ok: !r?.isError, ms: Date.now() - started, error: r?.isError ? String(r?.text || "").slice(0, 160) : "", resultPreview: r?.text ? String(r.text).slice(0, 200) : "", session: sessionOf(ctx), runId: ctx?.runId || "", title: begin.title || "", initiator: begin.initiator || "" });
       return r;
     } catch (e) {
       gate.after({ tool: name, argsHash: begin.id, ok: false, ms: Date.now() - started, error: String(e?.message || e).slice(0, 160), session: sessionOf(ctx), runId: ctx?.runId || "", title: begin.title || "", initiator: begin.initiator || "" });
