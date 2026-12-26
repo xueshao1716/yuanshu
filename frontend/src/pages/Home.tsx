@@ -41,6 +41,13 @@ export default function Home({ draft, decision, nav, launchRef }: {
   const [now, setNow] = useState(() => new Date())
   const [busy, setBusy] = useState(false)
   const [file, setFile] = useState(draft.file)
+  useEffect(() => {
+    const update = () => {
+      if (field.current) { field.current.value = draft.text; resize(); field.current.focus() }
+    }
+    window.addEventListener('yuanshu-draft-changed', update)
+    return () => window.removeEventListener('yuanshu-draft-changed', update)
+  }, [draft])
   const alive = useRef(false)
   const input = useRef<HTMLInputElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)

@@ -1,0 +1,42 @@
+.dynamic-trigger { position:relative }
+.dynamic-trigger b { position:absolute; top:0; right:0; min-width:17px; padding:0 4px; border-radius:12px; font-weight:600; font-size:11px; line-height:17px; background:var(--pi-accent); color:var(--pi-on-accent) }
+.dynamic-mask { position:fixed; inset:0; background:rgb(8 16 26 / .44); z-index:180 }
+.dynamic-center,.dynamic-toast { position:fixed; color:var(--pi-text); background:var(--pi-bg1); border:1px solid var(--pi-border); z-index:181; border-radius:var(--pi-r-lg,16px); box-shadow:0 12px 50px rgb(0 0 0 / .16); font-size:14px; line-height:1.65; overflow-wrap:anywhere }
+.dynamic-toast { top:calc(16px + var(--pi-safe-top,0px)); right:16px; text-align:left; width:min(360px,90vw); padding:14px 18px; z-index:175 }
+.dynamic-center { inset:0; margin:auto; width:min(960px,94vw); height:min(730px,90dvh); display:flex; flex-direction:column; overflow:hidden }
+.dynamic-center header,.dynamic-filters,.dynamic-center footer { display:flex; gap:8px; align-items:center; padding:8px 18px; border-bottom:1px solid var(--pi-border) }
+.dynamic-center header h2 { font-size:20px; font-weight:650 }
+.dynamic-center header span { margin-right:auto; color:var(--pi-dim); font-size:12px }
+.dynamic-center :is(button,select,summary) { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:44px; padding:0 10px; border-radius:var(--pi-r-md,8px); cursor:pointer; font-size:14px }
+.dynamic-center button:disabled { opacity:.55; cursor:default }
+.dynamic-center :is(button:hover,button[aria-pressed=true],button[aria-current=true],summary:hover) { color:var(--pi-accent); background:color-mix(in srgb,var(--pi-accent) 9%,transparent) }
+.dynamic-center button:focus-visible { outline:2px solid var(--pi-accent); outline-offset:-2px }
+.dynamic-body { flex:1; min-height:0; display:grid; grid-template-columns:41% minmax(0,1fr) }
+.dynamic-body>section { min-width:0; min-height:0; display:flex; flex-direction:column; border-right:1px solid var(--pi-border) }
+.dynamic-filters { padding:4px 10px; gap:2px }
+.dynamic-filters select { margin-right:auto; color:inherit; background:var(--pi-bg1); max-width:42%; padding:0 4px }
+.dynamic-list,.dynamic-center article { overflow:auto; overscroll-behavior:contain }
+.dynamic-list>div { border-bottom:1px solid var(--pi-border) }
+.dynamic-list>div>button { text-align:left; display:block; width:100%; padding:16px 20px; border-radius:0 }
+.dynamic-center small { display:block; font-size:12px; color:var(--pi-dim); font-variant-numeric:tabular-nums; margin-bottom:6px }
+.dynamic-center em { float:right; font-style:normal; color:var(--pi-accent) }
+.dynamic-list strong,.dynamic-toast strong,.dynamic-list span,.dynamic-toast span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
+.dynamic-list span,.dynamic-toast span { font-size:13px; color:var(--pi-dim); margin-top:4px }
+.dynamic-center article { padding:20px clamp(18px,3vw,40px) }
+.dynamic-center article h2 { font-size:21px; font-weight:650; line-height:1.42; margin:16px 0 }
+.dynamic-center p { margin:18px 0; white-space:pre-wrap }
+.dynamic-center article>button { margin:0 0 18px -10px; color:var(--pi-accent) }
+.dynamic-center article section { border-left:3px solid var(--pi-accent); padding-left:14px; margin:16px 0 }
+.dynamic-center footer { flex-wrap:wrap; padding:16px 0; margin-top:24px; border:0; border-top:1px solid var(--pi-border) }
+.dynamic-center footer button { border:1px solid var(--pi-border) }
+.dynamic-center footer button:last-child { color:var(--pi-on-accent); background:var(--pi-accent) }
+.dynamic-center summary { color:var(--pi-accent) }
+.dynamic-list details { padding:0 10px }
+.dynamic-center [role=alert],.dynamic-list>p { padding:4px 20px; color:var(--pi-dim) }
+@media(max-width:720px) {
+  .dynamic-center { width:100%; height:100dvh; padding:var(--pi-safe-top,0px) 0 var(--pi-safe-bottom,0px); border:0; border-radius:0 }
+  .dynamic-center header { padding:4px 10px; gap:3px }
+  .dynamic-body { grid-template-columns:100%; grid-template-rows:minmax(0,1fr) }
+  .dynamic-body>section,.dynamic-body>article { grid-area:1/1 }
+  .dynamic-body[data-selected=true]>section,.dynamic-body[data-selected=false]>article { visibility:hidden; pointer-events:none }
+}

@@ -473,7 +473,7 @@ export const RunsApi = {
 
 // 全局主动通知订阅（长任务做完 / 智能体主动汇报）。不绑定会话：没人盯着的会话做完了也能收到。
 // 首次连接不带游标 = 只收以后的；断线重连带上已收到的 seq，服务端补发期间错过的。
-export interface ServerNotice { id: string; seq: number; kind: string; title: string; body: string; sessionId: string; key: string; ts: number }
+export interface ServerNotice { id: string; seq: number; kind: string; title: string; body: string; sessionId: string; key: string; ts: number; workspace?: string; replay?: boolean; historyFailed?: boolean }
 export function streamNotifications(onNotice: (n: ServerNotice) => void): () => void {
   let closed = false
   let cursor: number | null = null
@@ -506,7 +506,10 @@ export function streamNotifications(onNotice: (n: ServerNotice) => void): () => 
           if (!data.length) continue
           try {
             const payload = JSON.parse(data.join('\n'))
-            if (type === 'subscribed' && cursor === null && Number.isInteger(payload.lastSeq)) cursor = payload.lastSeq
+            if (type === 'subscribed' && Number.isInteger(payload.lastSeq)) {
+              cursor = payload.lastSeq
+              window.dispatchEvent(new Event('yuanshu-dynamics-refresh'))
+            }
             else if (type === 'notify' && Number.isInteger(payload.seq)) { cursor = Math.max(cursor ?? 0, payload.seq); onNotice(payload) }
           } catch {}
         }

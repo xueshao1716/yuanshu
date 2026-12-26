@@ -236,6 +236,17 @@ export default function Tasks() {
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const formRef = useRef<HTMLElement>(null)
   const formPromptRef = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    const focusTask = () => {
+      const id = new URLSearchParams(location.hash.split('?')[1]).get('task')
+      if (!id || isLoading || !/^[\w-]+$/.test(id)) return
+      const card = document.getElementById('scheduled-' + id)
+      if (card) { card.scrollIntoView({block:'center'}); card.focus({preventScroll:true}) }
+    }
+    focusTask()
+    window.addEventListener('hashchange', focusTask)
+    return () => window.removeEventListener('hashchange', focusTask)
+  }, [isLoading])
 
   const toggleHistory = (id: string) => setExpanded(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n })
   const focusCreateForm = () => {
@@ -325,7 +336,7 @@ export default function Tasks() {
             const canArchive = t.state !== 'archived'
 
             return (
-              <div key={t.id} className={`task-card panel !p-3.5 card-hover group/task group ${t.running ? 'ring-1 ring-pi-accent/30' : attention ? 'ring-1 ring-pi-danger/30' : ''}`}>
+              <div key={t.id} id={'scheduled-' + t.id} tabIndex={-1} className={`task-card panel !p-3.5 card-hover group/task group ${t.running ? 'ring-1 ring-pi-accent/30' : attention ? 'ring-1 ring-pi-danger/30' : ''}`}>
                 <div className="task-card__body flex items-start gap-3">
                   <div className="w-11 h-11 rounded-pi-md bg-pi-accent/12 border border-pi-accent/25 flex flex-col items-center justify-center flex-shrink-0"
                     style={{ boxShadow: 'inset 0 1px 0 rgba(255,255,255,.06)' }}>

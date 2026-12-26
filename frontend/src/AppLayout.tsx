@@ -17,6 +17,7 @@ import TitleBar from './components/shell/TitleBar'
 import SetupWizard from './components/onboarding/SetupWizard'
 import { KeysApi, SystemApi, getApiBase, getToken, streamNotifications } from './api'
 import { armBrowserNotifications, notifyTaskDone } from './lib/notify'
+import DynamicCenter from './components/DynamicCenter'
 import { ackNativePush, clearNativePush, syncNativePush } from './lib/native-push'
 import Sidebar from './components/shell/Sidebar'
 import ChatArea from './components/chat/ChatArea'
@@ -247,10 +248,13 @@ export default function AppLayout() {
     armBrowserNotifications()
     return streamNotifications(n => {
       ackNativePush(n.seq)
+      if (n.replay) return
       const watching = n.kind === 'run' && document.visibilityState === 'visible' && n.sessionId === watchedSessionRef.current
-      if (!watching) void notifyTaskDone(n.title, n.body, n.kind === 'run' ? n.key : n.id)
+      const target = n.workspace ? {workspace:n.workspace,id:n.id} : undefined
+      window.dispatchEvent(new CustomEvent('yuanshu-dynamics-refresh',{detail:!watching && target ? n : null}))
+      if (!watching) void notifyTaskDone(n.title, n.body, n.kind === 'run' ? n.key : n.id, target)
     })
-  }, [authed])
+  }, [authed, token])
   // 手机壳：把服务器地址+令牌交给原生前台服务，App 进后台后它继续收通知；退出登录即清除
   const pushArmedRef = useRef(false)
   useEffect(() => {
@@ -302,6 +306,7 @@ export default function AppLayout() {
   const shortcuts = useStudioNav(route)
   const chatDrafts = useMemo(() => new Map<string, string>(), [token])
   const draft = useMemo<Draft>(() => ({ text: '' }), [token])
+  const dynamicIdentity = useMemo(() => crypto.getRandomValues(new Uint32Array(2)).join('-'), [token])
   const launchRef = useRef<Launch | null>(null)
   useEffect(() => {
     launchRef.current = null
@@ -434,9 +439,14 @@ export default function AppLayout() {
 
   /* ── 页面容器（非 chat 路由共用）── */
   // min-w-0：flex 子项默认 min-width:auto，内部宽表格会把整页撑出横向滚动（M3 手机审计修复）
+  const dynamics = <DynamicCenter key={dynamicIdentity} mobile={isMobile} studio={studio} analyze={text=>{
+    draft.text = [draft.text, text].filter(Boolean).join('\n\n')
+    if (route === 'home') window.dispatchEvent(new Event('yuanshu-draft-changed'))
+    else nav('home')
+  }} />
   const header = studio && (!isMobile || route === 'home') && !voiceViewOpen && (
     <StudioHeader pins={shortcuts.visible} route={route} nav={nav} pending={pending} accounts={() => setAccountsOpen(true)}
-      search={() => setPaletteOpen(true)}
+      dynamics={!isMobile && dynamics} search={() => setPaletteOpen(true)}
       sessions={route === 'chat' && (sidebarCollapsed || sidebarAutoHidden) ? () => {
         if (sidebarAutoHidden) setRightPanel('chat')
         if (sidebarCollapsed) toggleSidebar()
@@ -547,6 +557,7 @@ export default function AppLayout() {
               <span className="mobile-tab-label">{item.label}</span>
             </button>
           ))}
+          {dynamics}
         </nav>
 
         {mobilePanelOpen && (
@@ -603,6 +614,7 @@ export default function AppLayout() {
         <button className="desktop-rail-item flex items-center gap-2" aria-label="首页" aria-current={route==='home'?'page':undefined} onClick={()=>nav('home')}>
           <House size={18}/><span className="desktop-rail-label">首页</span>
         </button>
+        {dynamics}
         {RAIL_PRIMARY.map(railItem).map(n => (
           <T.Root key={n.route}>
             <T.Trigger asChild>

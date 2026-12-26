@@ -55,11 +55,27 @@ export function armBrowserNotifications() {
   document.addEventListener('click', ask, { once: true })
 }
 
-export async function notifyTaskDone(title: string, body: string, dedupeKey?: string) {
+export type DynamicTarget = { workspace: string; id: string }
+export async function pendingDynamic(): Promise<string | undefined> {
+  const bridge = (window as any).YuanshuBridge
+  try {
+    return bridge?.peekDynamic ? bridge.peekDynamic() : await getTauriInvoke()?.('peek_dynamic')
+  } catch { return undefined }
+}
+export function ackDynamic(target: string) {
+  const bridge = (window as any).YuanshuBridge
+  if (bridge?.ackDynamic) bridge.ackDynamic(target)
+  else void getTauriInvoke()?.('ack_dynamic', { target }).catch(() => {})
+}
+export function openDynamic(target: DynamicTarget) {
+  window.dispatchEvent(new CustomEvent('yuanshu-dynamic', { detail: target }))
+}
+export async function notifyTaskDone(title: string, body: string, dedupeKey?: string, target?: DynamicTarget) {
   if (seenRecently(dedupeKey)) return
   // Android 原生桥（已有实现，触发条件由调用方控制）
   try {
     const bridge = (window as any).YuanshuBridge
+    if (target && bridge?.notifyDynamic) { bridge.notifyDynamic(title, body, target.workspace, target.id); return }
     if (bridge?.notify) { bridge.notify(title, body); return }
   } catch {}
 
@@ -69,7 +85,11 @@ export async function notifyTaskDone(title: string, body: string, dedupeKey?: st
     try {
       const ok = await ensureTauriPermission()
       if (ok) {
-        await invoke('plugin:notification|notify', { options: { title, body } })
+        if (target) {
+          try { await invoke('notify_dynamic', { ...target, title }); return }
+          catch { /* Old shell or notification backend without activation support. */ }
+        }
+        await invoke('plugin:notification|notify', { options: { title, body: target ? '打开元枢「动态」查看本次详情' : body } })
       }
     } catch (e) {
       console.warn('[notify] Windows 系统通知发送失败:', e)
@@ -78,6 +98,9 @@ export async function notifyTaskDone(title: string, body: string, dedupeKey?: st
   }
   // 纯浏览器：已授权就弹系统通知，没授权则依赖页面内提示音 + toast
   try {
-    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') new Notification(title, { body })
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      const notice = new Notification(title, { body: target ? '点击查看本次详情' : body, tag: target?.id })
+      if (target) notice.onclick = () => { window.focus(); openDynamic(target); notice.close() }
+    }
   } catch {}
 }
