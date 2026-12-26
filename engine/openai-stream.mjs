@@ -180,6 +180,7 @@ export async function readOpenAIChatStream(body, opts = {}) {
   let buf = "";
   let mode = "unknown";
   let error = "";
+  let ended = false;
 
   const flushSseLines = (final) => {
     const parts = buf.split(/\r?\n/);
@@ -188,7 +189,7 @@ export async function readOpenAIChatStream(body, opts = {}) {
       const ev = consumeOpenAIStreamLine(line, acc);
       if (ev.error) error = ev.error;
       emit(opts, ev, acc, thinkEnded);
-      if (ev.done) return true;
+      if (ev.done) { ended = true; return true; }
     }
     return false;
   };
@@ -209,7 +210,14 @@ export async function readOpenAIChatStream(body, opts = {}) {
     const reader = body.getReader();
     while (true) {
       if (opts.signal?.aborted) return { aborted: true, message: acc.message() };
-      const { done, value } = await reader.read();
+      let chunk;
+      try { chunk = await reader.read(); }
+      catch (err) {
+        if (!opts.requireComplete) throw err;
+        error = "模型响应流中断";
+        break;
+      }
+      const { done, value } = chunk;
       if (done) {
         ingest(new Uint8Array(), true);
         break;
@@ -239,6 +247,9 @@ export async function readOpenAIChatStream(body, opts = {}) {
     }
   }
 
+  if (opts.requireComplete && mode === "sse" && !ended && !acc.metadata().finishReason) {
+    error ||= "模型响应流未完整结束";
+  }
   emit(opts, acc.finish(), acc, thinkEnded);
   if (!thinkEnded.value && acc.hasThink()) opts.onThinkEnd?.();
   return { message: acc.message(), ...acc.metadata(), error: error || undefined, aborted: !!opts.signal?.aborted };

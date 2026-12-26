@@ -18,9 +18,10 @@ async function classify(error) {
       if (!info || typeof info !== 'object') return 'stop'
     }
   }
-  const code = info.code || info.type
-  if ([400,404].includes(status)) return code === 'model_not_found' ? 'switch' : 'stop'
-  return !code || limits.has(code) ? 'switch' : 'stop'
+  // 只接受明确且一致的上游信号，不能让限流码掩盖权限或策略拒绝。
+  const codes = [info.code,info.type].filter(value=>value!=null)
+  const accepted = [400,404].includes(status) ? code=>code==='model_not_found' : code=>limits.has(code)
+  return codes.length && codes.every(accepted) ? 'switch' : 'stop'
 }
 
 export function compatibleRoutes(current, configured, available, base, defaultBase) {
@@ -54,14 +55,14 @@ export async function requestRound({ledger,turn,digest,route,candidates,send,loc
   for (;;) {
     signal?.throwIfAborted()
     const selected = record.next
-    if (!ledger.guard(turn,digest,record.attempt) || !selected ||
-        (selected!==route && (locked || !candidates().includes(selected)))) {
+    if (!ledger.guard(turn,digest,record.attempt) || !selected || !candidates().includes(selected) ||
+        (selected!==route && locked)) {
       throw new Error('授权、预算、通道或工具回执已变化，未发送模型请求。')
     }
     record = {...record,attempt:record.attempt+1,state:'sending',used:[...new Set([...record.used,selected])]}
     ledger.save(record)
     let response
-    try { response = await send(selected) } catch (error) { response = error }
+    try { response = await send(selected,record.attempt) } catch (error) { response = error }
     if (response?.ok) return response
     signal?.throwIfAborted()
     const kind = await classify(response)

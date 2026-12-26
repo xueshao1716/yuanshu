@@ -14,7 +14,15 @@ import { createRunEventLog } from '../../engine/run-event-log.mjs'
 import { createRunCheckpointWriter } from '../../engine/chat-history.mjs'
 import { checkpointBlockReason } from '../../engine/run-recovery.mjs'
 
-const invocation = () => ({ledger:ledger(),turn:2,digest:'snap',route:'p/a',candidates:()=>['p/b'], wait:async()=>{}})
+const invocation = () => ({ledger:ledger(),turn:2,digest:'snap',route:'p/a',candidates:()=>['p/a','p/b'], wait:async()=>{}})
+const limited = {status:429,code:'rate_limit_exceeded'}
+test('退避期间原通道被撤下，不能继续向旧端点重发',async ()=>{
+  const args=invocation()
+  let calls=0
+  args.wait=async()=>{args.candidates=()=>[]}
+  await assert.rejects(requestRound({...args,candidates:()=>args.candidates(),send:()=>{calls++;throw new Error('timeout')}}))
+  assert.equal(calls,1)
+})
 test('两次网络超时后重启仅余一次，退避 1/3 秒，耗尽不再发',async ()=>{
   const args = invocation(), delays = []
   let calls = 0
@@ -31,7 +39,7 @@ test('两次网络超时后重启仅余一次，退避 1/3 秒，耗尽不再发
 test('同一轮更换输入、请求状态不明、工具失败或取消时不再尝试',async ()=>{
   const args=invocation()
   let calls=0
-  args.send=()=>{calls++;return {status:429}}
+  args.send=()=>{calls++;return limited}
   args.ledger.canRetry=()=>false
   await assert.rejects(requestRound(args))
   assert.equal(calls,1)
@@ -41,7 +49,8 @@ test('同一轮更换输入、请求状态不明、工具失败或取消时不�
   assert.equal(calls,1)
 })
 test('鉴权、策略拒绝、未知类型不换路；持久化失败及撤权不发送',async ()=>{
-  for (const error of [{status:401},{status:403},{status:500},{status:429,code:'policy_denied'},new Error('429')]) {
+  for (const error of [{status:401},{status:403},{status:500},{status:429,code:'policy_denied'},new Error('429'),
+    {...limited,type:'permission_error'},new Response('{"error":{}}',{status:429}),{status:429}]) {
     let calls = 0
     await assert.rejects(requestRound({...invocation(),send:()=>{calls++;throw error}}))
     assert.equal(calls,1)
@@ -60,7 +69,7 @@ test('取消退避与切换前撤权都阻止下一次请求',async ()=>{
     let calls=0
     args.ledger.guard=()=>!calls
     await assert.rejects(requestRound({...args,signal:controller.signal,wait:async()=>controller.abort(),
-      send:()=>{calls++;throw cancel ? new Error('timeout') : {status:429}}}))
+      send:()=>{calls++;throw cancel ? new Error('timeout') : limited}}))
     assert.equal(calls,1)
   }
 })
@@ -69,14 +78,15 @@ function ledger() {
   let saved
   return { read:()=>saved, guard:()=>true, save:next=>{ saved = structuredClone(next) } }
 }
-async function mock(t, { repeat=false, locked=false, partial=false, managed=false }={}) {
+async function mock(t, { repeat=false, locked=false, partial=false, managed=false, network=false, stage=false, runtimeOnly=false }={}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(),'round-'))
   const calls = [], tools = [], notes = [], retry = ledger()
   const server = http.createServer(async (req,res)=>{
     let data = ''
     for await (const part of req) data += part
     calls.push(JSON.parse(data))
-    if (calls.length===2 && !partial) {
+    if (calls.length===2 && network) return res.destroy()
+    if (calls.length===2 && !partial && !stage && !runtimeOnly) {
       res.writeHead(429)
       return res.end('{"error":{"code":"rate_limit_exceeded"}}')
     }
@@ -84,7 +94,7 @@ async function mock(t, { repeat=false, locked=false, partial=false, managed=fals
     if (partial && calls.length===2) return res.end('data: {"choices":[{"delta":{"content":"半句"}}]}\n\ndata: {"error":{"message":"429"}}\n\n')
     const message = calls.length===1 || (repeat && calls.length===3)
       ? {content:null,tool_calls:[{id:'write-'+calls.length,type:'function',function:{name:'write',arguments:'{"path":"out.txt","content":"第一步"}'}}]}
-      : {content:'交付完成。'}
+      : {content:stage ? '' : '交付完成。'}
     res.end('data: '+JSON.stringify({choices:[{message}]})+'\n\ndata: [DONE]\n\n')
   })
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
@@ -96,7 +106,8 @@ async function mock(t, { repeat=false, locked=false, partial=false, managed=fals
   const models = ['a','foreign','incompatible','b'].map(id=>({provider:'mock-round',id,
     baseUrl:id==='foreign' ? baseUrl+'/other' : baseUrl, api:'openai-completions',
     ...(id==='incompatible'?{compat:{supportsTools:false}}:{})}))
-  const config = {authPath:'auth',modelsPath:'models',readJsonFile:file=>({'mock-round':file==='auth'?{key:'fixture'}:{models}})}
+  const config = {authPath:'auth',modelsPath:'models',readJsonFile:file=>file==='auth'
+    ? {'mock-round':{key:'fixture'}} : runtimeOnly ? {} : {'mock-round':{models}}}
   initDshKeys(config)
   initUnifiedChat({...config,cwd:root,wsRoot:root,getModelList:()=>models,getDefaultModel:()=>models[0],
     UNIFIED_TOOLS:[{type:'function',function:{name:'write',parameters:{type:'object'}}}],
@@ -134,10 +145,30 @@ async function mock(t, { repeat=false, locked=false, partial=false, managed=fals
     } finally { manager.dispose();eventLog.close() }
     return
   }
-  const result = await chat()
+  const result = await chat(stage ? {taskStage:{
+    prompt:()=>'',blocker:()=>false,ready:()=>false,isControl:()=>false,
+    execute:(name,args,dispatch)=>dispatch(name,args),
+  }} : {})
   return {result,calls,tools,retry,notes}
 }
 test('真实运行库保留尝试次数，工具一条记录，终检和完成回调各一次',t=>mock(t,{managed:true}))
+test('已授权的运行时模型没有配置文件条目，工具后仍能原路请求',async t=>{
+  const {result,calls} = await mock(t,{runtimeOnly:true})
+  assert.deepEqual(calls.map(c=>c.model),['a','a'])
+  assert.equal(result.text,'交付完成。')
+})
+test('同路重试后再次要求写入，原写入只执行一次',async t=>{
+  const {result,tools,calls} = await mock(t,{repeat:true,network:true})
+  assert.deepEqual(calls.map(c=>c.model),['a','a','a'])
+  assert.deepEqual(tools,['write'])
+  assert.equal(result.paused,true)
+})
+test('阶段未就绪时工具后空答也不重发',async t=>{
+  const {result,calls} = await mock(t,{stage:true})
+  assert.equal(calls.length,2)
+  assert.equal(result.paused,true)
+  assert.equal(result.resumeUnavailable,true)
+})
 
 test('工具已完成，429 只切换同端点兼容模型，沿用原结果',async t=>{
   const {result,calls,tools,retry,notes} = await mock(t)

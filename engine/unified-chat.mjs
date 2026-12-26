@@ -350,6 +350,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
   if (!key) return { error: `无 ${model.provider} 的 key` };
   const resolved = resolveAuth(model.provider);
   const store = _readJsonFile(_modelsPath);
+  const runtimeOnly = !store[model.provider];
   const mdef = (store[model.provider]?.models || []).find(m => m.id === model.id)
     || _getModelList().find(m => m.provider === model.provider && m.id === model.id);
   // 2026-09-16：**模型定义里的 baseUrl 优先**。auth.json 那份是账号级的，端点未必相同：
@@ -555,7 +556,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
   let pauseReason = 'tool_turn_limit';
   const executionStartedAt = Date.now();
   let executionToolCount = 0;
-  let switchedAfterTool = false;
+  let retriedAfterTool = false;
   let modelResponses = 0;
   let measuredTokens = 0;
   let hasUnknownUsage = false;
@@ -707,14 +708,22 @@ async function _unifiedChatCore(model, messages, opts = {}) {
     if (guarded) {
       const origin = { ...model, ...mdef, id:model.id, provider:model.provider };
       const route = model.provider + '/' + model.id;
-      const candidates = () => compatibleRoutes(origin, _readJsonFile(_modelsPath)[model.provider]?.models || [],
-        _getModelList(), base, resolved?.baseUrl).map(m => m.provider + '/' + m.id);
+      const candidates = () => {
+        const configured = _readJsonFile(_modelsPath)[model.provider];
+        const live = _getModelList();
+        // 运行时独有的模型只允许原路请求；撤下配置不能回落到缓存目录。
+        const definitions = runtimeOnly && !configured
+          ? live.filter(m => m.provider === origin.provider && m.id === origin.id)
+          : configured?.models || [];
+        return compatibleRoutes(origin, definitions.filter(m => m.enabled !== false), live, base,
+          resolveAuth(model.provider)?.baseUrl).map(m => m.provider + '/' + m.id);
+      };
       try {
         r = await requestRound({ ledger:opts.roundRetry, turn, digest:boundary.digest, route, candidates,
-          locked:opts.modelLocked, signal:opts.signal, send:selected => {
+          locked:opts.modelLocked, signal:opts.signal, send:(selected, attempt) => {
             if (_readJsonFile(_authPath)[model.provider]?.key !== key) throw new Error('授权已更改');
+            if (attempt > 1) retriedAfterTool = true;
             if (selected !== model.provider + '/' + model.id) {
-              switchedAfterTool = true;
               model = { ...model, id:selected.slice(model.provider.length+1) };
               opts.executionContext.model = model;
               opts.onNote?.('保留工具结果，本轮切换到 ' + selected);
@@ -780,6 +789,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
     let roundStreamed = false;
     const parsed = await (nativeMessages ? readMessagesStream : readOpenAIChatStream)(r.body, {
       signal: opts.signal,
+      requireComplete: !!guarded,
       // 思考写在正文里的通道（见 openai-stream.mjs）：compat.thoughtsInContent 显式开，gemini-4 系默认开
       thoughtsInContent: compat.thoughtsInContent ?? /^gemini-4/i.test(model.id),
       onThink: (t) => { roundStreamed = true; if (!taskStage) streamed = true; opts.onThink?.(t); },
@@ -795,7 +805,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       // 之前这里只返回 error，半截正文被丢掉 → 前端一闪而过、会话里一个字也不落。
       // 把已累积的正文（和 streamed 标记：前端已经收过，别再整段重推）一起交回收轮处。
       const streamedText = String(parsed.message?.content || "").trim();
-      return { error: parsed.error, text: taskStage ? null : streamedText, streamed };
+      return { error: guarded ? "模型响应中断或不完整" : parsed.error, text: taskStage ? null : streamedText, streamed, history, usedModel };
     }
     if (parsed.model) usedModel = { provider: model.provider, id: parsed.model };
     opts.onModel?.(usedModel);
@@ -809,11 +819,15 @@ async function _unifiedChatCore(model, messages, opts = {}) {
     reportBudget();
     const msg = parsed.message || {};
     const inspected = inspectToolCalls(msg.tool_calls);
-    if (switchedAfterTool && inspected.calls?.some(call => toolSandboxNeed(call.function?.name) !== 'read-only')) {
-      return stagePause('备用模型请求写入或设备操作，需先核对已完成的步骤。', 'review_after_switch', true);
+    if (retriedAfterTool && inspected.calls?.some(call => toolSandboxNeed(call.function?.name) !== 'read-only')) {
+      return stagePause('重试后模型请求写入或设备操作，需先核对已完成的步骤。', 'review_after_switch', true);
     }
-    const lengthLimited = ['length', 'max_tokens'].includes(parsed.finishReason);
+    const lengthLimited = ['length', 'max_tokens', 'max_output_tokens'].includes(parsed.finishReason);
     if (inspected.truncated || lengthLimited) {
+      if (guarded) return {
+        ...stagePause("模型输出被截断，未执行本次响应中的工具。请核对已完成的步骤。", "output_truncated", true),
+        text: taskStage ? null : splitAssistantPayload(msg).text, streamed,
+      };
       // 只丢弃无法解析的调用；同一响应里已经完整的调用仍然执行。
       // 没有完整调用时也不要把半截 JSON 写回 history，否则下一轮请求会再次 400。
       if (truncatedToolRetries >= MAX_TRUNCATED_TOOL_RETRIES) {
@@ -902,7 +916,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       continue;
     }
     // ══ P2 scavenge（Reasonix 借鉴，2026-08-19）：无 tool_calls 但思考里捞到合法工具调用 → 执行（带策略拦截）
-    const scavenged = switchedAfterTool || nativeMessages || tcs?.length ? [] : scavengeToolCalls(msg.reasoning_content || "", toolDefs, seenCalls);
+    const scavenged = retriedAfterTool || nativeMessages || tcs?.length ? [] : scavengeToolCalls(msg.reasoning_content || "", toolDefs, seenCalls);
     if (scavenged.length) {
       emptyTries = 0;
       if (!roundStreamed) {
@@ -933,6 +947,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
     const content = String(msg.content || "").trim();
     const { think, text } = splitAssistantPayload(msg);
     if (taskStage && !taskStage.ready()) {
+      if (guarded) return stagePause("工具记录已保留，阶段验收未完成，请核对后再处理。", "task_stage_incomplete", true);
       if (stageTextRetries++ >= 2) {
         return stagePause("执行器未收到完整阶段验收结果，已保留检查点。", "task_stage_incomplete");
       }
@@ -1940,6 +1955,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
       // 用户全程以为在用自己选的模型。换之前先说一声。
       writer.push('note', { text: `⚠️ ${failed.provider}/${failed.id} 不可用（${String(result.error).slice(0, 60)}），本轮改用 ${next.provider}/${next.id}` });
       const fb = await unifiedChat(next, history, chatOpts);
+      if (fb?.error && chatOpts.roundRetry?.started) result = fb;
       if (!fb?.error) {
         chatModel = next;
         switchedModel = { provider: next.provider, id: next.id, sameModel: false, reason: `主模型 ${failed.provider}/${failed.id} 不可用（${String(result.error).slice(0, 40)}），备用模型回答` };
@@ -1972,7 +1988,14 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     collected = abortedAssistantText(result);
     clearTask(taskId, "aborted"); finishEmotion(); return;
   }
-  if (!chatOpts.roundRetry?.started && result?.empty && !result.text) {
+  // 工具后只允许在请求发出点重试。收尾不得重放原问题，也不能把异常正文存成成功答复。
+  const pauseInvalidReply = reason => finishPausedChat({
+    history: result.history, usedModel: result.usedModel,
+    pauseReason: "invalid_model_reply", resumeUnavailable: true,
+    message: `${reason}。已保留工具记录，未自动重答，请先核对已完成的步骤。`,
+  });
+  if (result?.empty && !result.text) {
+    if (chatOpts.roundRetry?.started) return await pauseInvalidReply("模型未返回正文");
     // 同下方截断：用户指定的模型空回复也不静默换弱模型重答
     const fbModel = requestedModel ? null : pickFallbackExcluding(chatModel);
     if (fbModel) {
@@ -2026,6 +2049,10 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   }
   if (result?.paused) { await finishPausedChat(result); return; }
   if (!result || result.error) {
+    if (chatOpts.roundRetry?.started) return await finishPausedChat({
+      ...result, pauseReason: "model_request_failed", resumeUnavailable: true,
+      message: `${result?.error || "模型请求未完成"}。请先核对已完成的步骤，未自动重答。`,
+    });
     await deliverUnifiedMedia();
     if (mediaItems.length) {
       try { persistTrace(result?.history || []); } catch {}
@@ -2078,7 +2105,8 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   }
   // ══ NEEDS_PRO 自报升级（Reasonix P3，2026-08-19）：模型认为任务超纲 → 用 pro 模型重试一次（纯自报、无静默升级）
   const proMatch = NEEDS_PRO_RE.exec(text || "");
-  if (proMatch && !chatOpts.roundRetry?.started) {
+  if (proMatch) {
+    if (chatOpts.roundRetry?.started) return await pauseInvalidReply("模型请求升级，未返回最终答复");
     const proModel = routeProCandidate();
     if (proModel && (proModel.provider !== chatModel.provider || proModel.id !== chatModel.id)) {
       writer.push("note", { text: `🚀 模型自报任务超纲，升级 ${proModel.provider}/${proModel.id} 重试${proMatch[1] ? `（原因：${proMatch[1].trim()}）` : ""}…` });
@@ -2105,6 +2133,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   //    重复/空文本落盘，下次被当历史喂回模型 → 复读死循环。标记异常未解决，跳过 assistant 落盘。
   let anomalyUnresolved = false;
   if (anomaly.type !== "none") {
+    if (chatOpts.roundRetry?.started) return await pauseInvalidReply(anomaly.reason);
     console.log(`[元枢] 输出守卫(${anomaly.type}): ${chatModel.provider}/${chatModel.id} ${anomaly.reason} → 自动切换重试`);
     const fbModel = pickFallbackExcluding(chatModel);
     if (fbModel) {

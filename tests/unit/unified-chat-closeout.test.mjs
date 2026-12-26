@@ -16,6 +16,7 @@ import path from "node:path";
 import { initUnifiedChat, handleUnifiedChat, flushCloseoutQueue } from "../../engine/unified-chat.mjs";
 import { initDshKeys } from "../../engine/dsh-keys.mjs";
 import { initModelRouter } from "../../engine/model/router.mjs";
+import { initModelClient } from "../../engine/model/client.mjs";
 import { initContextLoader } from "../../engine/context-loader.mjs";
 import { initYuanshuWorkmem } from "../../engine/yuanshu-workmem.mjs";
 import { init as initEmotion } from "../../engine/emotion.mjs";
@@ -42,14 +43,15 @@ async function upstream(t, respond) {
 
 // 和 empty-fallback-handler.test.mjs 同一套最小接线：工作区全部落在临时目录，
 // 不让情绪/账本/工具写到真实工作区。
-function initHarness(t, root, baseUrl) {
+function initHarness(t, root, baseUrl, withFallback = false) {
   const model = { provider: "fixture", id: "chat-fixture", api: "openai-completions", baseUrl };
-  const models = [model];
+  const models = withFallback ? [{ ...model, id: "backup" }, model] : [model];
   const readJsonFile = (file) => (file === "auth"
     ? { fixture: { key: "test" } }
     : { fixture: { models } });
   initDshKeys({ authPath: "auth", modelsPath: "models", readJsonFile });
-  initModelRouter({ getModelList: () => models, getDefaultModel: () => model });
+  initModelClient({ authPath: "auth", modelsPath: "models", readJsonFile });
+  initModelRouter({ getModelList: () => models, getDefaultModel: () => models[0] });
   initContextLoader({ cwd: root });
   initYuanshuWorkmem(root);
   initEmotion(root);
@@ -62,7 +64,7 @@ function initHarness(t, root, baseUrl) {
     cwd: root,
     sessionDir: root,
     getAgentDir: () => root,
-    UNIFIED_TOOLS: [],
+    UNIFIED_TOOLS: withFallback ? [{ type: "function", function: { name: "lookup", parameters: { type: "object" } } }] : [],
     executeUnifiedTool: async () => ({ text: "ok", isError: false }),
   });
   return model;
@@ -90,6 +92,52 @@ async function runTurn({ model, entry, events, message, sessionId, writer }) {
     await flushCloseoutQueue();
   }
 }
+
+async function checkGuardedReply(t, response, invalidText, partial) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "yuanshu-round-closeout-"));
+  t.after(() => fs.rmSync(root, { recursive:true, force:true }));
+  let requests = 0;
+  const base = await upstream(t, res => {
+    requests++;
+    const first = sse({ choices: [{ message: { content: null, tool_calls: [
+      { id: "lookup-1", type: "function", function: { name: "lookup", arguments: "{}" } },
+    ] } }] });
+    res.end(requests === 1 ? first + "data: [DONE]\n\n" : response);
+  });
+  const model = initHarness(t, root, base, true);
+  const events = [], saved = [];
+  const writer = { push:(type,data) => events.push({type,data}) };
+  try {
+    await handleUnifiedChat(null, makeEntry(model,saved), "说句话", "round-anomaly", {}, undefined,
+      writer, false, "round-anomaly", model, null, {
+        roundRetry: { read: () => null, guard: () => true, save: () => {} },
+      });
+  } finally { await flushCloseoutQueue(); }
+  assert.equal(requests, 2);
+  assert.equal(saved.filter(m => m.role === "toolResult").length, 1);
+  assert.equal(saved.filter(m => m.role === "toolResult" && m.toolCallId === "lookup-1").length, 1);
+  if (invalidText) assert.ok(!JSON.stringify(saved).includes(invalidText));
+  if (partial) assert.ok(JSON.stringify(saved).includes(partial));
+  assert.equal(events.filter(e=>e.type==="done").length,0);
+  assert.ok(events.some(e=>e.type==="interrupted" && e.data.resumeUnavailable));
+}
+for (const reply of ["（交付文件）", "", "<<<NEEDS_PRO>>>"]) {
+  test(`工具后收到「${reply || "空答"}」时暂停，不另起整轮重答`, t =>
+    checkGuardedReply(t, sseMessage(reply) + "data: [DONE]\n\n", reply));
+}
+for (const [reason, tail] of [
+  ["上游报错", sse({error:{message:"stream failure"}})],
+  ["未正常结束", ""],
+  ["长度截断", sse({choices:[{delta:{},finish_reason:"length"}]}) + "data: [DONE]\n\n"],
+]) {
+  test(`工具后流式输出${reason}，保留回执和半句，不报完成`, t =>
+    checkGuardedReply(t, sseDelta("这一句没说完") + tail, null, "这一句没说完"));
+}
+test("工具后响应含残缺调用，不派发同包的完整调用", t =>
+  checkGuardedReply(t, sse({choices:[{message:{tool_calls:[
+    {index:0,id:"lookup-2",type:"function",function:{name:"lookup",arguments:"{}"}},
+    {index:1,id:"lookup-3",type:"function",function:{name:"lookup",arguments:"{"}},
+  ]}}]}) + "data: [DONE]\n\n"));
 
 test("A1：流式中途报错 → 半截正文落库 + 只发一次 done", async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "yuanshu-closeout-err-"));
