@@ -609,7 +609,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
   // If the process stopped after the provider emitted tool calls but before
   // the round finished, replay only those calls. The effects ledger decides
   // whether each call is reusable or must remain fail-closed.
-  const resumeCalls = toolDefs ? restorePendingToolPlan(history, opts.resumeToolPlan) : [];
+  const resumeCalls = toolDefs && !taskStage?.advance ? restorePendingToolPlan(history, opts.resumeToolPlan) : [];
   if (resumeCalls.length && toolDefs) {
     const resumeTurn = Number.isInteger(opts.resumeSnapshot?.turn) ? opts.resumeSnapshot.turn : turn;
     const resumed = await withToolIdentity(opts.executionContext, () => runYuanshuToolRound({
@@ -645,7 +645,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       const reason = taskStage.reason();
       return stagePause(taskStage.blocker(), reason, reason !== "task_stage_changed");
     }
-    if (taskStage && !toolDefs) {
+    if (taskStage && !taskStage.advance && !toolDefs) {
       return stagePause("当前模型无法调用阶段验收工具，任务未完成。请选择支持工具的模型。", "task_stage_model", true);
     }
     if (Date.now() >= continuation.deadline) { pauseReason = 'execution_budget'; break; }
@@ -658,6 +658,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
         history.push({ role: "system", content: `【伙伴中途插话】${text}\n以这句为准调整接下来的做法；已完成的工具结果仍然有效，原任务里没被这句改掉的部分照旧。` });
         try { opts.onSteer?.(text); } catch {}
       }
+      if (steered.length && taskStage?.advance) return stagePause("收到新要求，已停止原打包计划。请确认新目标。", "task_stage_changed", true);
     }
     if (turn >= batchLimit) {
       if (!continuation.automatic) break;
@@ -666,6 +667,15 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       batchLimit += maxTurns;
       const elapsedSeconds = Math.max(1, Math.round((Date.now() - executionStartedAt) / 1000));
       opts.onNote?.(`执行进度：${turn - continuation.startTurn} 轮 · ${executionToolCount} 次工具 · ${usageTotal() === null ? "用量未知" : `${usageTotal()} token`} · ${elapsedSeconds}s；剩余约 ${Math.ceil(Math.max(0, continuation.deadline - Date.now()) / 60000)} 分钟，正在自动接续。`);
+    }
+    if (taskStage?.advance) {
+      turn++;
+      opts.onCheckpoint?.({ phase: "tool_results", toolPlan: [], ...snapshot(turn) });
+      const verdict = await taskStage.advance({ sandboxMode: opts.sandboxMode, signal: opts.signal, deadline: continuation.deadline });
+      if (opts.signal?.aborted) return { aborted: true, history, text: null };
+      if (!verdict) continue;
+      if (!verdict.complete) return stagePause(verdict.message, verdict.reason, verdict.reason === "task_stage_state");
+      return { text: verdict.message, history, usedModel, streamed: false };
     }
     // request_tool 取回了新工具 → 从这一步起下发（工具事实与目录同步刷新）
     if (toolDefs && unlockKey && unlockedFor(unlockKey).join(",") !== unlockSig) {
@@ -1799,6 +1809,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   const taskStage = runContext?.checkpoint?.taskStages || (!skipTools && !imageIntent && !videoIntent && sandboxMode !== "read-only")
     ? createTaskStageExecution({
       runId: runContext?.runId, wsRoot: _cwd, effects: runContext?.effects, message,
+      contract: runContext?.clientContract ?? null,
       restored: runContext?.checkpoint?.taskStages, legacyResume: runContext?.resume === true,
       save: typeof runContext?.saveCheckpoint === "function" ? taskStages => runContext.saveCheckpoint({ taskStages }) : null,
       note: text => writer.push("note", { text }),
@@ -2055,7 +2066,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   }
   // 输出质量守卫（2026-08-19 机制化）：兑底通道统一检测 空回复/纯思考/复读 → 自动切 fallback 重试
   const rkU = sessionId || _findKeyByEntry(entry) || "new";
-  const anomaly = classifyAnomaly({ sessionKey: rkU, text, think: result.think || "", sessionFile: entry.sm?.sessionFile, baseline: replyBaseline });
+  const anomaly = taskStage?.advance ? { type: "none" } : classifyAnomaly({ sessionKey: rkU, text, think: result.think || "", sessionFile: entry.sm?.sessionFile, baseline: replyBaseline });
   // 2026-08-31 修复重复回话：守卫检测到异常（复读/空/纯思考/marker/amnesia）后，若备用模型也失败
   //    （fallback 无文本 / 无可用备用通道），text 仍是异常原文——此时绝不能把它写入会话，否则
   //    重复/空文本落盘，下次被当历史喂回模型 → 复读死循环。标记异常未解决，跳过 assistant 落盘。

@@ -144,6 +144,7 @@ import { savePlan, listPlans, readPlan, exportPlanFile, planStats } from "./engi
 import { createAsk, listAsks, handleReply, quietHours, pickAsk, resolveAsk } from "./engine/router-pending.mjs";
 import { judgeRun, describeVerdict, checkAuditedRunCompletion } from "./engine/delivery-gate.mjs";
 import { checkTaskStageCompletion } from "./engine/task-stage-execution.mjs";
+import { checkClientRun } from "./engine/client-delivery.mjs";
 import { runWithInitiator, DEFAULT_RULES } from "./engine/tools/initiator.mjs";
 import { getTeamToolContext } from "./engine/team-tool-context.mjs";
 import { createPolicyProvider, readPolicy, writePolicy, rollbackPolicy } from "./engine/tools/policy-store.mjs";
@@ -2628,7 +2629,7 @@ async function handleChat(req, res, body) {
     && typeof body.__runContext.saveCheckpoint === "function"
     && effectiveSandboxMode(getAgentDir(), sessionId, { planLock: !!entry.planPending }) !== "read-only"
     && !(directMediaMode(WS_ROOT) && detectMediaIntents(message).some(intent => ["image", "video"].includes(intent.type)))
-    && !!taskStageRequirements(message, CONFIG.cwd);
+    && !!(body.__runContext.clientContract || taskStageRequirements(message, CONFIG.cwd));
   const forceUnified = forceResumeUnified || useStagedUnified;
   const useAgent = piSdkAvailable && !!defaultModel && engineDecision.lead === "pi" && !forceUnified;
   const observedEngine = forceUnified ? "yuanshu" : engineDecision.lead === "dsh" ? "dsh" : useAgent ? "pi" : defaultModel ? "yuanshu" : "pi";
@@ -4248,13 +4249,15 @@ const runManager = createRunManager({
   instanceId: RUN_INSTANCE_ID,
   effects: runEffects,
   workspaceScope: () => CONFIG.cwd,
-  checkRunDelivery: run => checkTaskStageCompletion({
+  checkRunDelivery: run => run.clientContract ? checkClientRun(run, runEffects) : checkTaskStageCompletion({
     runId: run.id, wsRoot: CONFIG.cwd, effects: runEffects, state: run.checkpoint?.taskStages,
   }) ?? checkAuditedRunCompletion(auditGate.tail(4000), run.id),
   onRunFinished: run => {
     try { const d = checkDelivery({ runId: run?.id || "" }); if (d.verdict !== "GREEN") console.log(`[deliver] ${run?.id?.slice(0, 8)} ${d.verdict}：${d.summary}`.slice(0, 220)) } catch {}
     // 2026-10-31：她说要"做完自动推到手机/微信"——之前只发应用内，微信收不到，这次补上。
     const composeDone = async ({ run: r, secs, failed }) => {
+      if (r.clientContract) return { title: failed ? "元枢 · 打包失败" : "元枢 · 打包验收通过",
+        body: failed ? "客户端任务失败，请查看运行记录。" : (r.clientContract.device ? "包和真机检查通过，未发布。" : "包检查通过，未做运行实测，未发布。") };
       // 2026-11-03：人就在旁边（10 分钟内有消息）时，不推"长任务完成"——太吵
       const lastHuman = Number(globalThis.__lastUserMsgAt || 0);
       if (lastHuman && Date.now() - lastHuman < 10 * 60 * 1000) {

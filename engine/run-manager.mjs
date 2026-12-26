@@ -182,6 +182,7 @@ export function createRunManager({ store, eventLog, executeChat, instanceId, onS
       steering: { queue: [], sink: null, take() { return this.queue.splice(0) } },
       executionDeadlineAt: now + executionBudgetMs,
       runId: run.id,
+      clientContract: run.clientContract,
       attempt: Number.isInteger(run.checkpoint?.attempt) ? run.checkpoint.attempt : 0,
       resume: body?.resume === true,
       checkpoint: run.checkpoint || null,
@@ -310,14 +311,25 @@ export function createRunManager({ store, eventLog, executeChat, instanceId, onS
         const committed = store.get(running.id)
         try { onSessionUpdated?.({ run: committed || running }) } catch {}
         append(committed || running, 'session_updated', { sessionId: running.sessionId })
-        const delivery = checkRunDelivery?.(committed || running)
+        const candidate = committed || running
+        const delivery = candidate.clientContract && (!checkRunDelivery || candidate.checkpoint?.taskStages?.v !== 2)
+          ? null : await checkRunDelivery?.(candidate)
+        if (control.stopRequested || store.get(running.id)?.status === 'stopping') {
+          finish(running.id, 'stopped', { reason: 'user_stop' })
+          return
+        }
+        if (candidate.clientContract && delivery?.complete !== false
+            && (delivery?.complete !== true || delivery?.clientVerified !== true)) {
+          finish(running.id, 'interrupted', { reason: 'task_stage_state', message: '缺少客户端交付检查点或终检结果，请重新建任务。', resumeUnavailable: true })
+          return
+        }
         if (delivery?.complete === false && delivery.reason?.startsWith('task_stage_')) {
           finish(running.id, 'interrupted', { reason: delivery.reason, message: delivery.message,
             resumeUnavailable: delivery.reason !== 'task_stage_changed' && delivery.reason !== 'task_stage_incomplete' })
         } else if (delivery?.complete === false) {
           finish(running.id, 'failed', { reason: 'delivery_unverified', message: delivery.message || '文件改动尚未验证，任务未完成。' })
         } else {
-          finish(running.id, 'completed', {})
+          finish(running.id, 'completed', candidate.clientContract ? { message: delivery.message } : {})
         }
       }
     } catch (error) {

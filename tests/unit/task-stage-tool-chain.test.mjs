@@ -66,6 +66,18 @@ async function fixture(t, responses) {
   return { wsRoot, runId, effects, createStage, start, dispatched, requests, get state() { return state; } };
 }
 
+test('客户端缺构建器时保留检查点并由宿主收尾，不传递模型成功文本', async t => {
+  const f = await fixture(t, [answer('全部完成')]);
+  const checkpoints = [];
+  const taskStage = createTaskStageExecution({ runId: f.runId, wsRoot: f.wsRoot, effects: f.effects,
+    message: '重新打包四大客户端，安卓上次闪退', host: {}, save() {} });
+  const result = await f.start({ taskStage, onCheckpoint: p => checkpoints.push(p) });
+  assert.equal(result.paused, true);
+  assert.match(result.message, /未配置受信构建/);
+  assert.ok(checkpoints.at(-1).messages.some(m => m.role === 'user'));
+  assert.equal(f.requests.length, 0);
+});
+
 test('后台工具链拦截提前收尾，仅重试坏 JSON 所在阶段', async t => {
   const f = await fixture(t, [
     answer('提前宣告完成'),
