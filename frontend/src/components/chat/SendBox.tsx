@@ -39,7 +39,7 @@ interface Props {
   streaming: boolean
   executionBudget?: ExecutionBudget
   onStop: () => void
-  onSend: (text: string, files: FileAttachment[]) => void
+  onSend: (text: string, files: FileAttachment[], onSaved: () => void) => void
   /** 任务进行中时发送 = 中途插话；返回是否送达（失败保留输入）。 */
   onSteer?: (text: string) => Promise<boolean>
   onCommand?: (cmd: string) => void
@@ -261,8 +261,12 @@ export default function SendBox({ drafts, streaming, executionBudget, onStop, on
       return
     }
     if (!v || streaming || readingRef.current) return
-    onSend(v, files)
-    setValue(''); setFiles([]); setSlashQuery(null); setAtQuery(null)
+    onSend(v, files, () => {
+      setValue(prev => prev === value ? '' : prev)
+      setFiles(prev => prev.filter(f => !files.includes(f)))
+      setSlashQuery(null); setAtQuery(null)
+      if (drafts?.get(draftKey) === value) drafts.delete(draftKey)
+    })
     dismissKeyboardOnTouch()
   }
 

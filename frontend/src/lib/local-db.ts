@@ -76,9 +76,9 @@ export async function saveMessage(msg: LocalMessage): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite')
     const store = tx.objectStore(STORE_NAME)
-    const request = store.put(reconcileImageMessages([msg])[0])
-    request.onsuccess = () => resolve()
-    request.onerror = () => reject(request.error)
+    store.put(reconcileImageMessages([msg])[0])
+    tx.oncomplete = () => resolve()
+    tx.onabort = () => reject(tx.error)
   })
 }
 

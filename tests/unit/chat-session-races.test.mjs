@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chatFunction, chatEffect, deferred } from '../helpers/chat-function.mjs';
 import { hookRuntime } from '../helpers/hook-runtime.mjs';
+import { deliver, newMessage } from '../../frontend/src/lib/message-outbox.ts';
 
 function owner() {
   const viewOwnerRef = { current: 'A:1' }, sessionIdRef = { current: 'A' };
@@ -26,6 +27,10 @@ function sendEnv() {
   const env = owner(), pending = deferred(), connected = [], saved = [], errors = [];
   const streamRef = { current: null }, assistantMsgIdRef = { current: null };
   const scope = { ...env, currentSessionId: 'A', currentModel: 'auto/auto', streamRef, assistantMsgIdRef,
+    currentScope: () => 'profile', newMessage, deliver, loadActiveRun: () => saved.at(-1),
+    activeRunRef: {current:null}, finalizedStreamRef: {current:null},
+    messageStorage: { async add() {}, async transition() { return true; } },
+    refreshOutbox() {}, setUnsaved() {}, toast() {}, teardownAssembler() {},
     // 2026-11-11：发送键改由"有请求在飞"驱动，send 会写这个 setter 和两个探针时间戳
     setRequestInFlight() {}, lastEventAtRef: { current: 0 }, lastProbeAtRef: { current: 0 },
     speech: { stop() {} }, localStorage: { setItem() {}, getItem() { return null; } },
@@ -39,7 +44,7 @@ function sendEnv() {
 test('任务创建慢返回：保持A的消息身份，不接管B的流', async () => {
   const h = sendEnv(), work = h.send('原问题'), originalId = h.assistantMsgIdRef.current;
   h.env.switchTo('B'); h.assistantMsgIdRef.current = 'b-assistant'; h.streamRef.current = { text: 'B的流' };
-  h.pending.resolve({ runId: 'run-A', lastSeq: 0, status: 'running' }); await work;
+  h.pending.resolve({ runId: 'run-A', sessionId: 'A', lastSeq: 0, status: 'running' }); await work;
   assert.equal(h.connected.length, 0);
   assert.equal(h.saved.length, 1); assert.equal(h.saved[0].sessionId, 'A');
   assert.equal(h.saved[0].assistantMessageId, originalId); assert.equal(h.saved[0].stream.text, '');
@@ -68,6 +73,53 @@ function firstSend() {
     selectSession: id => selected.push(id), toast() {} };
   return { h, creation, selected, pendingSendRef, scope, send: chatFunction('send', scope) };
 }
+test('保存失败不清输入框、不开任务、允许再次发送', async () => {
+  const h = sendEnv(); let resets = 0, calls = 0;
+  h.scope.messageStorage.add = async () => { throw Error('quota'); };
+  h.scope.RunsApi.create = async () => { calls++; };
+  await h.send('消息', [{ path:'a', content:'b' }], () => resets++);
+  assert.equal(calls, 0); assert.equal(resets, 0);
+  assert.equal(h.streamRef.current, null);
+});
+test('核对控制回执时切到B：不显示到B，也不删除A的原件', async () => {
+  const h = sendEnv(), calls = [];
+  const row = { ...newMessage('profile', { sessionId: 'A', message:'继续' }), state:'pending' };
+  h.scope.RunsApi.receipt = () => h.pending.promise;
+  h.scope.messageStorage.transition = () => calls.push('removed');
+  const check = chatFunction('checkMessage', { ...h.scope, appendMessage: () => calls.push('shown') });
+  const work = check(row);
+  h.env.switchTo('B'); h.pending.resolve({control:'已继续'});
+  assert.equal(await work, false); assert.deepEqual(calls, []);
+});
+test('核对后只接原运行，游标写入后才删除原件', async () => {
+  const h = sendEnv(), order = [];
+  const row = { ...newMessage('profile', { sessionId: 'A', message:'打包' }), state:'pending' };
+  h.scope.RunsApi.receipt = async () => ({runId:'r',sessionId:'A',lastSeq:0,status:'completed'});
+  h.scope.RunsApi.create = assert.fail;
+  h.scope.messageStorage.transition = (item,next) => order.push([item.id,next]);
+  const check = chatFunction('checkMessage', { ...h.scope, activeRunRef:{current:null},
+    speech:{skipReply(){}}, connectRun: r => { order.push(r.runId); h.saved.push(r); } });
+  assert.equal(await check(row),true);
+  assert.deepEqual(order,['r',[row.id,null]]);
+});
+test('清理发件箱失败不能拆掉已连接的任务；已收尾的回执不重复播放', async () => {
+  const h = sendEnv();
+  const receipt = {runId:'r',sessionId:'A',lastSeq:0,status:'completed'};
+  let row;
+  h.scope.messageStorage.add = async item => { row = {...item,state:'pending'}; };
+  h.scope.messageStorage.transition = async (_,next) => { if (!next) throw Error('disk'); return true; };
+  const send = chatFunction('send', { ...h.scope, connectRun:r => { h.saved.push(r); h.scope.activeRunRef.current=r; } });
+  h.pending.resolve(receipt);
+  await send('打包');
+  assert.ok(h.streamRef.current);
+  h.scope.activeRunRef.current=null; h.streamRef.current=null; h.saved.pop();
+  h.scope.finalizedStreamRef.current='r';
+  h.scope.RunsApi.receipt=async()=>receipt;
+  h.scope.messageStorage.transition=async()=>true;
+  const check=chatFunction('checkMessage', { ...h.scope, speech:{skipReply(){}} });
+  assert.equal(await check(row),true);
+  assert.equal(h.connected.length,0);
+});
 test('首条消息等新会话渲染后再发，使用新视图而非80ms旧闭包', async () => {
   const f = firstSend(); let oldWrites = 0;
   f.scope.appendMessage = () => { oldWrites++; };

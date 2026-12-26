@@ -10,6 +10,10 @@ import Message from './Message'
 import { speech, autoSpeechEnabled } from '../../lib/speech'
 import ChatMediaProvider from './ChatMediaProvider'
 import SendBox from './SendBox'
+import MessageOutbox from './MessageOutbox'
+import { getApiBase, getToken } from '../../api'
+import { deliver, deliveryScope, newMessage, type Outgoing } from '../../lib/message-outbox'
+import { messageStorage } from '../../lib/message-storage'
 import RealtimeCall from '../voice/RealtimeCall'
 import TurnList from './TurnList'
 import ChatRunStatus from './ChatRunStatus'
@@ -77,6 +81,7 @@ interface ActiveRunRecord extends RunCursor {
   stream: StreamState
 }
 
+const currentScope = () => deliveryScope(getApiBase(), getToken())
 const activeRunKey = (sessionId: string) => `pi_active_run:${sessionId}`
 
 function loadActiveRun(sessionId: string): ActiveRunRecord | null {
@@ -399,6 +404,7 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
         if (exists) return prev.map(m => m.id === msg.id ? msg : m)
         return [...prev, msg]
       })
+      return true
     } catch (e) {
       console.error('[local-db] 保存消息失败:', e)
     }
@@ -465,7 +471,7 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
       }
       return [...prev, msg]
     })
-    saveToLocal(msg)
+    return saveToLocal(msg)
   }
 
   const reload = () => { if (currentSessionId) mutateMsgs() }
@@ -628,7 +634,6 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
     setRequestInFlight(false)
     lastProbeAtRef.current = 0
     // 只有持久化 Run 进入终态才收尾；普通 SSE 断线/错误事件不会结束后台任务。
-    try { localStorage.removeItem('pi_pending_msg') } catch {}
     // 收尾前强制落盘组装器缓冲，确保最后一截增量不丢
     asmRef.current?.flushNow()
     teardownAssembler()
@@ -1047,8 +1052,11 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
   }
 
   const creatingSessionRef = useRef(false)
-  const pendingSendRef = useRef<{ sessionId: string; owner: string; raw: string; files: FileAttachment[] } | null>(null)
-  const send = async (raw: string, attachFiles: FileAttachment[] = []) => {
+  const pendingSendRef = useRef<{ sessionId: string; owner: string; raw: string; files: FileAttachment[]; onSaved?: () => void } | null>(null)
+  const [outboxRevision, refreshOutbox] = useState(0)
+  const profile = currentScope()
+  const [unsaved, setUnsaved] = useViewState<Outgoing | null>(viewOwner, null)
+  const send = async (raw: string, attachFiles: FileAttachment[] = [], onSaved?: () => void, original?: Outgoing) => {
     const content = raw.trim(); if (!content || streamRef.current) return
     speech.stop()
     let sid = currentSessionId
@@ -1058,7 +1066,7 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
       try {
         const d = await SessionsApi.create()
         if (!isCurrentView() || sessionIdRef.current) return
-        pendingSendRef.current = { sessionId: d.id, owner: viewOwnerRef.current, raw, files: attachFiles }
+        pendingSendRef.current = { sessionId: d.id, owner: viewOwnerRef.current, raw, files: attachFiles, onSaved }
         sessionIdRef.current = d.id
         selectSession(d.id)
         void refreshSessions()
@@ -1067,6 +1075,7 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
       return // The committed new view sends with its own state, never this stale closure.
     }
     if (sessionIdRef.current !== sid) return
+    if (original && (original.body.sessionId !== sid || original.scope !== currentScope())) return
     const sendOwner = viewOwnerRef.current
     const ownsSend = () => viewOwnerRef.current === sendOwner && sessionIdRef.current === sid
     // 灵犀速记：/lx 灵感内容 → 记入「我的灵感」，不进对话流、不发给模型
@@ -1074,71 +1083,101 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
       const text = content.slice(3).trim()
       if (!text) { toast('用法：/lx 后面跟上灵感内容', 'error'); return }
       LingXiApi.add({ text, source: 'user' })
-        .then(() => toast('✨ 已记入灵犀·我的灵感'))
+        .then(() => { onSaved?.(); toast('✨ 已记入灵犀·我的灵感') })
         .catch(() => toast('灵犀记录失败', 'error'))
       return
     }
     // 用户消息防丢：引擎 agent.prompt 会自动把用户消息写入会话 JSONL（消息完成时 appendMessage），
     // 这里绝不能再手动预写一份到 JSONL——否则同一条 user 被写两份、parentId 相同，正是「重复+套旧答案」的根因。
     // 但前端自己的 IndexedDB 与服务端 JSONL 完全独立，写本地不会与引擎冲突，因此用 appendMessage 同时存本地。
-    let userMsgId = 'u' + Date.now();
-    try { localStorage.setItem('pi_pending_msg', JSON.stringify({ sid, content, at: Date.now() })) } catch {}
-    appendMessage({ id: userMsgId, role: 'user', text: content, ts: new Date().toISOString() })
-    scroll(true) // Only an explicit send (or return-to-bottom click) unlocks reading.
-    const assistantMessageId = 'a' + (Date.now() + 1)
+    let params: { temperature?: number; top_p?: number } | undefined
+    try { params = JSON.parse(localStorage.getItem('pi_params') || 'null') || undefined } catch {}
+    const item = original || newMessage(currentScope(), {
+      continuity: true, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      sessionId: sid, message: content, model: currentModel === 'auto/auto' ? undefined : currentModel,
+      files: attachFiles.length ? attachFiles : undefined, params,
+    })
+    const assistantMessageId = 'a' + item.id
     const initialStream = emptyStream()
-    assistantMsgIdRef.current = assistantMessageId // Capture before any await.
-    wasBackgroundRef.current = false // 新一轮开始，重置后台跟踪状态
+    assistantMsgIdRef.current = assistantMessageId
+    wasBackgroundRef.current = false
     streamRef.current = initialStream
-    setStream({ ...streamRef.current })
-    // 2026-11-11：从"发出去"这一刻就算有请求在飞（runId 还没回来，看门狗会等 activeRunRef 落地）
+    setStream({ ...initialStream })
     setRequestInFlight(true)
     lastEventAtRef.current = Date.now()
     lastProbeAtRef.current = 0
     makeAssembler()
-    // 模型参数（ParamsPanel 存 localStorage，随请求带给 server）
-    let params: { temperature?: number; top_p?: number } | undefined
-    try { params = JSON.parse(localStorage.getItem('pi_params') || 'null') || undefined } catch {}
-    try {
-      const created = await RunsApi.create({
-        continuity: true,
-        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        sessionId: sid,
-        clientRequestId: `web-${sid}-${userMsgId}`,
-        message: content,
-        model: currentModel === 'auto/auto' ? undefined : currentModel,
-        files: attachFiles.length ? attachFiles : undefined,
-        params,
-      })
-      if (created.control) {
-        if (!ownsSend()) return
-        // 这里只显示宿主摘要，不接入另一会话的事件流和完成提醒。
-        setRequestInFlight(false)
-        try { localStorage.removeItem('pi_pending_msg') } catch {}
-        teardownAssembler()
-        assistantMsgIdRef.current = null
-        streamRef.current = null
-        setStream(null)
-        appendMessage({ id: assistantMessageId, role: 'assistant', text: created.control, ts: new Date().toISOString() })
-        scroll()
-        return
-      }
-      const record: ActiveRunRecord = {
-        runId: created.runId,
-        sessionId: sid,
-        lastSeq: created.lastSeq || 0,
-        status: created.status,
-        assistantMessageId,
-        stream: initialStream,
-      }
-      if (!ownsSend()) { saveActiveRun(record); return }
-      connectRun(record)
-    } catch (error: any) {
-      if (!ownsSend()) return
-      updStream(p => ({ ...p, error: error?.status === 409 ? '当前会话已有任务运行中' : friendlyStreamError(error?.message || '创建任务失败') }))
-      finalize()
+    const release = () => {
+      if (!ownsSend() || assistantMsgIdRef.current !== assistantMessageId || activeRunRef.current) return
+      setRequestInFlight(false)
+      teardownAssembler()
+      assistantMsgIdRef.current = null
+      streamRef.current = null
+      setStream(null)
     }
-    scroll()
+    let stored = !!original
+    try {
+      if (!stored) {
+        await messageStorage.add(item)
+        stored = true
+        onSaved?.()
+        if (ownsSend() && item.scope === currentScope()) {
+          appendMessage({ id: 'u' + item.id, role: 'user', text: content, files: item.body.files, ts: new Date(item.at).toISOString() })
+          scroll(true)
+        }
+      }
+      const { receipt: created } = await deliver(item, messageStorage, currentScope,
+        body => RunsApi.create(body), RunsApi.receipt)
+      if (!created) { release(); return }
+      if ('control' in created) {
+        if (!ownsSend()) return
+        release()
+        if (!await appendMessage({ id: assistantMessageId, role: 'assistant', text: created.control, ts: new Date().toISOString() })) return
+        if (ownsSend()) scroll()
+      } else {
+        const record: ActiveRunRecord = {
+          runId: created.runId, sessionId: sid, lastSeq: 0, status: created.status,
+          assistantMessageId, stream: initialStream,
+        }
+        if (!ownsSend()) {
+          if (sessionIdRef.current === sid) return
+          if (!loadActiveRun(sid)) saveActiveRun(record)
+        } else {
+          connectRun(record)
+          scroll()
+        }
+        if (loadActiveRun(sid)?.runId !== record.runId) return
+      }
+      await messageStorage.transition({ ...item, state: 'pending' }, null)
+    } catch {
+      release()
+      if (!ownsSend()) return
+      if (!stored && !onSaved) setUnsaved(item)
+      toast(stored ? '请核对消息结果，勿重复发送' : '未能保存，消息没有发送，请检查本机存储', 'error')
+    } finally {
+      refreshOutbox(n => n + 1)
+    }
+  }
+  const checkMessage = async (item: Outgoing) => {
+    const here = () => isCurrentView() && sessionIdRef.current === item.body.sessionId && currentScope() === item.scope
+    if (!here() || item.state !== 'pending') return false
+    const { receipt } = await deliver(item, messageStorage, currentScope, RunsApi.create, RunsApi.receipt)
+    if (!receipt || !here()) return false
+    const assistantMessageId = 'a' + item.id
+    if ('control' in receipt) {
+      if (!await appendMessage({ id: assistantMessageId, role: 'assistant', text: receipt.control, ts: new Date(item.at).toISOString() })) return false
+    } else if (finalizedStreamRef.current !== receipt.runId) {
+      const cursor = loadActiveRun(item.body.sessionId)
+      if (cursor && cursor.runId !== receipt.runId) return false
+      if (!activeRunRef.current && !streamRef.current) {
+        const record = cursor || { ...receipt, assistantMessageId, stream: emptyStream() }
+        speech.skipReply(record.assistantMessageId)
+        connectRun(record)
+      }
+      if (loadActiveRun(item.body.sessionId)?.runId !== receipt.runId) return false
+    }
+    await messageStorage.transition(item, null)
+    return true
   }
   // 选项卡片（GenUI choice）点了 = 你的下一句话；流式中 send 自己会挡掉
   useEffect(() => {
@@ -1167,7 +1206,7 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
       return
     }
     pendingSendRef.current = null
-    void send(pending.raw, pending.files)
+    void send(pending.raw, pending.files, pending.onSaved)
   }
   // Runs after session teardown/restore effects, using the new session's closures.
   useEffect(flushPendingSend, [currentSessionId]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -1178,7 +1217,15 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
     const i = messages.findIndex(x => x.id === m.id)
     for (let j = (i < 0 ? messages.length : i) - 1; j >= 0; j--) {
       const prev = messages[j]
-      if (prev.role === 'user' && (prev.text || '').trim()) { void send(prev.text); return }
+      if (prev.role === 'user' && (prev.text || '').trim()) {
+        const files = prev.files || []
+        if (!files.every(f => 'content' in f && typeof f.content === 'string')) {
+          toast('附件原件已不可用，请重新附加后发送', 'error')
+          return
+        }
+        void send(prev.text, files as FileAttachment[])
+        return
+      }
     }
   }
 
@@ -1646,6 +1693,12 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
       )}
       <div className="mobile-composer border-t border-pi-border bg-pi-bg1 px-3 sm:px-4 py-2.5 flex-shrink-0">
         <div className="chat-reading-column mx-auto">
+          {currentSessionId && <MessageOutbox key={viewOwner + profile} scope={profile} sessionId={currentSessionId}
+            revision={outboxRevision} busy={requestInFlight} unsaved={unsaved?.scope === profile ? unsaved : null}
+            check={checkMessage} retry={item => {
+              if (item === unsaved) void send(item.body.message, item.body.files, () => setUnsaved(null))
+              else void send(item.body.message, item.body.files, undefined, item)
+            }} />}
           <SendBox key={sessionViewKey} drafts={chatDrafts} streaming={requestInFlight} executionBudget={stream?.executionBudget} onStop={stop} onSend={send} onSteer={steer} onCommand={runCommand}
             onOpenCall={() => setVoiceOpen(true)}
             voiceBusy={voiceBusy} onVoice={handleVoice} onVoiceTextReady={fn => { voiceTextRef.current = fn }}

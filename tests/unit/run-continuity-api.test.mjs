@@ -96,6 +96,8 @@ test('选择后版本变化、入队初始化失败均不能回显已接续',asy
 
 test('聊天在连接事件流前消费控制响应，不把旧会话消息拉到新会话',()=>{
   const source = fs.readFileSync(new URL('../../frontend/src/components/chat/ChatArea.tsx',import.meta.url),'utf8')
-  const send = source.slice(source.indexOf('const created = await RunsApi.create'),source.indexOf('connectRun(record)',source.indexOf('const created = await RunsApi.create')))
+  const start = source.indexOf('const send = async')
+  const send = source.slice(start,source.indexOf('connectRun(record)',start))
+  assert.ok(send.includes('await deliver(') && send.includes('RunsApi.create(body)'))
   assert.ok(send.includes('continuity: true') && send.includes('created.control') && send.includes('return'))
 })

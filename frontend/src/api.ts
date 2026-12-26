@@ -228,6 +228,7 @@ async function fetchViaDirect(path: string, init: RequestInit): Promise<Response
     if (e?.name === 'AbortError' || init.signal?.aborted) throw e
     try { directBridge()?.directFailed?.() } catch {}
     // A lost acknowledgement does not mean the server failed to start this job.
+    if (init.method === 'POST' && path === '/api/runs') throw e
     if (init.method === 'POST' && (path === '/api/image' || path === '/api/theme-packs')) {
       throw new Error('直连中断，请先检查资产库或主题库，确认结果后再操作')
     }
@@ -393,6 +394,9 @@ export interface RunStateView {
 }
 
 export const RunsApi = {
+  receipt: (body: object) => api<unknown>('/api/runs/receipt', {
+    method: 'POST', body: { ...body, stream: true }, timeoutMs: 12_000,
+  }),
   create: (body: any) => api<{ runId: string; sessionId: string; status: RunStatus; lastSeq: number; control?: string }>('/api/runs', {
     method: 'POST', body: { ...body, stream: true }, timeoutMs: 30_000,
   }),
