@@ -3,10 +3,16 @@ import { deriveRunObservability } from './run-observability.mjs'
 import { createBackgroundRecovery, newRecoveryPolicy, RUN_SLICE_MS, scopeKey, checkpointBlockReason } from './run-recovery.mjs'
 import { belongs, runControl } from './run-continuity.mjs'
 import { createMessageReceipts } from './message-receipts.mjs'
+import { createSupplements } from './run-supplements.mjs'
 import { admitVoiceRun } from './media/run-admission.mjs'
 import { createRunExecutionIdentity, isMotherExecutionCandidate } from './run-execution-identity.mjs'
 
 const TERMINAL = new Set(['completed', 'failed', 'stopped', 'interrupted'])
+
+function publicCheckpointEvent(data) {
+  const {phase, step, checkpointKind, turn, historyCount, historyDigest} = data || {}
+  return {phase, step, checkpointKind, turn, historyCount, historyDigest}
+}
 
 function createSseParser(onEvent) {
   let buffer = ''
@@ -134,7 +140,7 @@ export function createRunManager({ store, eventLog, executeChat, instanceId, onS
       runId: run.id,
       sessionId: run.sessionId,
       type,
-      data,
+      data: type === 'checkpoint' ? publicCheckpointEvent(data) : data,
     })
     if (effects && data?.effectKey) {
       try {
@@ -172,6 +178,7 @@ export function createRunManager({ store, eventLog, executeChat, instanceId, onS
     return event
   }
 
+  const supplements = createSupplements({store,executions,continuityActor,workspaceScope,append})
   const makeControl = (run, body, context = {}) => {
     const now = Date.now()
     // Only scheduler-owned continuations inherit the automatic window. A manual
@@ -266,12 +273,13 @@ export function createRunManager({ store, eventLog, executeChat, instanceId, onS
   const finish = (runId, status, data = {}) => {
     const control = executions.get(runId)
     identities.revoke(control)
-    const current = store.get(runId)
+    let current = store.get(runId)
     if (!current || TERMINAL.has(current.status)) return current
+    if (status === 'interrupted' && recovery.trySchedule(current, data.reason)) return store.get(runId)
+    current = supplements.settle(current)
     // 插话进来时引擎已过最后一轮：必须在终态事件之前留痕，前端收到终态就收尾了，排在后面等于没说。
     const leftover = control?.body?.__runContext?.steering?.take?.() || []
     if (leftover.length) { try { append(current, 'steer_unused', { count: leftover.length }) } catch {} }
-    if (status === 'interrupted' && recovery.trySchedule(current, data.reason)) return store.get(runId)
     const failureText = String(data.message || data.error || current.error || '')
     const resumableFailure = status === 'failed'
       && !!current.checkpoint?.historySnapshot
@@ -380,6 +388,7 @@ export function createRunManager({ store, eventLog, executeChat, instanceId, onS
   }
 
   const manager = {
+    supplements,
     receipts: createMessageReceipts(store, continuityActor, () => scopeKey(workspaceScope())),
     control(body, context) {
       return runControl(manager, body, context, continuityActor, () => scopeKey(workspaceScope()))
@@ -470,12 +479,14 @@ export function createRunManager({ store, eventLog, executeChat, instanceId, onS
       let scheduled = 0
       return orphaned.map(run => {
         if (run.stopRequestedAt || stoppingIds.has(run.id)) {
+          supplements.settle(run)
           const stopped = store.update(run.id, { status: 'stopped', resumeAvailable: false, error: null, stoppedAt: new Date().toISOString() })
           append(stopped, 'stopped', { reason: 'user_stop_before_restart' })
           return stopped
         }
         if (run.backgroundRecovery?.enabled && (!autoResume || scheduled >= batch)) return recovery.hold(run, autoResume ? 'restart_batch_limit' : 'restart_loop')
         if (recovery.trySchedule(run, 'server_restarted', { delayMs: 1000 + scheduled * staggerMs })) { scheduled++; onAutoResume?.(); return store.get(run.id) }
+        supplements.settle(run,'重启后缺少安全续办条件，未重新投递。')
         append(run, 'interrupted', { reason: 'server_restarted' })
         return store.update(run.id, { observability: deriveRunObservability(run, eventLog.readAfter(run.id, 0)) })
       })

@@ -83,7 +83,7 @@ function checkpointFor(run, patch = {}) {
     attempt: Number.isInteger(patch.attempt) && patch.attempt >= 0 ? patch.attempt : (current.attempt || 0),
     updatedAt: patch.updatedAt || current.updatedAt || run?.updatedAt || run?.createdAt || null,
   }
-  for (const key of ['team', 'turn', 'lastEventSeq', 'pendingSteps', 'completedSteps', 'uncertainSteps', 'checkpointKind', 'toolPlan', 'historySnapshot', 'historyDigest', 'historyCount', 'taskStages']) {
+  for (const key of ['supplements', 'team', 'turn', 'lastEventSeq', 'pendingSteps', 'completedSteps', 'uncertainSteps', 'checkpointKind', 'toolPlan', 'historySnapshot', 'historyDigest', 'historyCount', 'taskStages']) {
     if (patch[key] !== undefined) checkpoint[key] = patch[key]
     else if (current[key] !== undefined) checkpoint[key] = current[key]
   }

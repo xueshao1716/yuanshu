@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 const TERMINAL = new Set(['completed', 'failed', 'stopped', 'interrupted'])
 import { publicRecovery } from './run-recovery.mjs'
 import { deriveRunTitle } from './run-title.mjs'
@@ -21,7 +22,7 @@ function publicRun(run) {
   safe.title = safeTitle(run)
   if (safe.backgroundRecovery) safe.backgroundRecovery = publicRecovery(safe.backgroundRecovery)
   if (safe.checkpoint && typeof safe.checkpoint === 'object') {
-    const { historySnapshot, team, ...checkpoint } = safe.checkpoint
+    const { historySnapshot, supplements, team, ...checkpoint } = safe.checkpoint
     if (team) checkpoint.team = { launchId: team.launchId }
     if (Array.isArray(checkpoint.toolPlan)) {
       checkpoint.toolPlan = checkpoint.toolPlan.map(step => {
@@ -218,9 +219,23 @@ export function createRunApi({ manager, json, readContext = null, readDeliveries
         throw error
       }
     },
-    steer(res, runId, body) {
+    supplement(res, body, req, check = false) {
+      let result
+      try { result = manager.supplements.submit(body,{headers:req?.headers,socket:req?.socket},check) }
+      catch { return json(res,503,{error:'receipt_unknown'}) }
+      return json(res,result.status,result.data)
+    },
+    steer(res, runId, body, req) {
       try {
-        return json(res, 202, publicRun(manager.steer(runId, body?.message)))
+        const run = manager.get(runId)
+        if (!manager.supplements.owns(run,{headers:req?.headers,socket:req?.socket}))
+          return json(res,403,{error:'not_owner'})
+        if (body?.files?.length || body?.images?.length || (body?.sessionId && body.sessionId!==run.sessionId) ||
+            (body?.attempt ?? 0)!==run.checkpoint?.attempt) return json(res,409,{error:'invalid_target'})
+        const result = manager.supplements.submit({runId,sessionId:run.sessionId,attempt:run.checkpoint.attempt,
+          id:runId+':'+randomUUID(),sequence:Date.now(),message:body?.message,files:[]},req)
+        if (result.status!==200) return json(res,result.status,result.data)
+        return json(res, 202, publicRun(manager.get(runId)))
       } catch (error) {
         if (error?.code === 'run_not_found') return json(res, 404, { error: 'run_not_found' })
         if (error?.code === 'invalid_request') return json(res, 400, { error: 'invalid_message', expected: '非空字符串 message，最多 4000 字' })
