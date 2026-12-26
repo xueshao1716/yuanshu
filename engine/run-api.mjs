@@ -105,19 +105,24 @@ export function createRunApi({ manager, json, readContext = null, readDeliveries
       }))
       return json(res, 200, snapshot)
     },
+    receipt(res, body, req) {
+      const result = manager.receipts.lookup(body, { headers:req?.headers, socket:req?.socket })
+      return json(res, result.status, result.data)
+    },
     async create(res, body, req = null) {
-      try {
+      const context = { headers:req?.headers, socket:req?.socket }
+      const dispatch = async () => {
         if (body?.continuity === true && manager.control) {
-          const control = await manager.control(body, { headers:req?.headers, socket:req?.socket })
-          if (control) return json(res, 200, { control })
+          const control = await manager.control(body, context)
+          if (control) return { status:200, data:{control} }
         }
-        const run = manager.create(body, { headers: req?.headers, socket: req?.socket })
-        return json(res, 202, {
-          runId: run.id,
-          sessionId: run.sessionId,
-          status: run.status,
-          lastSeq: 0,
-        })
+        const run = manager.create(body, context)
+        return { status:202, data:{runId:run.id, sessionId:run.sessionId, status:run.status, lastSeq:0} }
+      }
+      try {
+        const result = String(body?.clientRequestId || '').startsWith('msg1-')
+          ? await manager.receipts.submit(body, context, dispatch) : await dispatch()
+        return json(res, result.status, result.data)
       } catch (error) {
         if (error?.code === 'session_busy') {
           return json(res, 409, { error: 'session_busy', activeRunId: error.activeRunId })

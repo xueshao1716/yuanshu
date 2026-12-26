@@ -172,6 +172,7 @@ export function createRunStore({ rootDir, now = () => new Date().toISOString(), 
   }
 
   return {
+    receiptDir: path.join(rootDir, 'message-receipts'),
     create(input) {
       if (!input?.sessionId) throw new Error('sessionId_required')
       if (!input?.clientRequestId) throw new Error('clientRequestId_required')

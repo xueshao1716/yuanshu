@@ -7848,6 +7848,7 @@ const API_ROUTES = [
     if (!t || t.status !== "running") return json(res, 200, { active: false, taskKey: tk || null, sessionId: sid || null });
     return json(res, 200, { active: true, taskKey: tk || null, sessionId: sid || null, stage: t.stage, toolName: t.toolName || null, startedAt: t.startedAt, updatedAt: t.updatedAt });
   }],
+  ["POST", "/api/runs/receipt", async (res, req) => runApi.receipt(res, await readBody(req, 12), req)],
   ["POST", "/api/runs", async (res, req) => { try { globalThis.__lastUserMsgAt = Date.now(); markRecentActivity(WS_ROOT); markOutreachReplied(WS_ROOT) } catch {} return runApi.create(res, await readBody(req, 12), req) }],
   // 2026-12-13：被中断、可续跑的会话清单（只读；自动续仍由 runManager.recover 管，有批次限流）
   // 2026-12-13：流程定义（SOP）的只读 + 编辑接口。存储 记忆/流程/<id>.json，保存前强校验。

@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events'
 import { deriveRunObservability } from './run-observability.mjs'
 import { createBackgroundRecovery, newRecoveryPolicy, RUN_SLICE_MS, scopeKey, checkpointBlockReason } from './run-recovery.mjs'
 import { belongs, runControl } from './run-continuity.mjs'
+import { createMessageReceipts } from './message-receipts.mjs'
 import { admitVoiceRun } from './media/run-admission.mjs'
 import { createRunExecutionIdentity, isMotherExecutionCandidate } from './run-execution-identity.mjs'
 
@@ -379,6 +380,7 @@ export function createRunManager({ store, eventLog, executeChat, instanceId, onS
   }
 
   const manager = {
+    receipts: createMessageReceipts(store, continuityActor, () => scopeKey(workspaceScope())),
     control(body, context) {
       return runControl(manager, body, context, continuityActor, () => scopeKey(workspaceScope()))
     },
