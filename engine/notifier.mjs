@@ -143,19 +143,29 @@ export function createNotifier({ file, center, workspace, wechat = null, now = D
     });
   }
 
-  function subscribe(res, req, after) {
+  const visible = e => !workspace || e.workspace === workspace
+  function subscribe(res, req, after, canView = () => true) {
     res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache", Connection: "keep-alive", "X-Accel-Buffering": "no" });
-    const sub = { write: (s) => { if (!res.writableEnded) res.write(s); } };
-    // after 缺省 = 只看以后的；显式给了游标才补发（重连不丢）
-    if (Number.isInteger(after)) for (const ev of events) if (ev.seq > after && (!ev.workspace || ev.workspace===workspace)) send(sub, {...ev,replay:true});
-    try { res.write(`event: subscribed\ndata: ${JSON.stringify({ lastSeq: seq })}\n\n`); } catch { /* 断开即忽略 */ }
-    subs.add(sub);
-    const hb = setInterval(() => { try { sub.write(": ping\n\n"); } catch { /* 断开即忽略 */ } }, 20000);
+    let hb
+    const close = () => { clearInterval(hb); subs.delete(sub) }
+    const sub = { write: (s) => {
+      if (res.writableEnded) return close()
+      let ok = false
+      try { ok = canView() } catch {}
+      if (!ok) { close(); res.end(); return }
+      res.write(s)
+    } };
+    subs.add(sub)
+    hb = setInterval(() => { try { sub.write(": ping\n\n"); } catch { close() } }, 20000);
     hb.unref?.();
-    req.on("close", () => { clearInterval(hb); subs.delete(sub); });
+    req.on("close", close);
+    // after 缺省 = 只看以后的；显式给了游标才补发（重连不丢）
+    if (Number.isInteger(after)) for (const ev of events) if (ev.seq > after && visible(ev)) send(sub, {...ev,replay:true});
+    try { sub.write(`event: subscribed\ndata: ${JSON.stringify({ lastSeq: seq })}\n\n`); } catch { close() }
   }
 
-  return { notify, runFinished, subscribe, list: (after = 0) => events.filter((e) => e.seq > after), get lastSeq() { return seq; }, get clients() { return subs.size; } };
+  return { notify, runFinished, subscribe, importHistory: () => center.importEvents(events),
+    list: (after = 0) => events.filter((e) => e.seq > after && visible(e)), get lastSeq() { return seq; }, get clients() { return subs.size; } };
 }
 
 export const NOTIFY_USER_TOOL = {

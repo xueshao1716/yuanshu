@@ -19,10 +19,18 @@ function references(e) {
   }
   return {source:['system','update','recovery'].includes(e.kind)?'system':'companion'}
 }
+function issueDetail(i) {
+  const tool=ref(i.tool)
+  if(tool && Number.isSafeInteger(i.n) && i.n>0) {
+    if(i.code==='failing') return tool+' 连续失败 '+i.n+' 次'
+    if(i.code==='loop') return tool+' 同参数重复 '+i.n+' 次'
+  }
+  return safeText(i.detail || i.reason || i.code,180) || '暂无原因记录'
+}
 function issuesOf(record) {
   return record.issues.map(i=>({
     title:safeText(i.title || i.tool,50) || '运行 '+ref(i.runId || record.id).slice(-6),
-    detail:safeText(i.detail || i.reason || i.code,180) || '暂无原因记录',
+    detail:issueDetail(i),
     evidence:safeText(i.samples?.[0],160),
     sessionId:i.runIds?.length>1 ? '' : ref(i.sessionId),
     runId:i.runIds?.length>1 ? '' : ref(i.runId), code:ref(i.code), tool:ref(i.tool)

@@ -1475,6 +1475,24 @@ function checkAuth(req) {
 
 // POST /api/ticket {scope} → {ticket, exp, scope}
 // 只认 Authorization: Bearer（URL 里的 ?token= 不能换票，否则票据就成了绕过 AUTH-003 的后门）。
+const notifyTickets = new Map()
+function dynamicActor(req) {
+  const auth = req.headers.authorization || ""
+  if (CONFIG.token && auth === "Bearer " + CONFIG.token) return "host"
+  const device = auth.startsWith("Bearer ") && verifyDeviceToken(WS_ROOT, auth.slice(7).trim())
+  return device?.capabilities?.includes("view") ? "device:" + device.id : null
+}
+function notificationAccess(req, url) {
+  if (req.headers.authorization) return () => !!dynamicActor(req)
+  const ticket = url.searchParams.get("ticket")
+  if (!ticket) return () => !!CONFIG.token && url.searchParams.get("token") === CONFIG.token
+  const actor = notifyTickets.get(ticket)?.actor
+  if (!actor || !verifyTicket(ticket,{scope:"stream:notify"}).ok) return () => false
+  // Bind a valid stream at connection time, then re-check device permission on each delivery.
+  const tokenAtOpen = CONFIG.token
+  return () => tokenAtOpen === CONFIG.token && (actor === "host" ||
+    getDeviceRecord(WS_ROOT, actor.slice(7))?.capabilities?.includes("view"))
+}
 async function handleTicketRoute(res, req) {
   const auth = String(req.headers.authorization || "");
   if (!auth.startsWith("Bearer ")) {
@@ -1492,6 +1510,11 @@ async function handleTicketRoute(res, req) {
   }
   try {
     const { ticket, exp } = issueTicket({ scope });
+    if ("stream:notify".startsWith(scope)) {
+      for (const [key, value] of notifyTickets) if (value.exp <= Date.now()) notifyTickets.delete(key)
+      const actor = dynamicActor(req)
+      if (actor) notifyTickets.set(ticket,{actor,exp})
+    }
     return json(res, 200, { ticket, exp, scope });
   } catch (e) {
     return json(res, 400, { error: String(e?.message || e).slice(0, 160), code: "TICKET_ISSUE_FAILED" });
@@ -5000,12 +5023,7 @@ function currentContextWindow() {
   } catch { return 0; }
 }
 const API_ROUTES = [
-  ...dynamicRoutes({ center: dynamicCenter, json, readBody, actorOf: req => {
-    const auth = req.headers.authorization || ""
-    if (auth === "Bearer " + CONFIG.token) return "host"
-    const device = auth.startsWith("Bearer ") && verifyDeviceToken(WS_ROOT, auth.slice(7).trim())
-    return device?.capabilities?.includes("view") ? "device:" + device.id : null
-  }}),
+  ...dynamicRoutes({ center: dynamicCenter, json, readBody, actorOf: dynamicActor }),
   ...createComputerRoutes({service:computerUse,json,readBody}),
   ...createPhoneRoutes({ hub: phoneHub, json, readBody }),
   ...createAppReleaseRoutes(process.env.YUANSHU_APK_DIR || [
@@ -6223,10 +6241,16 @@ const API_ROUTES = [
   ["POST", "/api/wechat/stop", wechatAction(() => wechat.stop())],
   ["POST", "/api/wechat/logout", wechatAction(() => wechat.logout())],
   ["POST", "/api/wechat/settings", wechatAction(async (req) => wechat.setNotify((await readBody(req, 1)).notify))],
-  ["GET", "/api/notify/stream", (res, req, url) => notifier.subscribe(res, req, url.searchParams.has("after") ? parseInt(url.searchParams.get("after"), 10) : undefined)],
+  ["GET", "/api/notify/stream", (res, req, url) => {
+    const allowed = notificationAccess(req,url)
+    if (!allowed()) return json(res,403,{error:"无权查看通知"})
+    return notifier.subscribe(res, req, url.searchParams.has("after") ? parseInt(url.searchParams.get("after"), 10) : undefined, allowed)
+  }],
   ["GET", "/api/agent-heartbeat", (res) => json(res, 200, agentBeat ? agentBeat.status() : { running: false })],
   ["POST", "/api/agent-heartbeat/beat", async (res) => json(res, 200, agentBeat ? await agentBeat.beat() : { error: "心跳未启用" })],
-  ["GET", "/api/notify/recent", (res, req, url) => json(res, 200, { events: notifier.list(parseInt(url.searchParams.get("after") || "0", 10) || 0), lastSeq: notifier.lastSeq })],
+  ["GET", "/api/notify/recent", (res, req, url) => notificationAccess(req,url)()
+    ? json(res, 200, { events: notifier.list(parseInt(url.searchParams.get("after") || "0", 10) || 0), lastSeq: notifier.lastSeq })
+    : json(res,403,{error:"无权查看通知"})],
   ["POST", "/api/wechat/notify", wechatAction(async (req) => { const b = await readBody(req, 1); return wechat.notifyOwner(String(b.text || '').slice(0, 2000), String(b.image || '').slice(0, 500), String(b.file || '').slice(0, 500)); })],
   // 邮件接入：Gmail + Outlook，2026-10-08
   ["GET", "/api/email/status", (res) => json(res, 200, emailBridge.status())],
@@ -9658,7 +9682,7 @@ ${rows.map((r) => `- [${r.status}${r.closed ? "/已结清" : ""}] ${r.text}\n  �
       }); // 技能自主沉淀钩子（09-03，Hermes 闭环）
       timeEngine.start();
     } catch (e) { console.log("[time-engine] 启动失败:", String(e?.message || e).slice(0, 100)); }
-    try { console.info("[动态] 历史核对", dynamicCenter.importEvents(notifier.list())) }
+    try { console.info("[动态] 历史核对", notifier.importHistory()) }
     catch { console.warn("[动态] 历史导入未完成，下次启动重试") }
     // 2026-11-07：值班程序——她自己写的「盯梢」：长期盯一件事，只有真的命中才唤醒她。
     // 值守是确定性检查（命令/HTTP/文件/到点），不花模型；命中后走 jobPool 跑一轮 prompt（复用排队/限并发/取消），

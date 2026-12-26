@@ -192,6 +192,7 @@ async function serve(t, routes) {
     URL, observeHttpRequest, respondHttpError,
     console: { log() {}, warn: (...args) => warnings.push(args.join(' ')) },
     CONFIG: { token: TOKEN },
+    notifyTickets: new Map(),
     // 真实实现：票据校验、路径白名单、换票逻辑
     verifyTicket, ticketScopeForPath,
     issueTicket, isTicketScopeAllowed, ALLOWED_TICKET_SCOPE_PREFIXES,
@@ -207,7 +208,7 @@ async function serve(t, routes) {
     WORKSHOP_PAGES: {}, reactStatic: null,
     json, readBody,
   });
-  vm.runInContext(declaration('checkAuth') + '\n' + declaration('handleTicketRoute'), context);
+  vm.runInContext(['checkAuth','dynamicActor','notificationAccess','handleTicketRoute'].map(declaration).join('\n'), context);
   const handleTicketRoute = vm.runInContext('handleTicketRoute', context);
   assert.equal(typeof handleTicketRoute, 'function', '必须能取到生产换票处理函数');
   context.API_ROUTES = [...routes, ['POST', '/api/ticket', (res, req) => handleTicketRoute(res, req)]];
@@ -215,8 +216,25 @@ async function serve(t, routes) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
-  return { base: `http://127.0.0.1:${server.address().port}`, warnings };
+  return { base: `http://127.0.0.1:${server.address().port}`, warnings, context };
 }
+
+test('通知流票据绑定签发设备，每次派发重新核实查看权',async t=>{
+  const {base,context}=await serve(t,[])
+  const device={id:'one',capabilities:['view']}
+  context.WS_ROOT='test'
+  context.verifyDeviceTokenCached=context.verifyDeviceToken=()=>device
+  context.getDeviceRecord=(_,id)=>id===device.id?device:null
+  const response=await fetch(base+'/api/ticket',{method:'POST',
+    headers:{Authorization:'Bearer device', 'Content-Type':'application/json'},
+    body:JSON.stringify({scope:'stream:'})})
+  assert.equal(response.status,200)
+  const {ticket}=await response.json()
+  const allowed=context.notificationAccess({headers:{}},new URL(base+'/api/notify/stream?ticket='+ticket))
+  assert.equal(allowed(),true)
+  device.capabilities=[]
+  assert.equal(allowed(),false)
+})
 
 const ROUTES = [
   ['GET', '/api/ws/file', (res) => { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end('PNG-BYTES'); }],

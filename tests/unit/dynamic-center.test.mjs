@@ -38,6 +38,17 @@ test('旧通知按明确编号幂等导入，原件过期不串到下一次，�
   assert.doesNotMatch(JSON.stringify(d),/新结果/)
   reopened.close()
 })
+test('电子狗保留实际 bash 失败次数与退出码，不暴露命令或凭据',()=>{
+  const {c,issue}=fixture()
+  Object.assign(issue,{code:'failing',tool:'bash',n:3,detail:'bash 连续失败 3 次',
+    samples:['`curl https://hidden.test` 退出码 28（“超时 token=private”）']})
+  c.append(dog('real'))
+  const d=c.detail('host','real')
+  assert.match(d.title,/打包.*bash 连续失败 3 次/)
+  assert.match(d.body,/退出码 28.*超时/)
+  assert.doesNotMatch(JSON.stringify(d),/curl|hidden\.test|private/)
+  c.close()
+})
 test('读状态和待处理分离，快照边界保护新消息，组以首条为准',()=>{
   const {c,issue}=fixture()
   c.append(dog('a')); c.append(dog('b',550000)); c.append(dog('c',610000))
@@ -87,6 +98,20 @@ test('先保存再扇出，失败仍送达且能补写，历史补发不再弹�
   const frames=[]
   n.subscribe({writeHead(){},write:s=>frames.push(s)},{on:(_,cb)=>cb()},0)
   assert.match(frames[0],/"replay":true/)
+  c.close()
+})
+test('通知流打开后撤销查看权，后续消息不再发给该设备',async()=>{
+  const {c,config}=fixture()
+  const n=createNotifier({wsRoot:join(config.file,'ws'),workspace,center:c})
+  let allowed=true,closed=false
+  const frames=[]
+  n.subscribe({writeHead(){},write:s=>frames.push(s),end:()=>{closed=true}},
+    {on(){}},0,()=>allowed)
+  allowed=false
+  await n.notify(event('later'))
+  assert.equal(closed,true)
+  assert.equal(n.clients,0)
+  assert.equal(frames.some(f=>f.includes('event: notify')),false)
   c.close()
 })
 test('未认证、撤权、工作台不匹配均拒绝；不使用客户端自报身份',async()=>{
