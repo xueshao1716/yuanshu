@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { deriveRunObservability } from './run-observability.mjs'
-import { createBackgroundRecovery, newRecoveryPolicy, RUN_SLICE_MS } from './run-recovery.mjs'
+import { createBackgroundRecovery, newRecoveryPolicy, RUN_SLICE_MS, scopeKey, checkpointBlockReason } from './run-recovery.mjs'
+import { belongs, runControl } from './run-continuity.mjs'
 import { admitVoiceRun } from './media/run-admission.mjs'
 import { createRunExecutionIdentity, isMotherExecutionCandidate } from './run-execution-identity.mjs'
 
@@ -80,7 +81,7 @@ function createExecutionIo({ headers = {}, socket = {}, onEvent }) {
   return { req, res, close }
 }
 
-export function createRunManager({ store, eventLog, executeChat, instanceId, onSessionUpdated = null, onRunFinished = null, checkRunDelivery = null, effects = null, workspaceScope = () => null, scheduleRecovery, identityNow = Date.now }) {
+export function createRunManager({ store, eventLog, executeChat, instanceId, onSessionUpdated = null, onRunFinished = null, checkRunDelivery = null, effects = null, workspaceScope = () => null, continuityActor = () => null, scheduleRecovery, identityNow = Date.now }) {
   const executions = new Map()
   const identities = createRunExecutionIdentity({ store, executions, instanceId, workspaceScope, now: identityNow })
   let recovery
@@ -347,6 +348,9 @@ export function createRunManager({ store, eventLog, executeChat, instanceId, onS
   }
 
   const manager = {
+    control(body, context) {
+      return runControl(manager, body, context, continuityActor, () => scopeKey(workspaceScope()))
+    },
     create(body, context = {}) {
       if (!body?.sessionId) throw Object.assign(new Error('sessionId_required'), { code: 'invalid_request' })
       if (!body?.clientRequestId) throw Object.assign(new Error('clientRequestId_required'), { code: 'invalid_request' })
@@ -381,6 +385,7 @@ export function createRunManager({ store, eventLog, executeChat, instanceId, onS
       if (existing) return existing
       const voiceTaskAdmission = admitVoiceRun(store.readAdmissionSnapshot(), context)
       const run = store.create({ ...body, voiceTaskAdmission, motherIdentityEligible: isMotherExecutionCandidate(body) && !voiceTaskAdmission,
+        continuityActor: !body.workflow && !body.origin && !voiceTaskAdmission ? continuityActor(context) : null,
         ownerId: instanceId, backgroundRecovery: newRecoveryPolicy(workspaceScope(), body.backgroundRecovery !== false) })
       return enqueue(run, body, context, () => effects?.initialize?.(run.id))
     },
@@ -445,6 +450,14 @@ export function createRunManager({ store, eventLog, executeChat, instanceId, onS
     resume(runId, context = {}) {
       const current = store.get(runId)
       if (!current) throw Object.assign(new Error('run_not_found'), { code: 'run_not_found' })
+      if (current.continuityActor && !context.automaticRecovery) {
+        if (!belongs(current, continuityActor(context), scopeKey(workspaceScope())))
+          throw Object.assign(new Error('run_not_found'), { code:'run_not_found' })
+        if (current.stopRequestedAt || current.approvalRequired || !['failed','interrupted'].includes(current.status) ||
+            (context.expectedAttempt !== undefined && current.checkpoint?.attempt !== context.expectedAttempt) ||
+            (context.controlKey && current.controlKeys?.includes(context.controlKey)) || checkpointBlockReason(current, effects))
+          throw Object.assign(new Error('resume_unavailable'), { code:'resume_unavailable' })
+      }
       if (TERMINAL.has(current.status) && !current.resumeAvailable) return current
       if (!current.resumeAvailable) throw Object.assign(new Error('resume_unavailable'), { code: 'resume_unavailable' })
       if (store.findActiveBySession(current.sessionId)) throw Object.assign(new Error('session_busy'), { code: 'session_busy', activeRunId: store.findActiveBySession(current.sessionId).id })
@@ -455,6 +468,7 @@ export function createRunManager({ store, eventLog, executeChat, instanceId, onS
       recovery.cancel(runId)
       const nextAttempt = Number.isInteger(checkpoint.attempt) ? checkpoint.attempt + 1 : 1
       const queued = store.update(runId, {
+        ...(context.controlKey ? { controlKeys:[...(current.controlKeys || []),context.controlKey] } : {}),
         status: 'queued',
         ...(voiceTaskAdmission ? { voiceTaskAdmission } : {}),
         ownerId: instanceId,

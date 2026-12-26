@@ -73,6 +73,10 @@ export function recoveryBlockReason(run, { effects, scope, reserved = false, now
   if (run.checkpoint?.team || run.request?.workflow) return 'team_requires_review'
   if (!Number.isFinite(Date.parse(policy.deadlineAt)) || Date.parse(policy.deadlineAt) <= now) return 'deadline_reached'
   if (!Number.isInteger(policy.used) || policy.used < 0 || policy.used > MAX_RESUMES || (!reserved && policy.used >= MAX_RESUMES)) return 'limit_reached'
+  return checkpointBlockReason(run, effects)
+}
+
+export function checkpointBlockReason(run, effects) {
   const checkpoint = run.checkpoint
   const stage = checkpoint?.taskStages
   const stagedPlan = checkpoint?.checkpointKind === 'tool_plan' && stage?.v === 1 && stage.runId === run.id

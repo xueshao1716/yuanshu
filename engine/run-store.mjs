@@ -202,6 +202,7 @@ export function createRunStore({ rootDir, now = () => new Date().toISOString(), 
         sessionId: input.sessionId,
         clientRequestId: input.clientRequestId,
         ownerId: input.ownerId || null,
+        ...(input.continuityActor ? { continuityActor: input.continuityActor } : {}),
         status: 'queued',
         // 顶层 title 是给人看的（≤40 字）；老记录没有这个字段，读时再按同一套规则推导。
         title,

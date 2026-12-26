@@ -99,6 +99,7 @@ export function createClientDelivery({ contract, runId, effects, save, restored,
     }
     effects.complete(runId, key, proof);
     item[action] = key;
+    if (action === 'inspect' || action === 'device') state.lastVerifiedAt = new Date().toISOString();
     item.digest = proof.digest;
     item.error = null;
     persist();

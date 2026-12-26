@@ -1101,6 +1101,8 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
     try { params = JSON.parse(localStorage.getItem('pi_params') || 'null') || undefined } catch {}
     try {
       const created = await RunsApi.create({
+        continuity: true,
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         sessionId: sid,
         clientRequestId: `web-${sid}-${userMsgId}`,
         message: content,
@@ -1108,6 +1110,19 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
         files: attachFiles.length ? attachFiles : undefined,
         params,
       })
+      if (created.control) {
+        if (!ownsSend()) return
+        // 这里只显示宿主摘要，不接入另一会话的事件流和完成提醒。
+        setRequestInFlight(false)
+        try { localStorage.removeItem('pi_pending_msg') } catch {}
+        teardownAssembler()
+        assistantMsgIdRef.current = null
+        streamRef.current = null
+        setStream(null)
+        appendMessage({ id: assistantMessageId, role: 'assistant', text: created.control, ts: new Date().toISOString() })
+        scroll()
+        return
+      }
       const record: ActiveRunRecord = {
         runId: created.runId,
         sessionId: sid,

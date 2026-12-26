@@ -4249,6 +4249,16 @@ const runManager = createRunManager({
   instanceId: RUN_INSTANCE_ID,
   effects: runEffects,
   workspaceScope: () => CONFIG.cwd,
+  continuityActor: context => {
+    const auth = context?.headers?.authorization;
+    if (!auth?.startsWith('Bearer ')) return null;
+    if (CONFIG.token && auth === 'Bearer ' + CONFIG.token) return 'host';
+    // 续办不使用 5 秒设备缓存，撤销配对后不能凭旧页面重新排队。
+    try {
+      const device = verifyDeviceToken(WS_ROOT, auth.slice(7));
+      return device?.id ? 'device:' + device.id : null;
+    } catch { return null; }
+  },
   checkRunDelivery: run => run.clientContract ? checkClientRun(run, runEffects) : checkTaskStageCompletion({
     runId: run.id, wsRoot: CONFIG.cwd, effects: runEffects, state: run.checkpoint?.taskStages,
   }) ?? checkAuditedRunCompletion(auditGate.tail(4000), run.id),

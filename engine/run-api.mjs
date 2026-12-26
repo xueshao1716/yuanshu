@@ -17,7 +17,7 @@ function safeTitle(run) {
 
 function publicRun(run) {
   if (!run) return run
-  const { request, ...safe } = run
+  const { request, continuityActor, controlKeys, roundRetry, ...safe } = run
   safe.title = safeTitle(run)
   if (safe.backgroundRecovery) safe.backgroundRecovery = publicRecovery(safe.backgroundRecovery)
   if (safe.checkpoint && typeof safe.checkpoint === 'object') {
@@ -107,6 +107,10 @@ export function createRunApi({ manager, json, readContext = null, readDeliveries
     },
     async create(res, body, req = null) {
       try {
+        if (body?.continuity === true && manager.control) {
+          const control = await manager.control(body, { headers:req?.headers, socket:req?.socket })
+          if (control) return json(res, 200, { control })
+        }
         const run = manager.create(body, { headers: req?.headers, socket: req?.socket })
         return json(res, 202, {
           runId: run.id,

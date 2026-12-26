@@ -1,5 +1,6 @@
 import { packages } from './client-contract.mjs'
 import { validState } from './client-evidence.mjs'
+import { hashArgs } from './run-effects.mjs'
 
 const names = new Map([['四大客户端打包','四端打包'], ['四端打包','四端打包'],
   ['打包四大客户端','四端打包'], ['手机打包','安卓打包'], ['文件任务','文件任务'], ['后台任务','后台任务'],
@@ -76,5 +77,35 @@ export function describeRun(run) {
   const steps = run.checkpoint?.completedSteps?.length
   const record = done.length ? '包检通过：'+done.join('、') : steps ? '已记录 '+steps+' 项工具结果' : '未核验'
   return [title(run)+' #'+run.id, state, '上次记录：'+record, ...missing,
-    '最后核验：'+(stamp(run.lastVerifiedAt) || '未记录')].join(' · ')
+    '最后核验：'+(stamp(stage?.lastVerifiedAt) || '未记录')].join(' · ')
+}
+
+export async function runControl(manager, body, context, identify, scope) {
+  if (!body.sessionId || !body.clientRequestId || body.workflow || body.origin || body.files?.length) return null
+  const cmd = parseControl(body.message)
+  if (!cmd) return null
+  const records = await manager.listAsync()
+  const actor = identify(context)
+  if (!actor) return '无法确认当前身份，请在原会话查看任务。'
+  const { total, page, uncertainDate } = selectRuns(records,cmd,{
+    actor, scope:scope(), sessionId:body.sessionId, timeZone:body.timeZone,
+  })
+  if (!total) return cmd.local ? null : '未找到匹配的任务。可发送“查看待办”，旧记录请回原会话查看。'
+  const run = page[0]
+  if (cmd.action === 'resume' && total === 1 && !uncertainDate) {
+    if (!run.resumeAvailable || !['interrupted','failed'].includes(run.status)) return describeRun(run)+'。本次未启动。'
+    try {
+      const controlKey = hashArgs([body.sessionId, body.clientRequestId])
+      manager.resume(run.id, { ...context, expectedAttempt:run.checkpoint?.attempt, controlKey })
+      return '已接续原任务 #'+run.id+'。可回原会话查看，或发送“查看 #'+run.id+'”。'
+    } catch (error) {
+      if (error.code === 'session_busy') return '原会话正在执行其他任务，本次未启动。'
+      if (error.code === 'run_not_found') return '未找到匹配的任务。'
+      if (error.code === 'resume_unavailable') return '任务状态已变化、重复请求或需核对授权和执行记录。请回原会话查看，本次未启动。'
+      throw error
+    }
+  }
+  const more = total > (cmd.page || 1)*20 ? '；可发送“查看待办 第'+((cmd.page || 1)+1)+'页”' : ''
+  const hint = cmd.action === 'resume' ? (uncertainDate ? '无法核对日期' : '有多个匹配任务')+'，请指定编号。' : ''
+  return [hint+'共 '+total+' 项。续办请发送“继续 #编号”'+more, ...page.map(describeRun)].join('\n\n')
 }

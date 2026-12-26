@@ -393,7 +393,7 @@ export interface RunStateView {
 }
 
 export const RunsApi = {
-  create: (body: any) => api<{ runId: string; sessionId: string; status: RunStatus; lastSeq: number }>('/api/runs', {
+  create: (body: any) => api<{ runId: string; sessionId: string; status: RunStatus; lastSeq: number; control?: string }>('/api/runs', {
     method: 'POST', body: { ...body, stream: true }, timeoutMs: 30_000,
   }),
   get: (runId: string) => api<RunInfo>(`/api/runs/${encodeURIComponent(runId)}`),
