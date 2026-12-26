@@ -1265,13 +1265,10 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
   const steer = async (raw: string) => {
     const text = raw.trim()
     if (!text) return false
-    // 输入框一发送就进入插话态，但 runId 要等 create 返回（真机常有几秒）。这段空窗里的插话不能静默吞掉。
-    const sid = sessionIdRef.current
-    for (let i = 0; i < 60 && !activeRunRef.current && streamRef.current && sessionIdRef.current === sid; i++)
-      await new Promise(r => setTimeout(r, 250))
+    if (!isCurrentView()) return false
     const active = activeRunRef.current
     if (!active) { toast('任务还没建好，插话没送出；稍等再发。', 'error'); return false }
-    if (active.status === 'stopping') return false
+    if (active.sessionId !== sessionIdRef.current || active.status === 'stopping') return false
     try {
       await RunsApi.steer(active.runId, text)
       if (isCurrentView() && activeRunRef.current?.runId === active.runId)
