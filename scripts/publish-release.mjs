@@ -15,7 +15,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const APK_DIR = process.env.YUANSHU_APK_DIR || "D:/pi-workspace/安装包";
+const APK_DIR = process.env.YUANSHU_APK_DIR || (fs.existsSync("E:/元枢/安装包") ? "E:/元枢/安装包" : "D:/pi-workspace/安装包");
 const GH = "xueshao1716/yuanshu", GT = "linxinyu520xue/yuanshu";
 
 const args = process.argv.slice(2);
@@ -96,6 +96,7 @@ async function gitee(token, rel) {
 }
 
 const { version, file } = findApk();
+execFileSync("powershell.exe", ["-NoProfile", "-File", path.join(ROOT,"scripts/verify-android-apk.ps1"), "-Apk", file, "-Version", version], {stdio:"inherit"});
 // 平台会改写附件名里的中文，附件统一用英文名
 const asset = `yuanshu-v${version}-arm64.apk`;
 const rel = {

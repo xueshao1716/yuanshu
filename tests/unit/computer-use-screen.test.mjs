@@ -8,6 +8,7 @@ import { COMPUTER_TOOL_SCHEMA, COMPUTER_DESCRIPTION, computerTool, createPiCompu
 import { normalizeKeyCombo } from '../../engine/computer-use/coordinates.mjs';
 import { explicitToolMedia, gateIncomingMedia } from '../../engine/media/embed.mjs';
 import registry from '../../engine/tools/confirm-registry.mjs';
+import { approveStep } from '../helpers/approve-computer-step.mjs';
 
 const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -167,7 +168,7 @@ test('未授权坐标时 click{x,y}/move/drag/type/key 全部被拒，并说明�
   assert.match(out.text, /允许坐标操作/);
 });
 
-test('授权坐标后 click 逐步确认，trust 时免确认；每次坐标操作都写审计日志', async t => {
+test('授权坐标后 click 逐步确认，trust 仍确认未知坐标；每次坐标操作都写审计日志', async t => {
   const f = fixture(); cleanup(t, f);
   const seen = await grantAndObserve(f, { coordinates: true });
   assert.equal(f.service.status().grant.coordinates, true);
@@ -201,14 +202,14 @@ test('授权坐标后 click 逐步确认，trust 时免确认；每次坐标操�
 
   const g = fixture(); cleanup(t, g);
   const seen2 = await grantAndObserve(g, { coordinates: true, trust: true });
-  await g.service.act('s1', { action: 'click', observationId: seen2.observationId, x: 1, y: 2 });
+  await approveStep(g.service.act('s1', { action: 'click', observationId: seen2.observationId, x: 1, y: 2 }));
   assert.equal(g.calls.length, 1);
   assert.equal(registry.list().filter(x => x.toolName === 'computer-use').length, 0);
   const rows2 = fs.readFileSync(path.join(g.wsRoot, '记忆', '运行时', '电脑坐标操作.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
-  assert.equal(rows2[0].approval, 'trust');
+  assert.equal(rows2[0].approval, 'step');
 });
 
-test('坐标 type/key 同样先确认；trust 时直接执行；审计不记输入正文', async t => {
+test('坐标 type/key 同样先确认；trust 时仍需确认；审计不记输入正文', async t => {
   const f = fixture(); cleanup(t, f);
   const seen = await grantAndObserve(f, { coordinates: true });
   const typeJob = f.service.act('s1', { action: 'type', observationId: seen.observationId, text: '你好, world' });
@@ -239,9 +240,9 @@ test('坐标 type/key 同样先确认；trust 时直接执行；审计不记输�
 
   const g = fixture(); cleanup(t, g);
   const s1 = await grantAndObserve(g, { coordinates: true, trust: true });
-  await g.service.act('s1', { action: 'key', observationId: s1.observationId, keys: 'enter' });
+  await approveStep(g.service.act('s1', { action: 'key', observationId: s1.observationId, keys: 'enter' }));
   const s2 = await g.service.observe('s1', { mode: 'screen' });
-  await g.service.act('s1', { action: 'type', observationId: s2.observationId, text: 'ok' });
+  await approveStep(g.service.act('s1', { action: 'type', observationId: s2.observationId, text: 'ok' }));
   assert.equal(g.calls.length, 2);
   assert.equal(g.calls[0].action, 'key');
   assert.equal(g.calls[0].keys, 'enter');

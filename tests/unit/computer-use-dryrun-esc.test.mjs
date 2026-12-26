@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createComputerUse } from '../../engine/computer-use/controller.mjs';
 import registry from '../../engine/tools/confirm-registry.mjs';
+import { approveStep } from '../helpers/approve-computer-step.mjs';
 
 // 2026-12-16：dry-run（试运行只预览不执行）与「连按两次 Esc」急停。
 
@@ -83,12 +84,12 @@ test('dry-run 仍做校验：越界坐标、未知控件和密码控件拒绝', 
   assert.equal(f.calls.length, 0);
 });
 
-test('非 dry-run 授权照常执行（trust 免确认）——dry-run 不是默认', async (t) => {
+test('非 dry-run 授权照常执行（单步确认）——dry-run 不是默认', async (t) => {
   const f = fixture(t);
   const st = await f.service.grant({ sessionId: 's1', coordinates: true, trust: true });
   assert.equal(st.grant.dryRun, false);
   const seen = await f.service.observe('s1', { mode: 'screen' });
-  const out = await f.service.act('s1', { action: 'click', observationId: seen.observationId, x: 5, y: 5 });
+  const out = await approveStep(f.service.act('s1', { action: 'click', observationId: seen.observationId, x: 5, y: 5 }));
   assert.equal(out.ok, true);
   assert.equal(f.calls.length, 1);
   assert.equal(f.calls[0].x, 5);

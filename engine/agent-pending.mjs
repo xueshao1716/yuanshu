@@ -12,6 +12,7 @@ const KINDS = new Map([
   ['maintenance', ['超维模式', true]],
   ['computer-use', ['电脑操作', false]], // 2026-11-20 放权：单步可在手机/远程批准
   ['computer-grant', ['电脑操作授权', true]], // 2026-12-15：聊天内弹卡开桌面授权；开授权只许本机确认（与 /api/computer/grant 同一道边界）
+  ['computer-site', ['网站访问', true]],
   ['computer-app', ['电脑操作应用授权', true]], // 2026-12-25：应用级持久授权卡（opt-in）；只许本机确认
 ]);
 

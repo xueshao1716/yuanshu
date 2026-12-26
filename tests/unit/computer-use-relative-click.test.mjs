@@ -8,6 +8,7 @@ import { validateCoordinateAction, describeCoordinate, auditFields } from '../..
 import { COMPUTER_TOOL_SCHEMA } from '../../engine/computer-use/tools.mjs';
 import { CUA_RUN_CODE_SCHEMA } from '../../engine/computer-use/cua-code.mjs';
 import registry from '../../engine/tools/confirm-registry.mjs';
+import { approveStep } from '../helpers/approve-computer-step.mjs';
 
 // 2026-12-25：Phase 3 —— 相对坐标（0–999）、右键/中键/双击/按住，审批超时可配。
 const bounds = { x: 100, y: 50, width: 800, height: 600 };
@@ -55,7 +56,7 @@ test('controller：relative + 右键双击按住 原样经 adapter.act 与审计
   await service.grant({ sessionId: 's1', coordinates: true, trust: true, fullScreen: false });
   const obs = await service.observe('s1', { mode: 'screen', window: 'w1' }).catch(async () => service.observe('s1', { mode: 'screen', window: winA.title }));
   assert.equal(obs.width, 800);
-  const r = await service.act('s1', { action: 'click', observationId: obs.observationId, x: 500, y: 500, relative: true, button: 'right', double: true, holdMs: 700 });
+  const r = await approveStep(service.act('s1', { action: 'click', observationId: obs.observationId, x: 500, y: 500, relative: true, button: 'right', double: true, holdMs: 700 }));
   assert.equal(r.ok, true);
   const call = calls.at(-1);
   assert.equal(call.x, 400); assert.equal(call.y, 300);

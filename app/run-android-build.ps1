@@ -80,6 +80,13 @@ try {
     $gradle.WaitForExit()
     $code = $gradle.ExitCode
   }
+  if ($code -eq 0) {
+    $code = 1
+    $outputDir = Join-Path $dir 'src-tauri/gen/android/app/build/outputs/apk/arm64/release'
+    $apk = Get-ChildItem -LiteralPath $outputDir -Filter '*.apk' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    & (Join-Path (Split-Path $dir -Parent) 'scripts/verify-android-apk.ps1') -Apk $apk.FullName -Version $v -Unsigned
+    $code = 0
+  }
 } catch {
   $_ | Out-File -LiteralPath $log -Append -Encoding utf8
 } finally {

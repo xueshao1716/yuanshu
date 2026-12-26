@@ -4,6 +4,7 @@ import { createComputerUse } from '../../engine/computer-use/controller.mjs';
 import { createComputerRoutes } from '../../engine/computer-use/routes.mjs';
 import { computerTool, createPiComputerTool } from '../../engine/computer-use/tools.mjs';
 import registry from '../../engine/tools/confirm-registry.mjs';
+import { approveStep } from '../helpers/approve-computer-step.mjs';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -98,14 +99,14 @@ test('denied, cancelled and stale actions never reach desktop adapter',async t=>
     await check;assert.equal(f.calls.length,0);assert.equal(registry.list().filter(x=>x.toolName==='computer-use').length,0);
   }
 });
-test('放权：滚动不弹确认；授权时选免逐步确认则点击直接执行（仍比对窗口）',async t=>{
+test('放权：滚动不弹确认；授权时选免逐步确认仍确认点击（仍比对窗口）',async t=>{
   const f=fixture(); cleanup(t,f); const seen=await f.enable({trust:true});
   assert.equal(f.service.status().grant.trust,true);
-  await f.service.act('s1',{action:'click',observationId:seen.observationId,elementId:'1.2'});
+  await approveStep(f.service.act('s1',{action:'click',observationId:seen.observationId,elementId:'1.2'}));
   assert.equal(f.calls.length,1);
   assert.equal(registry.list().filter(x=>x.toolName==='computer-use').length,0);
   const again=await f.service.observe('s1'); f.change();
-  await assert.rejects(()=>f.service.act('s1',{action:'click',observationId:again.observationId,elementId:'1.2'}),/变化/);
+  await assert.rejects(()=>approveStep(f.service.act('s1',{action:'click',observationId:again.observationId,elementId:'1.2'})),/变化/);
   const g=fixture(); cleanup(t,g); const s2=await g.enable();
   g.adapter.observe=async()=>({window:s2.window,elements:[{id:'1.2',name:'Body',type:'Edit',value:'before',actions:['scroll']}]});
   const s3=await g.service.observe('s1');

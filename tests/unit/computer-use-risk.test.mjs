@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createComputerUse } from '../../engine/computer-use/controller.mjs';
 import registry from '../../engine/tools/confirm-registry.mjs';
+import { approveStep } from '../helpers/approve-computer-step.mjs';
 
 // 2026-12-16：快速风险判断（学 Freefall 的 yes/no 决策通道）。
 // 免逐步确认（trust）时先问辅助模型「是否可能不可逆」；危险 → 强制单步确认；不可用/超时 → fail-open。
@@ -51,32 +52,32 @@ test('trust + 快判危险：坐标点击被强制弹单步确认，批准后才
   assert.equal(f.riskCalls[0].action, 'click');
 });
 
-test('trust + 快判不危险：直接执行，不弹卡；type 的文字不外发给快判', async (t) => {
+test('trust + 快判不危险：输入仍需确认；type 的文字不外发给快判', async (t) => {
   const f = fixture(t, async () => ({ dangerous: false, reason: '普通输入', model: 'aux/flash' }));
   await f.service.grant({ sessionId: 's1', trust: true, coordinates: true });
   const seen = await f.service.observe('s1', { mode: 'screen' });
-  const out = await f.service.act('s1', { action: 'type', observationId: seen.observationId, text: 'secret-123' });
+  const out = await approveStep(f.service.act('s1', { action: 'type', observationId: seen.observationId, text: 'secret-123' }));
   assert.equal(out.ok, true);
   assert.equal(f.calls.length, 1);
-  assert.equal(f.pushes.length, 0, '不危险时不应弹确认卡');
+  assert.equal(f.pushes.length, 1, '模型不得放行输入');
   assert.equal(f.riskCalls.length, 1);
   assert.equal(f.riskCalls[0].action, 'type');
   assert.ok(!JSON.stringify(f.riskCalls[0]).includes('secret-123'), '输入正文不得发给快判模型');
 });
 
-test('trust + 快判不可用/抛错：fail-open 按原规则直接执行', async (t) => {
+test('trust + 快判不可用/抛错：必须人工确认', async (t) => {
   const f = fixture(t, async () => { throw new Error('aux timeout'); });
   await f.service.grant({ sessionId: 's1', trust: true, coordinates: true });
   const seen = await f.service.observe('s1', { mode: 'screen' });
-  const out = await f.service.act('s1', { action: 'click', observationId: seen.observationId, x: 5, y: 5 });
+  const out = await approveStep(f.service.act('s1', { action: 'click', observationId: seen.observationId, x: 5, y: 5 }));
   assert.equal(out.ok, true);
   assert.equal(f.calls.length, 1);
-  assert.equal(f.pushes.length, 0);
-  // 返回 null（没有可用模型）同样 fail-open
+  assert.equal(f.pushes.length, 1);
+  // 无模型同样必须人工确认。
   const f2 = fixture(t, async () => null);
   await f2.service.grant({ sessionId: 's1', trust: true, coordinates: true });
   const s2 = await f2.service.observe('s1', { mode: 'screen' });
-  await f2.service.act('s1', { action: 'click', observationId: s2.observationId, x: 5, y: 5 });
+  await approveStep(f2.service.act('s1', { action: 'click', observationId: s2.observationId, x: 5, y: 5 }));
   assert.equal(f2.calls.length, 1);
 });
 
@@ -116,5 +117,5 @@ test('接线契约：server 用 callAux 做 computer-risk 快判并注入 riskCh
   const ctrl = fs.readFileSync(new URL('../../engine/computer-use/controller.mjs', import.meta.url), 'utf8');
   assert.ok(ctrl.includes('riskVerdict') && ctrl.includes('【快速判断】') && ctrl.includes('riskCheck = null'));
   const panel = fs.readFileSync(new URL('../../frontend/src/components/panels/ComputerUsePanel.tsx', import.meta.url), 'utf8');
-  assert.ok(panel.includes('辅助模型快判') && panel.includes('fail-open'));
+  assert.ok(panel.includes('辅助模型快判') && panel.includes('仍需确认') && panel.includes('连续导航'));
 });

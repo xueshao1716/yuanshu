@@ -28,7 +28,7 @@ export function createWindowsAdapter({platform=process.platform,spawn=spawnProce
       child.stderr.on('data',chunk=>{if(errors.length<4000)errors+=chunk;});
       child.on('close',code=>{
         if(finished)return;
-        try {const result=JSON.parse(output.replace(/^\uFEFF/,''));if(code || result.error)throw new Error(result.error || 'Windows 控件操作失败');done(null,result);}
+        try {const result=JSON.parse(output.replace(/^\uFEFF/,''));if(result.staleBeforeInput===true)return done(Object.assign(new Error('页面或焦点变化，请重新观察'),{code:'STALE_BEFORE_INPUT'}));if(code || result.error)throw new Error(result.error || 'Windows 控件操作失败');done(null,result);}
         catch(e){done(new Error(e instanceof SyntaxError?'Windows 控件响应不可解析':e.message));}
       });
       child.stdin.end(JSON.stringify(body));
@@ -38,6 +38,7 @@ export function createWindowsAdapter({platform=process.platform,spawn=spawnProce
     // windows 列表里带 foreground 标记；foreground() 直接取当前前台窗口（被黑名单拦截时原生层会报错）。
     windows:async()=> (await call({mode:'windows'})).windows,
     foreground:async(opts)=> (await call({mode:'foreground'},opts)).window,
+    refresh:async(window,opts)=>(await call({mode:'refresh',window},opts)).window,
     observe:(window,opts)=>call({mode:'observe',window},opts),
     // 截图：只截授权窗口区域；outPath 由控制器生成（工作区 生成物/桌面截图/），原生层写完返回宽高/屏幕原点。
     screen:(window,{signal,outPath}={})=>call({mode:'screen',window,outPath},{signal}),

@@ -9,8 +9,8 @@ import { useApp } from '../../store'
 type Status = {
   supported: boolean; enabled: boolean; busy: boolean
   appApproval?: boolean; apps?: { process: string; name: string; approvedAt: number }[]
-  grant: { scope?: 'desktop'; sessionId: string; trust?: boolean; coordinates?: boolean; fullScreen?: boolean; dryRun?: boolean; expiresAt: number } | null
-  pending: { id: string; sessionId: string; reason: string }[]
+  grant: { scope?: 'desktop'; sessionId: string; navigation?: boolean; trust?: boolean; coordinates?: boolean; fullScreen?: boolean; dryRun?: boolean; expiresAt: number } | null
+  pending: { id: string; toolName?: string; sessionId: string; reason: string }[]
 }
 
 type Live = {
@@ -35,6 +35,7 @@ export default function ComputerUsePanel() {
   const [message, setMessage] = useState('')
   const [minutes, setMinutes] = useState(30)
   const [trust, setTrust] = useState(false)
+  const [navigation, setNavigation] = useState(true)
   const [coordinates, setCoordinates] = useState(false)
   const [fullScreen, setFullScreen] = useState(false)
   const [dryRun, setDryRun] = useState(false)
@@ -67,13 +68,11 @@ export default function ComputerUsePanel() {
     if (!loaded && status?.supported && !status?.enabled) void perform(loadSessions)
   }, [status?.supported, status?.enabled, loaded])
   async function grant() {
-    await api('/api/computer/grant', { method: 'POST', body: { sessionId, minutes, trust, coordinates, fullScreen, dryRun } })
+    await api('/api/computer/grant', { method: 'POST', body: { sessionId, minutes, navigation, trust, coordinates, fullScreen, dryRun } })
     if (mounted.current) setMessage(
       (dryRun ? '本次桌面操作为试运行（dry-run）：只预览将执行的动作，不真正点击/输入；随时可以立即停止，连按两次 Esc 也可急停。'
-        : trust && coordinates ? '本次桌面操作已授权，点击/输入与坐标操作都不再逐步确认；观察哪个窗口在 observe 时决定（默认前台窗口）；随时可以立即停止，连按两次 Esc 也可急停。'
-        : trust ? '本次桌面操作已授权，点击和输入不再逐步确认；观察哪个窗口在 observe 时决定（默认前台窗口）；随时可以立即停止。'
-          : coordinates ? '本次桌面操作已授权，坐标操作已允许（默认每步仍需确认）；观察哪个窗口在 observe 时决定（默认前台窗口）；随时可以立即停止。'
-            : '本次桌面操作已授权，按控件树逐步确认；观察哪个窗口在 observe 时决定（默认前台窗口）；随时可以立即停止。')
+        : navigation ? '已授权。可在同一窗口连续导航，点击和输入仍需确认。连按两次 Esc 可立即停止。'
+          : '已授权。已选严格模式，每步均需确认。')
         + (fullScreen ? ' 已允许全屏坐标（Drive 模式，可操作任意窗口；window:"screen"）。' : '')
     )
   }
@@ -109,7 +108,7 @@ export default function ComputerUsePanel() {
     <section data-slot="computer-use" className="mb-8">
       <SectionHeader title="电脑操作（一次授权）" description={status?.appApproval
         ? '已开启应用级持久授权：先给一个本次桌面会话授权，每个新应用第一次观察时会单独弹「允许操作应用」卡，批准后长期记住（仅本机可批，可随时撤销）。观察哪个窗口在 observe 时决定；真正改变内容时只确认那一步。'
-        : '只需开一个本次桌面授权：会话级授权覆盖整个桌面，不需要分别给元枢、应用或窗口开权限。观察哪个窗口在 observe 时决定（默认前台窗口，也可按标题/进程/列表 id 指定）；真正改变内容时只确认那一步。'} />
+        : '已关闭应用级授权。观察哪个窗口在 observe 时决定。浏览器仍需按窗口和网站授权。'} />
       <div className="panel space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <span className="inline-flex items-center gap-2 text-sm font-medium text-pi-text"><Monitor size={18} aria-hidden="true" />
@@ -120,28 +119,28 @@ export default function ComputerUsePanel() {
           </button>
         </div>
         <p className="text-sm leading-relaxed text-pi-dim">
-              选好会话，点一次授权即可。默认按控件树操作，每步都要你确认；观察哪个窗口在 observe 时决定。授权期间连按两次 Esc 可立即急停。
+              同一窗口、同一网站可连续导航。换站或换窗口时再问，点击、输入和提交仍需确认。连按两次 Esc 可立即急停。
           <details className="mt-2 text-xs">
             <summary className="cursor-pointer select-none text-pi-muted hover:text-pi-text">说明与限制</summary>
             <div className="mt-2 space-y-1 leading-relaxed">
-              <p>这是一个限时的本次桌面授权，覆盖整个桌面，不拆成应用权限或窗口权限。支持桌面上可被 Windows 无障碍接口读取的应用（含浏览器与终端窗口）；凭据/密码、锁屏、安全中心、系统设置、任务管理器、注册表等安全界面仍会被拦截。</p>
+              <p>网站访问只在本次会话和对应窗口内有效，按协议、域名和端口区分。无法核实网站时仅允许单次读取。系统安全界面仍会被拦截。</p>
               <p>读取到的屏幕文字与截图会进入所选会话，并可能发送给该会话使用的模型，请先关闭敏感内容。</p>
               <p>默认按控件树元素操作；模型观察时可以用截图看当前观察窗口（默认前台窗口，也可以在 observe 时指定标题/进程/id）。坐标点击/拖动/输入/按键默认关闭，勾选「允许坐标操作」后才可用（每步仍按下面的确认规则执行）。截图模式下无法自动识别密码框，请勿授权密码管理、银行或安全设置类窗口。</p>
-              <p>「允许全屏坐标（Drive 模式）」默认关闭：勾选后模型可 observe mode:"screen" window:"screen" 获取整个虚拟桌面截图（坐标以虚拟桌面左上角为原点），点击/拖动/输入/按键可作用于任意窗口；每步仍按确认规则执行（免确认时先过快速风险判断），命中凭据/任务管理器/系统设置等高风险进程会被本机拒绝；全屏不提供控件树 elementId 操作。全屏画面包含整个桌面（可能含敏感内容），请慎用；停止授权即停。</p>
-              <p>桌面驾驶（连续规划）：模型可调用 computer_use 的 drive 动作（goal，可选 window 指定窗口或 &quot;screen&quot;，maxSteps 默认 8、上限 30）。每步重新截屏交给当前会话的视觉模型（需模型支持图片输入），模型只输出一行命令，经确认/免确认+风险快判后执行，再截屏进入下一步；dry-run 授权下不执行；随时可停止或双 Esc；过程会多次调用模型，可能产生费用。</p>
-              <p>语音驾驶（通话中）：在语音通话里说「帮我操作电脑…」时，通话模型可调用 computer_drive 开始同一套桌面驾驶——前提是本机已为当前会话授权并勾选「允许全屏坐标（Drive 模式）」和「免逐步确认（trust）」，否则会明确提示去授权中心。说「停 / 别动了」可调用 computer_stop；双 Esc 也可急停。语音规划仍由当前会话的视觉模型完成，每步风险快判照旧。</p>
+              <p>「允许全屏坐标（Drive 模式）」默认关闭：勾选后模型可 observe mode:"screen" window:"screen" 获取整个虚拟桌面截图（坐标以虚拟桌面左上角为原点），点击/拖动/输入/按键可作用于任意窗口；全屏动作一律单步确认，命中凭据/任务管理器/系统设置等高风险进程会被本机拒绝；全屏不提供控件树 elementId 操作。全屏画面包含整个桌面（可能含敏感内容），请慎用；停止授权即停。</p>
+              <p>桌面驾驶（连续规划）：模型可调用 computer_use 的 drive 动作（goal，可选 window 指定窗口或 &quot;screen&quot;，maxSteps 默认 8、上限 30）。每步重新截屏交给当前会话的视觉模型（需模型支持图片输入），模型只输出一行命令，经权限校验后执行，再截屏进入下一步；dry-run 授权下不执行；随时可停止或双 Esc；过程会多次调用模型，可能产生费用。</p>
+              <p>语音驾驶（通话中）：在语音通话里说「帮我操作电脑…」时，通话模型可调用 computer_drive 开始同一套桌面驾驶——前提是本机已为当前会话授权并勾选「允许全屏坐标（Drive 模式）」和「辅助模型快判（trust）」，否则会明确提示去授权中心。说「停 / 别动了」可调用 computer_stop；双 Esc 也可急停。语音规划仍由当前会话的视觉模型完成，每步风险快判照旧。</p>
               <p>勾选「只预览不执行（dry-run）」后，模型的动作只返回将执行什么（坐标/按键/控件），不会真正点击、输入或弹确认卡，适合先看计划；要真执行就取消勾选并重新授权。</p>
               <p>授权期间全局监听「连按两次 Esc」：无论当前焦点在哪个窗口，连按两次 Esc 都会立即撤销授权并中止正在进行的操作（同一个按键短时间连按两次才会触发）。</p>
-              <p>授权期间会为观察过的窗口保留一份连续画面流（约 0.8 秒一帧，只抓该窗口区域）：页面可开「实时预览」；模型 observe screen 时若最新帧够新且窗口在前台会直接复用，少一次截图冷启动。授权停止/过期即停；画面只在本机预览，模型仍只在 observe 时取一帧。</p>
-              <p>选「免逐步确认（trust）」时，真正的点击/输入/按键前还会先用辅助模型快判一次「是否可能不可逆」（发送、删除、支付、覆盖、卸载等）：判为危险会强制弹出单步确认卡；快判模型不可用或超时会按原规则直接执行（fail-open）。快判只发送动作类型、窗口标题和控件名，不外发输入的文字/按键内容。</p>
+              <p>授权期间会为观察过的非浏览器窗口保留一份连续画面流（约 0.8 秒一帧，只抓该窗口区域）：页面可开「实时预览」；模型 observe screen 时若最新帧够新且窗口在前台会直接复用，少一次截图冷启动。浏览器窗口仅按需读取，不连续采集。授权停止/过期即停；画面只在本机预览，模型仍只在 observe 时取一帧。</p>
+              <p>连续导航仅对已授权网站的翻页键和切换标签快捷键免逐步确认，需开启坐标操作。若启用辅助模型快判，会发送动作类型、窗口标题和控件名，不发送输入文字。快判仅用于提示风险，无法替代确认。</p>
             </div>
           </details>
         </p>
         {active ? <div className="space-y-2 text-sm text-pi-text">
           <p className="break-words">授权范围：本次受控桌面会话（普通应用）</p>
-          <p className="break-words">观察哪个窗口在 observe 时决定（默认前台窗口）；不需要另开窗口权限。</p>
+          <p className="break-words">浏览器：网站许可仅本次会话、当前窗口有效。</p>
           {active.dryRun && <p className="text-pi-accent">试运行（dry-run）：只预览、不执行；取消勾选并重新授权才会真正操作。</p>}
-          <p>授权截至 {new Date(active.expiresAt).toLocaleTimeString()}，离开本页不会立即撤销。{active.trust ? '点击和输入不逐步确认。' : '点击和输入逐步确认（手机上也能批准）。'}{active.coordinates ? '坐标操作已允许（截图坐标）。' : '坐标操作未开启（点击/输入仍按控件树元素）。'}{active.fullScreen ? '全屏 Drive 已允许（可操作任意窗口）。' : ''} 连按两次 Esc 可立即急停。</p>
+          <p>授权截至 {new Date(active.expiresAt).toLocaleTimeString()}，离开本页不会立即撤销。{active.navigation ? '连续导航已开启。' : '逐步确认。'}点击和输入仍需确认。{active.coordinates ? '坐标操作已允许（截图坐标）。' : '坐标操作未开启（点击/输入仍按控件树元素）。'}{active.fullScreen ? '全屏 Drive 已允许（可操作任意窗口）。' : ''} 连按两次 Esc 可立即急停。</p>
           <button type="button" className="btn-ghost min-h-11 px-3 inline-flex items-center" onClick={() => { selectSession(active.sessionId); location.hash = '#/chat' }}>回到操作会话</button>
           <div className="space-y-2 border-t border-pi-border-soft pt-3">
             <button type="button" className="btn-ghost min-h-11 px-3" onClick={() => setLiveOpen(v => !v)}>{liveOpen ? '关闭实时预览' : '实时预览（当前观察窗口）'}</button>
@@ -177,7 +176,8 @@ export default function ComputerUsePanel() {
                     {[10, 30, 60, 120].map(m => <option key={m} value={m}>{m} 分钟</option>)}
                   </ThemedSelect>
                 </label>
-                <label className="inline-flex items-center gap-2 min-h-11"><input type="checkbox" checked={trust} onChange={e => setTrust(e.target.checked)} />免逐步确认（点击/输入/坐标动作直接执行）</label>
+                <label className="inline-flex items-center gap-2 min-h-11"><input type="checkbox" checked={navigation} onChange={e => setNavigation(e.target.checked)} />连续导航（取消后每步确认）</label>
+                <label className="inline-flex items-center gap-2 min-h-11"><input type="checkbox" checked={trust} onChange={e => setTrust(e.target.checked)} />辅助模型快判（trust，仅提示风险，语音驾驶需要）</label>
               </div>
             </details>
             <div className="flex flex-wrap items-center gap-3">
@@ -187,11 +187,11 @@ export default function ComputerUsePanel() {
           </div>}
         </>}
         {status?.pending.map(p => <div key={p.id} className="border-t border-pi-border-soft pt-4 space-y-3">
-          <p className="font-medium text-sm text-pi-text">只确认这一步操作</p>
+          <p className="font-medium text-sm text-pi-text">{p.toolName === 'computer-site' ? '允许访问网站' : '只确认这一步操作'}</p>
           <p className="text-sm text-pi-text whitespace-pre-wrap break-words">{p.reason}</p>
           <div className="flex flex-wrap gap-3">
             <button type="button" className="btn-ghost min-h-11 px-4" disabled={busy} onClick={() => perform(() => answer(p.sessionId, p.id, false))}>拒绝本次</button>
-            <button type="button" className="btn-primary min-h-11 px-4" disabled={busy} onClick={() => perform(() => answer(p.sessionId, p.id, true))}>仅允许这一步</button>
+            <button type="button" className="btn-primary min-h-11 px-4" disabled={busy} onClick={() => perform(() => answer(p.sessionId, p.id, true))}>{p.toolName === 'computer-site' ? '允许访问' : '仅允许这一步'}</button>
           </div>
         </div>)}
         {status?.appApproval && <div className="border-t border-pi-border-soft pt-4 space-y-2">

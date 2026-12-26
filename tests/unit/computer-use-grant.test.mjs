@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { createComputerUse } from '../../engine/computer-use/controller.mjs';
 import { computerTool } from '../../engine/computer-use/tools.mjs';
 import registry from '../../engine/tools/confirm-registry.mjs';
+import { approveStep } from '../helpers/approve-computer-step.mjs';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const cardPushes = f => f.pushes.filter(p => p.type === 'confirm' && p.data?.toolName === 'computer-grant');
@@ -134,11 +135,11 @@ test('动作绑定 observation.window（不是 grant）；换窗口后旧 observ
   await f.service.grant({ sessionId: 's1', trust: true });
   const a = await f.service.observe('s1', { window: 'Canvas' });
   assert.equal(a.window.handle, '100');
-  await f.service.act('s1', { action: 'click', observationId: a.observationId, elementId: '1.2' });
+  await approveStep(f.service.act('s1', { action: 'click', observationId: a.observationId, elementId: '1.2' }));
   assert.equal(f.calls.at(-1).window.handle, '100');
   const b = await f.service.observe('s1', { window: 'Other' });
   assert.equal(b.window.handle, '200');
-  await f.service.act('s1', { action: 'click', observationId: b.observationId, elementId: '1.2' });
+  await approveStep(f.service.act('s1', { action: 'click', observationId: b.observationId, elementId: '1.2' }));
   assert.equal(f.calls.at(-1).window.handle, '200');
   // 旧 observationId 已失效，不能再对旧窗口/新窗口动作
   await assert.rejects(() => f.service.act('s1', { action: 'click', observationId: a.observationId, elementId: '1.2' }), /观察/);
@@ -308,12 +309,14 @@ test('windows 动作：短列表、前台优先、最多 15 个；不需要授�
 
 test('安全界面仍在原生层被拦；浏览器与终端已放行；DescribeWindow 统一校验 + ASCII-only', () => {
   const ps1 = fs.readFileSync(new URL('../../engine/computer-use/windows-uia.ps1', import.meta.url), 'utf8');
+  const blocked = ps1.match(/\$blocked\s*=\s*@\(([^)]*)\)/)?.[1];
+  assert.ok(blocked, '原生拒绝名单必须存在');
   for (const name of ['regedit', 'taskmgr', 'credentialui', 'logonui', 'lockapp', 'winlogon', 'services', 'systemsettings', 'control', 'lsass']) {
-    assert.ok(ps1.includes(`'${name}'`), `ps1 黑名单缺 ${name}`);
+    assert.ok(blocked.includes(`'${name}'`), `ps1 黑名单缺 ${name}`);
   }
   // 2026-12-15：用户明确要求打通浏览器和终端 —— 它们不再在拒绝名单里。
   for (const name of ['cmd', 'powershell', 'windowsterminal', 'msedge', 'chrome', 'firefox', 'brave', 'opera']) {
-    assert.equal(ps1.includes(`'${name}'`), false, `${name} 应已放行（不再在 $blocked 名单中）`);
+    assert.equal(blocked.includes(`'${name}'`), false, `${name} 应已放行（不再在 $blocked 名单中）`);
   }
   assert.ok(ps1.includes("if ($blocked -contains $name) { throw 'Blocked high-risk application' }"));
   // windows 列表、默认前台、观察/动作都走同一个 DescribeWindow/ResolveWindow 校验

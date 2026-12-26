@@ -23,6 +23,7 @@ export const CUA_RUN_CODE_DESCRIPTION = [
   '  await cua.windows()  → { windows:[{id,title,process,foreground,...}] }',
   '  await cua.observe({ mode:"tree"|"screen", window:"id/标题/进程/screen" })  → 含 observationId、window、控件树或截图信息',
   '  await cua.click({...}) / cua.type / cua.scroll / cua.move / cua.drag / cua.key / cua.drive({goal,window?,maxSteps?}) / cua.stop()',
+  '  翻页或切标签优先用 cua.key({keys:"pagedown",observationId})，也支持 pageup、ctrl+tab、ctrl+shift+tab。使用刚取得的 screen 观察，每一步后重新观察；已核实的网站在同一窗口可连续导航。',
   '  click 额外支持 button:"left"|"right"|"middle"、double:true、holdMs(0–5000ms)；坐标动作支持 relative:true（x/y/x1/y1/x2/y2 用 0–999 相对坐标，按观察窗口尺寸换算成截图坐标）。',
   '  await cua.act(action, params)  → 通用入口，params 字段与 computer_use 相同（需要最新 observationId）',
   '示例：\nconst wins = await cua.windows();\ninspect(wins);\nconst obs = await cua.observe({ mode:"screen", window: wins.windows[0].id });\ninspect(obs.width, obs.height, obs.observationId);',

@@ -26,11 +26,14 @@ test('system UI exposes scoped grant, clear support boundary and stop',()=>{
   assert.ok(panel.includes('selectSession(active.sessionId)'));
   assert.ok(panel.includes("location.hash = '#/chat'"));
   assert.ok(panel.includes('电脑操作（一次授权）'));
-  assert.ok(panel.includes('不需要分别给元枢、应用或窗口开权限'));
+  assert.ok(panel.includes('同一窗口') && panel.includes('连续导航'));
   assert.ok(panel.includes('只确认这一步操作'));
 });
 test('聊天内授权卡：ChatArea 处理 computer-grant 并区分文案；开授权仍只许本机批准',()=>{
   const chat=read('frontend/src/components/chat/ChatArea.tsx');
+  assert.ok(chat.includes("computer-site") && chat.includes('确认本次操作'));
+  assert.ok(read('server.mjs').includes("pending?.toolName === 'computer-site' && !isLocalMaintenanceApproval(req)"));
+  assert.ok(read('engine/agent-pending.mjs').includes("['computer-site', ['网站访问', true]]"));
   for(const word of ["'computer-grant'","'gene-governance'",'允许操作电脑','允许 30 分钟','不允许','ConfirmApi.answer','会话级桌面授权'])assert.ok(chat.includes(word),word);
   // 弹卡走现有 confirm 通道，批准/拒绝回传仍走 /api/agent/confirm
   assert.ok(chat.includes('setConfirm(data)'));

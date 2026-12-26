@@ -14,6 +14,13 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : TauriActivity() {
+  companion object {
+    const val EXTRA_OPEN_SESSION = "com.yuanshu.app.OPEN_SESSION"
+    @JvmStatic fun isMainTask(intent: Intent?) = intent?.component?.className == MainActivity::class.java.name
+  }
+  private var page: WebView? = null
+  private val phone = YuanshuPhone(this)
+  private val flash = YuanshuFlash()
   private val downloads = YuanshuDownloads(this)
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
@@ -27,7 +34,7 @@ class MainActivity : TauriActivity() {
     }
 
     // 保活前台服务：进程别被系统轻易杀掉，任务完成提醒才靠谱
-    val svcIntent = Intent(this, KeepAliveService::class.java)
+    val svcIntent = Intent(this, PushService::class.java)
     startOptionalService {
       ContextCompat.startForegroundService(this, svcIntent)
     }?.let { android.util.Log.w("Yuanshu", "Keep-alive unavailable; continuing in foreground", it) }
@@ -39,7 +46,13 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(YuanshuBridge(this, webView), "YuanshuBridge")
     downloads.attach(webView)
     webView.addJavascriptInterface(downloads, "YuanshuDownloads")
-    webView.addJavascriptInterface(YuanshuPush(applicationContext), "YuanshuPush")
+    page = webView
+    webView.addJavascriptInterface(YuanshuPush(webView), "YuanshuPush")
+    webView.addJavascriptInterface(PhoneConsent(this, webView, phone), "YuanshuPhone")
+    webView.addJavascriptInterface(YuanshuUpdate(this).apply { attach(webView) }, "YuanshuUpdate")
+    webView.addJavascriptInterface(YuanshuDisplay().apply { attach(webView) }, "YuanshuDisplay")
+    flash.attach(this)
+    webView.addJavascriptInterface(flash, "YuanshuFlash")
 
     // 某些 Android/WebView 组合（尤其是 edge-to-edge 下的厂商 WebView）不会把 IME
     // 反映到布局高度，导致前端的 visualViewport 也看不到键盘。把系统报告的真实
@@ -64,15 +77,57 @@ class MainActivity : TauriActivity() {
   // 前台时页面自己会提示，原生后台推送据此不重复弹
   override fun onStart() {
     super.onStart()
-    PushListener.visible = true
+    PushService.visible = true
+    YuanshuAccess.task.start()
+    YuanshuAccess.syncBubble()
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    handleShortcut()
+  }
+
+  private fun handleShortcut() {
+    val session = intent.getStringExtra(EXTRA_OPEN_SESSION)
+    val newChat = intent.getBooleanExtra("com.yuanshu.app.NEW_CHAT", false)
+    if (session.isNullOrEmpty() && !newChat) return
+    intent.removeExtra(EXTRA_OPEN_SESSION)
+    intent.removeExtra("com.yuanshu.app.NEW_CHAT")
+    flash.setPending(if (newChat) "new-chat" else "session:$session")
+    val event = if (newChat) "yuanshu-new-chat" else "yuanshu-native-pending"
+    page?.evaluateJavascript("window.dispatchEvent(new Event('$event'))", null)
+  }
+
+  private fun refreshPhone() {
+    if (PhoneControl.anyOn(this)) phone.kick()
+    page?.evaluateJavascript("window.dispatchEvent(new Event('yuanshu-phone-state'))", null)
+  }
+
+  override fun onResume() {
+    super.onResume()
+    refreshPhone()
+    handleShortcut()
+  }
+
+  override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    if (requestCode == 2001) refreshPhone()
   }
 
   override fun onStop() {
-    PushListener.visible = false
+    PushService.visible = false
+    if (isFinishing) YuanshuAccess.exitTask()
+    else if (!isChangingConfigurations) {
+      YuanshuAccess.task.background()
+      YuanshuAccess.syncBubble()
+    }
     super.onStop()
   }
 
   override fun onDestroy() {
+    page = null
+    if (isFinishing) YuanshuAccess.exitTask()
     downloads.dispose()
     super.onDestroy()
   }

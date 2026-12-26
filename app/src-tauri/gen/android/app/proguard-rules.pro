@@ -1,4 +1,10 @@
 # Add project specific ProGuard rules here.
+-keepattributes RuntimeVisibleAnnotations
+-keepclasseswithmembers class com.yuanshu.app.** {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keep class com.yuanshu.app.PhoneCommands { *; }
+-keep class com.yuanshu.app.PhoneGrant { *; }
 # Native Tauri looks up this method by its exact name at startup. Protect
 # it even when a cached Cargo build skips generating proguard-tauri.pro.
 -keep class com.yuanshu.app.TauriActivity {

@@ -14,7 +14,7 @@
 export const PROTOCOL_STATELESS = "2026-07-28";
 /** 老握手的版本候选，从新到旧。 */
 export const LEGACY_VERSIONS = Object.freeze(["2025-06-18", "2025-03-26"]);
-export const CLIENT_INFO = Object.freeze({ name: "yuanshu", version: "3.14.0" });
+export const CLIENT_INFO = Object.freeze({ name: "yuanshu", version: "3.15.0" });
 
 /**
  * 生成协商计划：按顺序尝试，第一个成功即停。

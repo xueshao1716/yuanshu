@@ -14,7 +14,7 @@ export const taskInstructions = '你是元枢小语，用自然简短的中文�
 
 // 2026-12-16：语音驾驶（边说边点）——实时语音模型只能调这两个工具驱动桌面，真正的看图规划/安全门都在 server 侧。
 export const computerTools = [
-  { type: 'function', function: { name: 'computer_drive', description: '在元枢的桌面上按目标连续驾驶（多步看屏幕并操作，可能耗时）。只有本机授权中心已为当前聊天打开桌面授权、并勾选「允许全屏坐标（Drive 模式）」和「免逐步确认（trust）」时才可执行；否则返回需要授权。调用不等于完成：必须等待工具结果，再按结果如实告诉用户。', parameters: {
+  { type: 'function', function: { name: 'computer_drive', description: '在元枢的桌面上按目标连续驾驶（多步看屏幕并操作，可能耗时）。只有本机授权中心已为当前聊天打开桌面授权、并勾选「允许全屏坐标（Drive 模式）」和「辅助模型快判（trust）」时才可执行；否则返回需要授权。调用不等于完成：必须等待工具结果，再按结果如实告诉用户。', parameters: {
     type: 'object', properties: {
       goal: { type: 'string', maxLength: 2000, description: '要完成的桌面目标，用简短中文说清' },
       maxSteps: { type: 'integer', minimum: 1, maximum: 30, description: '最多几步，默认 8' },
@@ -22,7 +22,7 @@ export const computerTools = [
   } } },
   { type: 'function', function: { name: 'computer_stop', description: '立即停止当前桌面驾驶并撤销本会话的桌面授权（用户说“停/别动了”时调用）。', parameters: { type: 'object', properties: {}, additionalProperties: false } } },
 ]
-export const computerInstructions = '用户用语音要求操作电脑时，调用 computer_drive（goal 用简短中文说清目标）。它只在当前聊天已在本机授权中心打开桌面授权、勾选「允许全屏坐标（Drive 模式）」和「免逐步确认」时才可用；工具返回需要授权/错误时，如实请用户去授权中心处理，不要假装执行。调用不等于完成：必须等工具结果，再按返回的 done/summary/question/error 如实告诉用户进度；用户说停下时调用 computer_stop。语音驾驶每一步仍经过元枢的风险快判，遇到危险操作会暂停并需要页面确认。'
+export const computerInstructions = '用户用语音要求操作电脑时，调用 computer_drive（goal 用简短中文说清目标）。它只在当前聊天已在本机授权中心打开桌面授权、勾选「允许全屏坐标（Drive 模式）」和「辅助模型快判（trust）」时才可用；工具返回需要授权/错误时，如实请用户去授权中心处理，不要假装执行。调用不等于完成：必须等工具结果，再按返回的 done/summary/question/error 如实告诉用户进度；用户说停下时调用 computer_stop。语音驾驶每一步仍经过元枢的风险快判，全屏动作需逐步确认。'
 
 export function createChatVoiceTools({ runtime, conversationId, canAccess, emit, reply, computer = null, callPrefix = randomUUID(), confirmationMs = 90000 }) {
   const records = new Map(), proposals = new Map()

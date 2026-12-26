@@ -3,36 +3,61 @@ package com.yuanshu.app
 import android.content.Context
 import android.content.Intent
 import android.webkit.JavascriptInterface
+import android.webkit.WebView
 import androidx.core.content.ContextCompat
 
-/**
- * 给页面的后台推送桥（window.YuanshuPush），契约与 Capacitor 壳同名桥一致：
- *   configure(baseUrl, token)  登录后交出服务器地址与令牌，原生服务开始监听
- *   clear()                    退出登录，停止监听并忘掉令牌
- *   ack(seq)                   页面已处理该通知，原生不必再弹
- */
-class YuanshuPush(private val ctx: Context) {
-    private val prefs = ctx.getSharedPreferences(PushListener.PREFS, Context.MODE_PRIVATE)
+class YuanshuPush(private val page: WebView) {
+    private val ctx = page.context.applicationContext
+    private val prefs = ctx.getSharedPreferences(PushService.PREFS, Context.MODE_PRIVATE)
 
     @JavascriptInterface
     fun configure(baseUrl: String, token: String) {
-        prefs.edit().putString("baseUrl", baseUrl.trim().trimEnd('/')).putString("token", token).apply()
-        kick()
+        val base = baseUrl.trim().trimEnd('/')
+        page.post {
+            if (token.isBlank() || base != activeOrigin(page.url)) return@post
+            if (base != prefs.getString("baseUrl", "") || token != prefs.getString("token", "")) {
+                revoke()
+                prefs.edit().putString("baseUrl", base).putString("token", token).apply()
+            }
+            startOptionalService { ContextCompat.startForegroundService(ctx, Intent(ctx, PushService::class.java)) }
+        }
     }
 
-    @JavascriptInterface
-    fun clear() {
-        prefs.edit().remove("baseUrl").remove("token").apply()
-        kick()
+    private fun revoke() {
+        PhoneControl.CAPS.keys.forEach { PhoneControl.setSwitch(ctx, it, false) }
+        PhoneControl.prefs(ctx).edit().putBoolean(YuanshuAccess.PREF_MONEY_ONLY, false)
+            .putBoolean(YuanshuBubble.PREF_ON, false).apply()
+        YuanshuAccess.syncBubble()
+        YuanshuAccess.instance?.revoke()
+        Routes.invalidate()
+        ctx.stopService(Intent(ctx, PushService::class.java))
     }
 
-    @JavascriptInterface
-    fun ack(seq: Double) {
-        if (seq.toLong() > PushListener.acked) PushListener.acked = seq.toLong()
+    @JavascriptInterface fun clear() {
+        page.post {
+            revoke()
+            prefs.edit().remove("baseUrl").remove("token").apply()
+        }
     }
 
-    /** 让保活服务按最新配置（重）启动或停止监听线程 */
-    private fun kick() {
-        try { ContextCompat.startForegroundService(ctx, Intent(ctx, KeepAliveService::class.java)) } catch (_: Exception) {}
+    @JavascriptInterface fun ack(seq: Double) {
+        if (seq.toLong() > PushService.acked) PushService.acked = seq.toLong()
     }
+
+    @JavascriptInterface fun directBase(): String {
+        val base = prefs.getString("baseUrl", "").orEmpty()
+        val token = prefs.getString("token", "").orEmpty()
+        if (base.isEmpty() || token.isEmpty()) return ""
+        val route = Routes.peek(base)
+        if (route == null) Thread { Routes.pick(ctx, base, token) }.start()
+        return if (route == base) "" else route.orEmpty()
+    }
+    @JavascriptInterface fun directFailed() { Routes.invalidate() }
+
+}
+
+internal fun activeOrigin(url: String?): String? {
+    val uri = android.net.Uri.parse(url ?: return null)
+    if (uri.scheme !in listOf("http", "https") || uri.userInfo != null || uri.host.isNullOrEmpty()) return null
+    return "${uri.scheme}://${uri.encodedAuthority}"
 }

@@ -189,14 +189,14 @@ export default function MobileMoreMenu({ open, onClose, route, nav, onOpenPanel,
           </div>
 
           {/* 小版本不弹窗（2026-11-23），新版入口放这里 */}
-          {apk && (
+          {'YuanshuUpdate' in globalThis && (
             <button
               className="mobile-more-action mt-2 w-full justify-start gap-2 rounded-pi-md bg-pi-bg2 px-3 text-xs text-pi-text hover:bg-pi-bg3"
               onClick={() => { onClose(); window.dispatchEvent(new CustomEvent(APK_SHOW_EVENT)) }}
             >
               <Download className="h-[18px] w-[18px] text-pi-accent" strokeWidth={1.8} />
-              <span>安装新版 App</span>
-              <span className="ml-auto text-pi-dim">v{apk}</span>
+              {apk ? <span>安装新版 App</span> : <span>检查更新</span>}
+              {apk && <span className="ml-auto text-pi-dim">v{apk}</span>}
             </button>
           )}
         </div>

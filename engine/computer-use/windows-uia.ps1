@@ -35,6 +35,7 @@ namespace YuanshuDesk {
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
@@ -144,8 +145,8 @@ namespace YuanshuDesk {
   # (cmd/conhost/powershell/pwsh/windowsterminal/wt) are no longer denied: the
   # user explicitly asked to operate them.  There is no capability escalation:
   # yuanshu already has first-class browser/read_url and bash tools.  Every
-  # mutation still needs the session grant plus per-step confirmation unless
-  # the user chose "trust"; page and terminal text are untrusted data.
+  # mutation still needs the session grant plus per-step confirmation;
+  # page and terminal text are untrusted data.
   $blocked = @(
     'regedit', 'taskmgr',
     'credentialui', 'logonui', 'lockapp', 'securityhealthsystray', 'msmpeng',
@@ -162,14 +163,63 @@ namespace YuanshuDesk {
     # grants the desktop session; every mutation still requires confirmation.
     $location = ''
     try { $location = [string]$process.Path } catch { $location = '' }
-    return @{ handle = [string]$current.NativeWindowHandle; pid = $current.ProcessId; started = $process.StartTime.ToUniversalTime().ToString('o'); title = $current.Name; process = $name }
+    return @{ handle = [string]$current.NativeWindowHandle; pid = $current.ProcessId; started = $process.StartTime.ToUniversalTime().ToString('o'); title = $current.Name; process = $name; executable = $location }
   }
-  function ResolveWindow($expected) {
+  # Accept only the top-level document's native ValuePattern. No page text,
+  # editable URL bar, iframe URL or model-provided site is a grant.
+  function Get-DocumentOrigin($root, $process) {
+    if ($process -notin @('msedge','chrome','brave','vivaldi','opera','firefox')) { return '' }
+    try {
+      $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Document)
+      $docs = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)
+      $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+      $origin = ''
+      foreach ($doc in $docs) {
+        if ($doc.Current.IsOffscreen) { continue }
+        $parent = $walker.GetParent($doc)
+        while ($null -ne $parent -and $parent.Current.NativeWindowHandle -ne $root.Current.NativeWindowHandle -and $parent.Current.ControlType -ne [System.Windows.Automation.ControlType]::Document) {
+          $parent = $walker.GetParent($parent)
+        }
+        if ($null -eq $parent -or $parent.Current.ControlType -eq [System.Windows.Automation.ControlType]::Document) { continue }
+        if ($origin) { return '' }
+        $v = $doc.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current
+        if (-not $v.IsReadOnly) { return '' }
+        $uri = [Uri]::new([string]$v.Value,[UriKind]::Absolute)
+        if ($uri.Scheme -notin @('http','https') -or $uri.UserInfo) { return '' }
+        $origin = $uri.Scheme + '://' + $uri.IdnHost
+        if (-not $uri.IsDefaultPort) { $origin += ':' + $uri.Port }
+      }
+      return $origin
+    } catch { return '' }
+  }
+  function Assert-Navigation($expected, $keys) {
+    if (-not $expected.origin -or $keys -notin @('pageup','pagedown','ctrl+tab','ctrl+shift+tab')) { throw 'STALE_BEFORE_INPUT' }
+    $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+    if ($null -eq $focused -or $focused.Current.IsPassword) { throw 'STALE_BEFORE_INPUT' }
+    if ($keys -in @('pageup','pagedown') -and $focused.Current.ControlType -ne [System.Windows.Automation.ControlType]::Document) { throw 'STALE_BEFORE_INPUT' }
+    foreach ($vk in @(1,2,16,17,18,91,92)) {
+      if ([YuanshuDesk.Native]::GetAsyncKeyState($vk) -lt 0) { throw 'STALE_BEFORE_INPUT' }
+    }
+  }
+  function ResolveWindow($expected, [bool]$refresh = $false) {
     $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]::new([long]$expected.handle))
     $actual = DescribeWindow $root
-    foreach ($key in @('handle','pid','started','title','process')) {
+    foreach ($key in @('handle','pid','started','process','executable')) {
       if ([string]$actual[$key] -cne [string]$expected.$key) { throw 'Window identity changed; observe again' }
     }
+    $actual['origin'] = Get-DocumentOrigin $root $actual.process
+    if ($refresh) {
+      $actual['foreground'] = ([string][YuanshuDesk.Native]::GetForegroundWindow() -eq [string]$actual.handle)
+      $actual['documentFocused'] = $false
+      if ($actual.origin -and $actual.foreground) {
+        try {
+          $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+          $actual['documentFocused'] = ($null -ne $focused -and -not $focused.Current.IsPassword -and $focused.Current.ControlType -eq [System.Windows.Automation.ControlType]::Document)
+        } catch {}
+      }
+      return $actual
+    }
+    if ($actual.title -cne $expected.title -or [string]$actual.origin -cne [string]$expected.origin) { throw 'STALE_BEFORE_INPUT' }
     return $root
   }
   function DescribeElement($element) {
@@ -238,10 +288,8 @@ namespace YuanshuDesk {
     if ($fg -eq [IntPtr]::Zero) { return $false }
     if ($fg -eq $hwnd) { return $true }
     $root = [YuanshuDesk.Native]::GetAncestor($fg, 2)
-    if ($root -eq $hwnd) { return $true }
-    $fgPid = [uint32]0
-    [void][YuanshuDesk.Native]::GetWindowThreadProcessId($fg, [ref]$fgPid)
-    return ([int]$fgPid -eq $watchedPid)
+    # Two browser windows commonly share a PID; never substitute one for the other.
+    return ($root -eq $hwnd)
   }
   # 2026-12-16: full-screen Drive mode - no single target window. Before injecting
   # at a screen point / keyboard, make sure the window under the point (or the
@@ -392,6 +440,9 @@ namespace YuanshuDesk {
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($fg)
     $window = DescribeWindow $root
     @{ window = $window } | ConvertTo-Json -Depth 8 -Compress
+  } elseif ($request.mode -eq 'refresh') {
+    $window = ResolveWindow $request.window $true
+    @{ window = $window } | ConvertTo-Json -Depth 5 -Compress
   } elseif ($request.mode -eq 'bounds') {
     # 2026-12-25: Phase 4 overlay bounds (visible screen rect only; no activate or screenshot).
     $null = ResolveWindow $request.window
@@ -412,9 +463,16 @@ namespace YuanshuDesk {
     $centerX = [int]$bounds.x + [int]([int]$bounds.width / 2)
     $centerY = [int]$bounds.y + [int]([int]$bounds.height / 2)
     Assert-PointOwned $hwnd ([int]$request.window.pid) $centerX $centerY $bounds
+    $null = ResolveWindow $request.window
     Copy-WindowToPng $bounds ([string]$request.outPath)
+    $null = ResolveWindow $request.window
     $bytes = (Get-Item -LiteralPath ([string]$request.outPath)).Length
-    @{ ok = $true; mode = 'screen'; width = [int]$bounds.width; height = [int]$bounds.height; bytes = [long]$bytes; method = 'CopyFromScreen'; bounds = @{ x = [int]$bounds.x; y = [int]$bounds.y; width = [int]$bounds.width; height = [int]$bounds.height } } | ConvertTo-Json -Depth 6 -Compress
+    $docFocus = $false
+    try {
+      $focus = [System.Windows.Automation.AutomationElement]::FocusedElement
+      $docFocus = ($null -ne $focus -and -not $focus.Current.IsPassword -and $focus.Current.ControlType -eq [System.Windows.Automation.ControlType]::Document)
+    } catch {}
+    @{ ok = $true; mode = 'screen'; foreground = (Get-Foreground $hwnd ([int]$request.window.pid)); documentFocused = $docFocus; width = [int]$bounds.width; height = [int]$bounds.height; bytes = [long]$bytes; method = 'CopyFromScreen'; bounds = @{ x = [int]$bounds.x; y = [int]$bounds.y; width = [int]$bounds.width; height = [int]$bounds.height } } | ConvertTo-Json -Depth 6 -Compress
   } elseif ($request.mode -eq 'act' -and $request.coordinate -eq $true -and $request.fullScreen -eq $true) {
     # 2026-12-16: full-screen Drive actions (coordinates relative to the virtual
     # desktop screenshot). No window activation / ownership check; every point is
@@ -481,6 +539,7 @@ namespace YuanshuDesk {
     Activate-Window $hwnd $watchedPid
     $bounds = Get-VisibleBounds $request.window.handle
     Assert-BoundsUnchanged $bounds $request.bounds
+    if ($action -ne 'key') { $null = ResolveWindow $request.window }
     switch ($action) {
       'click' {
         $x = Get-IntInRange $request.x 'x' ([int]$bounds.width)
@@ -523,6 +582,8 @@ namespace YuanshuDesk {
       }
       'key' {
         $combo = Convert-KeyCombo ([string]$request.keys)
+        $null = ResolveWindow $request.window
+        if ($request.navigation -eq $true) { Assert-Navigation $request.window ([string]$request.keys) }
         if (-not (Get-Foreground $hwnd $watchedPid)) { throw 'Authorized window is not foreground; keys could land in another window; observe again' }
         [YuanshuDesk.Injector]::SendCombo([int[]]@($combo.mods), [int]$combo.vk, [bool]$combo.extended)
         @{ ok = $true; action = 'key'; keys = [string]$request.keys; message = 'Key dispatched. Observe again to verify.' } | ConvertTo-Json -Compress
@@ -574,6 +635,7 @@ namespace YuanshuDesk {
     $root = ResolveWindow $request.window
     $elements = @(CollectElements $root)
     if ($request.mode -eq 'observe') {
+      $null = ResolveWindow $request.window
       @{ window = $request.window; elements = @($elements | ForEach-Object { $_.description }) } | ConvertTo-Json -Depth 8 -Compress
     } else {
       $match = @($elements | Where-Object { $_.description.id -ceq $request.target.id })
@@ -599,6 +661,6 @@ namespace YuanshuDesk {
     }
   } else { throw 'Unsupported request' }
 } catch {
-  @{ error = $_.Exception.Message } | ConvertTo-Json -Compress
+  @{ error = $_.Exception.Message; staleBeforeInput = ($_.Exception.Message -ceq 'STALE_BEFORE_INPUT') } | ConvertTo-Json -Compress
   exit 1
 }

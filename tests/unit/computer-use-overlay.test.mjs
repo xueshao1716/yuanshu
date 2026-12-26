@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createOverlay, OVERLAY_SCRIPT } from '../../engine/computer-use/overlay.mjs';
 import { createComputerUse } from '../../engine/computer-use/controller.mjs';
 import registry from '../../engine/tools/confirm-registry.mjs';
+import { approveStep } from '../helpers/approve-computer-step.mjs';
 import { parseCuaSteps } from '../../frontend/src/lib/cua-steps.mjs';
 
 // 2026-12-25：Phase 4 —— 原生窗口高亮/虚拟指针覆盖层 + 对话内可折叠操作行。
@@ -56,7 +57,7 @@ test('controller：observe/click 触发 overlay（窗口 bounds + 屏幕坐标�
   const obs = await service.observe('ov1', { mode: 'screen', window: 'Canvas' });
   assert.equal(obs.width, 800);
   assert.equal(overlays.at(-1).mode, 'screen');
-  await service.act('ov1', { action: 'click', observationId: obs.observationId, x: 500, y: 500, relative: true, button: 'right', double: true, holdMs: 700 });
+  await approveStep(service.act('ov1', { action: 'click', observationId: obs.observationId, x: 500, y: 500, relative: true, button: 'right', double: true, holdMs: 700 }), 'ov1');
   const clickOv = overlays.at(-1);
   assert.equal(clickOv.action, 'click');
   assert.equal(clickOv.mode, 'screen');

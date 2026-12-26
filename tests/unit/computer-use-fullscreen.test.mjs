@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createComputerUse } from '../../engine/computer-use/controller.mjs';
 import { createLiveStream } from '../../engine/computer-use/live.mjs';
 import registry from '../../engine/tools/confirm-registry.mjs';
+import { approveStep } from '../helpers/approve-computer-step.mjs';
 
 // 2026-12-16：全屏 Drive 模式（window:"screen"）——虚拟桌面截图 + 任意窗口坐标动作，
 // 需授权显式勾选 fullScreen；默认关闭；仅 screen 坐标，不提供控件树。
@@ -52,13 +53,13 @@ test('fullScreen 授权：全屏观察用虚拟桌面范围，坐标动作带 fu
   assert.equal(seen.bounds.width, 200);
   assert.equal(seen.image.url ? true : false, true);
   assert.equal(f.screenFullCalls.length, 1);
-  const out = await f.service.act('s1', { action: 'click', observationId: seen.observationId, x: 10, y: 20 });
+  const out = await approveStep(f.service.act('s1', { action: 'click', observationId: seen.observationId, x: 10, y: 20 }));
   assert.equal(out.ok, true);
   assert.equal(f.calls.length, 1);
   assert.equal(f.calls[0].fullScreen, true);
   assert.equal(f.calls[0].x, 10);
   assert.equal(f.calls[0].bounds.width, 200);
-  assert.equal(f.pushes.length, 0, 'trust 且无风险模型时直接执行');
+  assert.equal(f.pushes.length, 1, '全屏操作必须确认');
 });
 
 test('全屏观察不支持控件树动作（必须用坐标）', async (t) => {

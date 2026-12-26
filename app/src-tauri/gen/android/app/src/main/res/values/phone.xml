@@ -1,0 +1,27 @@
+<resources>
+    <string name="access_desc">让元枢在你同意后读取当前界面、替你点按和输入。操作时屏幕顶部会显示「元枢正在操作」，随时点停止。支付、银行、密码类应用一律不碰；发送、付款、删除前会先问你。</string>
+    <string name="assist_tile_label">问小语</string>
+    <string name="assist_card_title">问小语</string>
+    <string name="assist_widget_title">问小语</string>
+    <string name="assist_widget_sub">点一下，直接说</string>
+    <string name="shortcut_assist">问小语</string>
+    <string name="shortcut_assist_long">问小语（语音卡片）</string>
+    <string name="shortcut_new_chat">新会话</string>
+    <string name="shortcut_new_chat_long">和元枢开个新会话</string>
+    <string name="assist_open_app">打开元枢</string>
+    <string name="assist_hint">问点什么，或按麦克风说一句</string>
+    <string name="assist_send">发送</string>
+    <string name="assist_resize">拖动调整卡片大小</string>
+    <string name="assist_mic">语音输入</string>
+    <style name="AssistOverlay" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.45</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.InputMethod</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:colorAccent">#8B7CF6</item>
+    </style>
+</resources>

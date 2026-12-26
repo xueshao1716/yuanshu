@@ -5,7 +5,7 @@ import { api } from '../../api'
 
 // 2026-11-20 手机端新版本提醒：UpdateNotice 只管电脑上的代码，APK 有没有新版 App 自己不知道。
 // 只在元枢安卓 App 里出现（有 window.YuanshuUpdate）；版本比对用电脑「安装包」目录里最新的 APK。
-type UpdateBridge = { version: () => string; install: () => void }
+type UpdateBridge = { version: () => string; install: () => void; installVersion?: (version: string) => void }
 type Latest = { notify?: string; android: { version: string; size: number; builtAt: string } | null }
 type Progress = { state: 'downloading' | 'installing' | 'failed'; percent: number; error: string }
 
@@ -29,33 +29,44 @@ export default function AppUpdateNotice() {
   const [latest, setLatest] = useState<{ version: string; size: number } | null>(null)
   const [progress, setProgress] = useState<Progress | null>(null)
 
-  const check = useCallback(async () => {
+  const [message, setMessage] = useState('')
+  const check = useCallback(async (manual = false) => {
     const b = bridge()
     if (!authed || !b) return
+    if (manual) { setMessage('正在检查更新…'); setProgress(null) }
     try {
       const r = await api<Latest>('/api/app/latest')
       const mine = b.version()
-      if (!r.android || !mine || !newerVersion(r.android.version, mine)) return setLatest(null)
+      if (!mine) throw new Error('无法读取版本号')
+      if (!r.android || !newerVersion(r.android.version, mine)) {
+        available = ''
+        window.dispatchEvent(new CustomEvent(APK_AVAILABLE_EVENT, { detail: '' }))
+        if (manual) setMessage('当前 v' + mine + (r.android ? ' · 已是最新版本' : ' · 服务器暂无安装包'))
+        return setLatest(null)
+      }
       available = r.android.version
       try { window.dispatchEvent(new CustomEvent(APK_AVAILABLE_EVENT, { detail: available })) } catch {}
+      if (manual) { setMessage(''); return setLatest(r.android) }
       if (!r.notify || !newerVersion(r.notify, mine)) return // 小更新：不打扰
       let dismissed = ''
       try { dismissed = localStorage.getItem(DISMISSED_KEY) || '' } catch {}
       if (dismissed !== r.android.version) setLatest(r.android)
-    } catch {}
+    } catch { if (manual) setMessage('检查失败，请确认工作台已连接后重试。') }
   }, [authed])
 
   useEffect(() => {
     void check()
     // 切回前台再查一次：装完新版回来、或我刚放了新包
-    const onVisible = () => { if (document.visibilityState === 'visible') void check() }
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return
+      setProgress(p => p?.state === 'installing' ? null : p)
+      void check()
+    }
     document.addEventListener('visibilitychange', onVisible)
     const onProgress = (e: Event) => setProgress((e as CustomEvent<Progress>).detail)
     window.addEventListener('yuanshu-update', onProgress)
     // 「更多」菜单里点了「安装新版」：不管大小更新都直接弹出来
-    const onShow = async () => {
-      try { const r = await api<Latest>('/api/app/latest'); if (r.android) setLatest(r.android) } catch {}
-    }
+    const onShow = () => { void check(true) }
     window.addEventListener(APK_SHOW_EVENT, onShow)
     return () => {
       document.removeEventListener('visibilitychange', onVisible)
@@ -64,6 +75,10 @@ export default function AppUpdateNotice() {
     }
   }, [check])
 
+  if (!authed) return null
+  if (message) return <section role="status" className="fixed z-[var(--pi-z-modal)] left-4 right-4 bottom-4 bg-pi-bg1 border border-pi-border rounded-pi-lg p-4 flex items-center justify-between">
+    <span>{message}</span><button className="btn-tool min-h-11 px-3" onClick={() => setMessage('')}>关闭</button>
+  </section>
   if (!latest) return null
   const later = () => { try { localStorage.setItem(DISMISSED_KEY, latest.version) } catch {}; setLatest(null) }
   const busy = progress?.state === 'downloading' || progress?.state === 'installing'
@@ -78,7 +93,12 @@ export default function AppUpdateNotice() {
           </div>
           <p className="mt-1 text-xs text-pi-dim">当前 v{bridge()?.version()} · 安装包 {(latest.size / 1048576).toFixed(1)} MB，从你的电脑下载</p>
           <div className="mt-3 flex items-center gap-2">
-            <button type="button" className="btn-primary text-sm px-4 min-h-11" disabled={busy} onClick={() => { setProgress(null); bridge()?.install() }}>
+            <button type="button" className="btn-primary text-sm px-4 min-h-11" disabled={busy} onClick={() => {
+              setProgress(null)
+              const b = bridge()
+              if (b?.installVersion) b.installVersion(latest.version)
+              else b?.install()
+            }}>
               {progress?.state === 'downloading' ? `下载中 ${progress.percent}%` : progress?.state === 'installing' ? '请在系统安装界面确认' : '下载并安装'}
             </button>
             <button type="button" className="btn-tool text-sm px-3 min-h-11" disabled={busy} onClick={later}>这版不提醒</button>

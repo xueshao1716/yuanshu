@@ -19,6 +19,10 @@ export function compareVersions(a, b) {
 
 /** 安装包目录里版本最高的 APK；没有就 null。 */
 export function latestApk(dir) {
+  if (Array.isArray(dir)) {
+    return dir.map(latestApk).filter(Boolean)
+      .sort((a,b) => compareVersions(b.version,a.version))[0] ?? null;
+  }
   let best = null;
   let names = [];
   try { names = fs.readdirSync(dir); } catch { return null; }
@@ -29,7 +33,10 @@ export function latestApk(dir) {
     if (best && compareVersions(version, best.version) <= 0) continue;
     try {
       const st = fs.statSync(path.join(dir, name));
-      if (st.isFile() && st.size > 0) best = { version, name, size: st.size, builtAt: st.mtime.toISOString() };
+      if (st.isFile() && st.size > 0 && !fs.lstatSync(path.join(dir, name)).isSymbolicLink()) {
+        best = { version, name, size: st.size, builtAt: st.mtime.toISOString() };
+        Object.defineProperty(best, "file", { value: path.join(dir,name) });
+      }
     } catch {}
   }
   return best;
@@ -46,16 +53,18 @@ export function createAppReleaseRoutes(dir, readNotify = () => "") {
       return json(res, 200, apk ? { ok: true, notify, android: { ...apk, url: "/api/app/apk" } } : { ok: true, notify, android: null });
     }],
     // 只给最新那一个，不接受文件名参数：不会被拿来读目录里别的文件
-    ["GET", "/api/app/apk", async (res) => {
+    ["GET", "/api/app/apk", async (res, req, url) => {
       const apk = latestApk(dir);
       if (!apk) return json(res, 404, { error: "安装包目录里还没有 APK" });
+      const wanted = url?.searchParams.get("version");
+      if (wanted && apk.version !== wanted) return json(res, 409, { error: "安装包已变更，请重新检查更新" });
       res.writeHead(200, {
         "Content-Type": "application/vnd.android.package-archive",
         "Content-Length": apk.size,
         "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(apk.name)}`,
         "Cache-Control": "no-store",
       });
-      try { await pipeline(fs.createReadStream(path.join(dir, apk.name)), res); } catch { res.destroy(); }
+      try { await pipeline(fs.createReadStream(apk.file), res); } catch { res.destroy(); }
     }],
   ];
 }
