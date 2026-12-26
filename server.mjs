@@ -203,7 +203,7 @@ import { createDshTool } from "./engine/dsh-tool.mjs";
 import { handleDshChat } from "./engine/dsh-chat.mjs";
 
 // ── 模型路由层（拆模块）：429 降级 / 复杂度分类 / Auto 路由 / pro 候选 ──
-import { setUserFallbacks } from "./engine/model/router.mjs";
+import { setUserFallbacks, selectTextDefault, isLiveText } from "./engine/model/router.mjs";
 import { createModelDefaults, readUserFallbacks } from "./engine/model/defaults.mjs";
 import { todayUsage as todayTokenUsage } from "./engine/token-budget.mjs";
 import { initModelRouter, isOcGoBlocked, isModelBlocked, markModelBlocked, markOcGoBlocked, ocGoCandidate, pickFallbackDefault, pickFallbackExcluding, isTextCapableModel, resetModelHealth, isAutoModel, routeForAuto, routeProCandidate, flashCandidate, markSticky, ROUTER_AUTO, isAuthErrorStatus } from "./engine/model/router.mjs";
@@ -1178,22 +1178,7 @@ initEvolutionApi({ root: CONFIG.cwd, prompts: path.join(getAgentDir(), "prompts"
   try { runtimeModels = modelRuntime.getModels?.() || []; } catch {}
   modelList = buildModelCatalog({ store, authed, runtimeModels, keepModels: KEEP_MODELS });
 }
-// 默认模型：优先 CONFIG.model，其次商汤 flash-lite（2026-08-20 千问下架后主力，免费实测可用），
-// 再回退小米/火山等免费通道，最后第一个
-if (CONFIG.model) {
-  defaultModel = modelList.find(m => `${m.provider}/${m.id}` === CONFIG.model) || undefined;
-}
-if (!defaultModel) {
-  // 用户定（2026-09-04）：Agnes 旗舰 agnes-2.5-pro 作为默认模型（付费套餐要用起来），
-  // 降级链保留商汤/火山/智谱免费通道。
-  defaultModel = modelList.find(m => m.provider === "agnes" && /2\.5-pro$/i.test(m.id))
-    || modelList.find(m => m.provider === "agnes" && /3\.0-flash$|2\.5-flash$/i.test(m.id))
-    || modelList.find(m => m.provider === "sensenova" && /flash-lite/i.test(m.id))
-    || modelList.find(m => m.provider === "volces-ark" && /ark-code/i.test(m.id))
-    || modelList.find(m => m.provider === "zai-coding-cn" && /glm-5\.3-flash/i.test(m.id))
-    || modelList.find(m => m.provider === "deepseek" && /v4-flash/i.test(m.id))
-    || modelList[0];
-}
+defaultModel = selectTextDefault(modelList, CONFIG.model);
 console.log(`[元枢] 默认模型: ${defaultModel?.provider}/${defaultModel?.id}`);
 console.log(`[元枢] 可用模型: ${modelList.length} 个（含 ${Object.keys(readJsonFile(MODELS_PATH)).join(", ")}）`);
 
@@ -2431,21 +2416,13 @@ async function chatWithFailover(model, messages, opts = {}) {
   // 这里必须拆出 result 再交给调用方——否则 completedTaskText 会拿到包装对象，
   // 表现成"执行轮没有按契约给出结果"，看起来又像模型不行。
   const wrapped = await withModelFailover({
-    initial: isTextCapableModel(model) ? model : pickFallbackDefault(),
-    // 2026-11-23：unifiedChat 出错是「返回 {error}」不是抛异常，切换逻辑看不到——deepseek 欠费 402 时
-    // 后台调用直接失败、从不换通道。不带工具的调用没有副作用，把 error 抛出来让它换；
-    // 带工具的不动（可能已经执行过工具，换通道重跑会重复动作）。
-    call: async (m) => {
-      const r = await unifiedChat(m, messages, opts);
-      if (r?.error && !opts.tools?.length) throw new Error(String(r.error));
-      return r;
-    },
-    pickNext: (tried) => {
-      const seen = new Set(tried.map((x) => `${x.provider}/${x.id}`));
-      let next = pickFallbackExcluding(tried[tried.length - 1]);
-      if (next && seen.has(`${next.provider}/${next.id}`)) next = pickFallbackExcluding(next);
-      return next;
-    },
+    initial: isLiveText(model) ? model : pickFallbackDefault(),
+    guardChat: true, signal: opts.signal,
+    call: (m, start) => unifiedChat(m, messages, { ...opts,
+      onTool: (...args) => { start(); opts.onTool?.(...args); },
+      ...(opts.onDelta && { onDelta: (...args) => { start(); opts.onDelta(...args); } }),
+    }),
+    pickNext: tried => pickFallbackExcluding(tried.at(-1), tried),
     onSwitch: ({ from, to, kind, why }) => console.log(`[model-failover] ${from.provider}/${from.id} → ${to.provider}/${to.id}（${kind}：${why}）`),
   });
   return wrapped?.result;
@@ -3003,7 +2980,7 @@ async function handleChat(req, res, body) {
   let autoRoute = null;
   const effModel = (() => {
     if (entry.modelKey && isAutoModel(entry.modelKey)) {
-      autoRoute = routeForAuto(message, sessionId);
+      autoRoute = routeForAuto(message, sessionId, { forceAuto: true });
       return autoRoute.model;
     }
     if (entry.modelKey) {
@@ -3011,10 +2988,10 @@ async function handleChat(req, res, body) {
       // 主动避让：用户显式选中的模型已在冷却中(之前撞过 401/402/403/429/529) → 不进 SDK 重试循环，直接换备选
       // （上游错误文本常是中文（如智谱/opencode-go 的额度提醒），兼容 SDK 内部可重试判定用英文关键词正则匹配不上不可重试模式，
       // 会把额度耗尽误判成可重试，平白多等 3 次退避（共 ~14s）才降级）
-      if (isModelBlocked(picked)) {
+      if (!isLiveText(picked)) {
         const alt = pickFallbackExcluding(picked);
         console.log(`[元枢] 主动避让冷却模型: ${picked?.provider}/${picked?.id} 已冷却 → 换 ${alt?.provider}/${alt?.id}`);
-        return alt || picked;
+        return alt;
       }
       return picked;
     }
@@ -3022,6 +2999,11 @@ async function handleChat(req, res, body) {
     autoRoute = routeForAuto(message, sessionId);
     return autoRoute.model;
   })();
+  if (!isLiveText(effModel)) {
+    try { sseWrite(res, "error", { message: "没有可用的文本模型，请检查模型能力、额度或冷却状态。" }); }
+    finally { if (entry.gen === thisGen) entry.busy = false; res.end(); }
+    return;
+  }
   if (autoRoute?.auto && autoRoute.model) markSticky(sessionId, autoRoute.model); // 会话粘性：10min 内 simple 轮不降档
   entry.autoRoute = autoRoute; // 供 SSE 播报与日志
   // ⚠️ 上下文余量闸门必须放在"agent 重建"之前（2026-09-18 真机事故）：
@@ -9413,15 +9395,11 @@ setInterval(() => heartbeat(WS_ROOT, { pid: process.pid, version: String(APP_VER
                 if (hit && isTextCapableModel(hit) && !blocked) return hit;
                 if (hit && blocked) console.log(`[time-engine] 钉住的模型 ${pinned} 已被判失败，改用兜底路由`);
               }
-              return isTextCapableModel(defaultModel) ? defaultModel : pickFallbackDefault();
+              return pickFallbackDefault();
             })(),
-            call: (model) => unifiedChat(model, messages, { tools: taskTools, signal }),
-            pickNext: (tried) => {
-              const seen = new Set(tried.map(m => `${m.provider}/${m.id}`));
-              let next = pickFallbackExcluding(tried[tried.length - 1]);
-              if (next && seen.has(`${next.provider}/${next.id}`)) next = pickFallbackExcluding(next);
-              return next;
-            },
+            guardChat: true, signal,
+            call: (model, start) => unifiedChat(model, messages, { tools: taskTools, signal, onTool: start }),
+            pickNext: tried => pickFallbackExcluding(tried.at(-1), tried),
             onSwitch: ({ from, to, kind, why }) => console.log(`[time-engine] 通道切换 ${from.provider}/${from.id} → ${to.provider}/${to.id}（${kind}：${why}）`),
           });
           const r = failover.result;

@@ -76,18 +76,19 @@ function joinLog(prefix, blocks) {
 function upsertFixedLine(fixed, section, topic, text) {
   const key = topic || "现行";
   const line = `- **${key}**：${text}`;
-  const headingRe = new RegExp(`^##\\s+.*${escapeRe(section)}.*$`, "m");
-  const bulletRe = new RegExp(`^- \\*\\*${escapeRe(key)}\\*\\*[：:].*$`, "m");
-  const m = headingRe.exec(fixed);
-  if (!m) return (fixed.replace(/\n*$/, "") + `\n\n## ${section}\n${line}\n`);
-  const afterHead = m.index + m[0].length;
-  const rest = fixed.slice(afterHead);
-  const next = rest.search(/\n## /);
-  const end = next >= 0 ? afterHead + next : fixed.length;
-  let body = fixed.slice(afterHead, end);
-  if (bulletRe.test(body)) body = body.replace(bulletRe, line);
-  else body = "\n" + line + (body.startsWith("\n") ? body : "\n" + body);
-  return fixed.slice(0, afterHead) + body + fixed.slice(end);
+  const eol = fixed.includes("\r\n") ? "\r\n" : "\n";
+  const lines = fixed.split(/\r?\n/);
+  const heading = lines.findIndex(s => /^##[ \t]+/.test(s) && s.slice(2).trim() === section);
+  if (heading < 0) return fixed.replace(/(?:\r?\n)*$/, "") + eol + eol + "## " + section + eol + line + eol;
+  const bullet = new RegExp(`^- \\*\\*${escapeRe(key)}\\*\\*[：:]`);
+  let found = false;
+  for (let i = heading + 1; i < lines.length && !/^#{1,2}[ \t]+/.test(lines[i]); i++) {
+    if (!bullet.test(lines[i])) continue;
+    if (found) lines.splice(i--, 1);
+    else { lines[i] = line; found = true; }
+  }
+  if (!found) lines.splice(heading + 1, 0, line);
+  return lines.join(eol);
 }
 
 function supersedeSameTopic(raw, key) {

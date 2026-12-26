@@ -2,6 +2,8 @@
 // 职责：模型健康冷却（429/402/403 通用）/ 默认模型兜底 / 任务复杂度分类 / Auto 路由 / pro 候选。
 // 纯逻辑模块：modelList/defaultModel 通过 initModelRouter 注入 getter（避免值拷贝 stale）。
 
+import { isTextModel } from "../../shared/model-capabilities.mjs";
+
 let _getModelList = () => [];
 let _getDefaultModel = () => null;
 let _configModel = ""; // CONFIG.model（显式指定默认模型时不用 Auto）
@@ -69,7 +71,7 @@ export function isOcGoBlocked() { return Date.now() < ocGoBlockedUntil; }
 export function markOcGoBlocked(detail) { markModelBlocked({ provider: "opencode-go", id: "any" }, { reason: detail }); }
 // opencode-go 候选（blocked 期间返回 undefined，让路由落到下一顺位）
 export function ocGoCandidate(re) {
-  return isOcGoBlocked() ? undefined : _getModelList().find(m => m.provider === "opencode-go" && re.test(m.id));
+  return findLive("opencode-go", re);
 }
 
 // 按 provider+正则找模型，跳过冷却中的（候选链统一走这个，健康过滤不再散落各处）
@@ -86,8 +88,7 @@ function userFallbackModels() {
     .filter((m) => m && isTextCapableModel(m) && !isModelBlocked(m));
 }
 function findLive(provider, re) {
-  const m = _getModelList().find(x => x.provider === provider && re.test(x.id));
-  return m && !isModelBlocked(m) ? m : undefined;
+  return _getModelList().find(x => x.provider === provider && re.test(x.id) && isLiveText(x));
 }
 // 候选链最终兜底：默认模型 → 清单里第一个活着的 → null（绝不返回 undefined）
 
@@ -99,7 +100,24 @@ export function isTextCapableModel(model) {
   if (!model) return false;
   const id = String(model.id || "");
   if (!id) return false;
-  return !MEDIA_MODEL_RE.test(id);
+  return model.mediaOnly !== true && !MEDIA_MODEL_RE.test(id) && isTextModel(model);
+}
+
+export function isLiveText(model) {
+  return isTextCapableModel(model) && !isModelBlocked(model);
+}
+
+// 启动时只筛文本主驾；完整清单仍供媒体生成使用。
+export function selectTextDefault(models, configured) {
+  const text = models.filter(isLiveText);
+  return text.find(m => modelKey(m) === configured)
+    || text.find(m => m.provider === "agnes" && /2\.5-pro$/i.test(m.id))
+    || text.find(m => m.provider === "agnes" && /(?:3\.0|2\.5)-flash$/i.test(m.id))
+    || text.find(m => m.provider === "sensenova" && /flash-lite/i.test(m.id))
+    || text.find(m => m.provider === "volces-ark" && /ark-code/i.test(m.id))
+    || text.find(m => m.provider === "zai-coding-cn" && /glm-5\.3-flash/i.test(m.id))
+    || text.find(m => m.provider === "deepseek" && /v4-flash/i.test(m.id))
+    || text[0];
 }
 
 // ── 预算降级候选（2026-10-25）──
@@ -162,14 +180,14 @@ export function pickFallbackDefault() {
     || fallback("agnes", /^(?:agnes-)?2\.5-flash$/i)
     || fallback("sensenova", /flash-lite/i)
     || fallback("nvidia", /llama-3\.1-8b/i)
-    || (isTextCapableModel(defaultModel) ? defaultModel : undefined)   // 媒体模型宁可没有，也不拿它跑文本
-    || _getModelList().find(m => isTextCapableModel(m) && !isModelBlocked(m)); // 最后一道：清单里第一个能文本的
+    || _getModelList().find(isLiveText); // 最后一道：清单里第一个能文本的
 }
 
 // ⚠️ 2026-08-19 修复：复读守卫的兜底必须**排除出问题的模型**（否则复读→兜底还是同款，切换无效）。
 // 2026-08-20 修正残留：末位兜底 pickFallbackDefault() 也可能返回被排除模型——现在全链过滤。
-export function pickFallbackExcluding(excludeModel) {
-  const excludeKey = modelKey(excludeModel);
+export function pickFallbackExcluding(excludeModel, tried = []) {
+  const excluded = new Set([excludeModel, ...tried].map(modelKey));
+  const eligible = m => isLiveText(m) && !excluded.has(modelKey(m));
   // 2026-08-27 调序：ox-alpha 已下架；小米不再优先——商汤 → 智谱glm-flash → 小米
   // （之前只有 flash-lite 兜底，mimo 复读时切去更弱的模型，体验差）
   const cands = [
@@ -180,10 +198,10 @@ export function pickFallbackExcluding(excludeModel) {
     findLive("zai-coding-cn", /glm-5\.3-flash/i),
     findLive("xiaomi-token-plan-cn", /mimo-v2\.5$/i),
     findLive("nvidia", /llama-3\.1-8b/i),
-  ].filter(Boolean).filter(m => modelKey(m) !== excludeKey);
+  ].filter(eligible);
   if (cands[0]) return cands[0];
   const fb = pickFallbackDefault();
-  return fb && modelKey(fb) !== excludeKey ? fb : null;
+  return eligible(fb) ? fb : null;
 }
 
 export const ROUTER_AUTO = { provider: "auto", id: "auto" };
@@ -229,9 +247,7 @@ export function flashCandidate() {
     || ocGoCandidate(/deepseek-v4-flash/i)
     || findLive("nvidia", /llama-3\.1-8b/i)
     || pickFallbackDefault()
-    // 2026-10-30：模型清单没注入时不要返回 undefined——routeForAuto 的 model 会变 undefined，
-    // 上层（主动探测/路由）拿到 undefined 只能当故障。退回服务显式配置的默认模型。
-    || _getDefaultModel()
+    // 没有可用文本通道时显式返回 null，不绕过能力与冷却检查。
     || null;
 }
 // pro 候选（复杂任务 / NEEDS_PRO 升级共用）：
@@ -263,7 +279,7 @@ export function routeSticky(sessionKey) {
   const [provider, ...rest] = hit.key.split("/");
   const id = rest.join("/");
   const m = _getModelList().find(x => x.provider === provider && x.id === id);
-  if (!m || isModelBlocked(m)) { stickyMap.delete(sessionKey); return null; }
+  if (!isLiveText(m)) { stickyMap.delete(sessionKey); return null; }
   return m;
 }
 export function markSticky(sessionKey, m, ms = STICKY_MS) {
@@ -276,12 +292,12 @@ export function markSticky(sessionKey, m, ms = STICKY_MS) {
 // 里有 defaultModel 就永远直返它，微信等 auto 会话其实从没路由过，默认模型欠费后每条都先撞 402。
 // 默认模型冷却中（402/429 等）也不再硬塞给它，直接交给智能路由接班（用户定：默认 402 自动接智能）。
 export function routeForAuto(text, sessionKey, { forceAuto = false } = {}) {
-  if (_configModel && !forceAuto && !isModelBlocked(_getDefaultModel())) {
+  if (_configModel && !forceAuto && isLiveText(_getDefaultModel())) {
     return { model: _getDefaultModel(), level: "simple", score: 0, reasons: ["显式默认模型"], auto: false };
   }
   const cl = classifyTaskComplexity(text);
   if (process.env.PI_AUTO_ROUTE === "0") {
-    return { model: _getDefaultModel(), level: "simple", score: 0, reasons: ["已关闭(PI_AUTO_ROUTE=0)"], auto: false };
+    return { model: pickFallbackDefault() || null, level: "simple", score: 0, reasons: ["已关闭(PI_AUTO_ROUTE=0)"], auto: false };
   }
   if (cl.level === "complex") {
     const pro = routeProCandidate();

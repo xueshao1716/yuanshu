@@ -9,7 +9,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { json, readBody } from "./http-utils.mjs";
-import { markModelBlocked, isAuthErrorStatus, isChannelLevelError, pickFallbackDefault, pickFallbackExcluding, pickBudgetDowngrade, routeProCandidate, routeForAuto, isAutoModel } from "./model/router.mjs";
+import { isLiveText, isTextCapableModel, markModelBlocked, isAuthErrorStatus, isChannelLevelError, pickFallbackDefault, pickFallbackExcluding, pickBudgetDowngrade, routeProCandidate, routeForAuto, isAutoModel } from "./model/router.mjs";
 import { classifyAnomaly, recordReply, lastAssistantReply } from "./output-guard.mjs";
 import { settleTurnMemory } from "./memory/autostore.mjs";
 import { clampOutputTokens, escalateOutputTokens, maxTokensFieldOf, declaredContextWindow, OUTPUT_TOKEN_FALLBACK } from "./output-budget.mjs";
@@ -343,6 +343,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
   const { taskStage } = opts;
   const roundCallbacks = taskStage ? { onThink: opts.onThink } : opts;
   const auth = _readJsonFile(_authPath);
+  if (!isTextCapableModel(model)) return { error: "没有可用的文本模型，请检查模型能力和配置。" };
   const key = auth[model.provider]?.key;
   if (!key) return { error: `无 ${model.provider} 的 key` };
   const resolved = resolveAuth(model.provider);
@@ -570,7 +571,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
     const instruction = truncationRecoveryPrompt(outputBudget, 1);
     if (!history.some(m => m.role === 'system' && m.content === instruction)) history.push({ role: 'system', content: instruction });
   }
-  const verificationReminder = '若本次成功写入或编辑文件，请在最后一次改动后、报告完成前验证交付物。文档用 verify_check 核对实际文件，代码运行相应测试或检查。无法验证时说明原因，不要声称完成。';
+  const verificationReminder = '若本次成功写入或编辑文件，请在最后一次改动后、报告完成前验证交付物。文档已回读只表示写入一致，其他要求用 verify_check 逐个核对实际文件；代码运行相应测试或检查。验证失败先修正再重试同一项，delivery_check 本身不算验证。无法验证时说明原因，不要声称完成。';
   const snapshot = turn => createRunHistorySnapshot(history, {
     // Reassembly needs the whole prefix; only the model's history is trimmed.
     turn, textRecovery: recoveryActive ? { text: continuedText } : null,
@@ -1267,13 +1268,15 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   let chatModel = pickFallbackDefault();
   try {
     const _auth = _readJsonFile(_authPath);
-    if (modelOverride && _auth[modelOverride.provider]?.key) chatModel = modelOverride;
+    const requested = modelOverride && (_getModelList().find(m => m.provider === modelOverride.provider && m.id === modelOverride.id) || modelOverride);
+    if (isLiveText(requested) && _auth[requested.provider]?.key) chatModel = requested;
     else {
       const auto = routeForAuto(message, sessionId, { forceAuto: isAutoModel(entry?.modelKey) });
       if (auto?.model) chatModel = auto.model;
     }
   } catch {}
   writer = writer || createSseWriter(res);
+  if (!chatModel) throw new Error("没有可用的文本模型，请检查模型能力、额度或冷却状态。");
   const requestedModel = entry.modelKey?.id && entry.modelKey.id !== 'auto' ? { provider: entry.modelKey.provider, id: entry.modelKey.id } : (modelOverride ? { provider: modelOverride.provider, id: modelOverride.id } : null);
   let switchedModel = null;
   // 2026-10-25：每日 token 预算的**执行点**。此前只有 GET /api/budget/today 在算数，
@@ -1642,7 +1645,8 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     try { writer.push("note", { text: "视频模型正在出片，完成后会显示在对话里。" }); } catch {}
   }
   const toolStartedAt = new Map();
-  const onToolStart = (id, name, args, context = {}) => { toolStartedAt.set(id, Date.now()); touchTask(taskId, { stage: "执行工具", toolName: name }); writer.push("tool", { name, args, id, effectKey: context.effectKey || null, turn: context.turn ?? null, ordinal: context.ordinal ?? null, argsHash: context.argsHash || null }); };
+  let toolStarted = false;
+  const onToolStart = (id, name, args, context = {}) => { toolStarted = true; toolStartedAt.set(id, Date.now()); touchTask(taskId, { stage: "执行工具", toolName: name }); writer.push("tool", { name, args, id, effectKey: context.effectKey || null, turn: context.turn ?? null, ordinal: context.ordinal ?? null, argsHash: context.argsHash || null }); };
   const onToolEnd = (id, name, args, out, context = {}) => {
     touchTask(taskId, { stage: "工具完成", toolName: name });
     const text = out?.text || "";
@@ -1873,7 +1877,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     result = await unifiedChat(chatModel, history, chatOpts);
   } catch (err) {
     const msg = String(err?.message || err || "");
-    if (_emitted.any || !isChannelLevelError(msg)) throw err;
+    if (toolStarted || signal?.aborted || _emitted.any || !isChannelLevelError(msg)) throw err;
     const next = channelFallback();
     if (!next) throw err;
     console.log(`[model-failover] 主对话换通道：${chatModel.provider}/${chatModel.id} → ${next.provider}/${next.id}（${msg.slice(0, 60)}）`);
@@ -1883,7 +1887,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   }
   // 2026-11-17：上游 HTTP 错误是 *返回* { error } 的（不抛），上面的 catch 接不到。
   // deepseek 欠费 402 时微信端每条都回「出了点问题」，就是因为这里从没换过通道。
-  if (result?.error && !result.text && !_emitted.any && !signal?.aborted && isChannelLevelError(result.error)) {
+  if (result?.error && !toolStarted && !result.text && !_emitted.any && !signal?.aborted && isChannelLevelError(result.error)) {
     const next = channelFallback();
     if (next) {
       console.log(`[model-failover] 主对话换通道：${chatModel.provider}/${chatModel.id} → ${next.provider}/${next.id}（${String(result.error).slice(0, 60)}）`);

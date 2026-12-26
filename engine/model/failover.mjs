@@ -43,17 +43,26 @@ const defaultSleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * @param {Function} [opts.sleep]      (ms) => Promise
  */
 export async function withModelFailover({
-  initial, call, pickNext, onSwitch, maxAttempts = FAILOVER_MAX_ATTEMPTS, sleep = defaultSleep,
+  initial, call, pickNext, onSwitch, guardChat = false, signal, maxAttempts = FAILOVER_MAX_ATTEMPTS, sleep = defaultSleep,
 } = {}) {
   const tried = [];
   let model = initial;
   let lastError = null;
   for (let attempt = 1; attempt <= Math.max(1, maxAttempts); attempt++) {
+    if (signal?.aborted) throw signal.reason || new Error('aborted');
     if (!model) throw lastError || new Error('no_model_available');
     tried.push(model);
+    let started = false;
     try {
-      return { result: await call(model), model, attempts: attempt, tried: tried.length };
+      const result = guardChat ? await call(model, () => { started = true; }) : await call(model);
+      // 统一通道也会把 HTTP 错误作为普通返回值。工具已启动或已输出时禁止重放。
+      if (guardChat && result?.error && !started && !signal?.aborted && !result.aborted
+          && !result.text && !result.streamed && classifyModelFailure(result.error) !== 'other') {
+        throw new Error(String(result.error));
+      }
+      return { result, model, attempts: attempt, tried: tried.length };
     } catch (error) {
+      if (started || signal?.aborted) throw error;
       lastError = error;
       const kind = classifyModelFailure(error);
       const plan = planRetry(kind, attempt, { maxAttempts });

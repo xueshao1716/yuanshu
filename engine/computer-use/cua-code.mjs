@@ -13,7 +13,9 @@ export const DEFAULT_CUA_CODE_TIMEOUT_MS = 300000;
 export const MAX_CUA_CODE_TIMEOUT_MS = 600000;
 export const MIN_CUA_CODE_TIMEOUT_MS = 100;
 
+export const DESKTOP_SCOPE = '仅用于需要操作图形界面或用户明确指定的桌面任务。文件、代码、测试与音视频合成优先用专用工具或已获准的 bash / pwsh，视频用 ffprobe 验证。不要借桌面打开终端执行命令或绕过授权。找不到窗口不代表命令工具不可用；不要反复尝试同一条失败路径。';
 export const CUA_RUN_CODE_DESCRIPTION = [
+  DESKTOP_SCOPE,
   '写一段 JavaScript/TypeScript 程序并持久执行，用 cua.* 编排多步电脑操作（比反复发 computer_use 更高效）。程序跑在独立 worker 线程的 Node REPL 里，同一个会话跨调用保留 const/let/function 声明；顶层 await 可用；最后一条表达式的值作为本轮返回值；顶层 return 不合法。',
   '用 inspect(...values) 打印/收集日志；console.* 也会作为程序输出返回。',
   'cua 对象（授权、逐动作确认、风险快判、审计与 computer_use 完全同一套；未授权时首次 observe/操作会弹授权卡）：',
