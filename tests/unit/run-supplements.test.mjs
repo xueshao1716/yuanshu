@@ -10,6 +10,28 @@ import { createRunEventLog } from '../../engine/run-event-log.mjs'
 import { createRunHistorySnapshot,restoreRunHistorySnapshot } from '../../engine/chat-history.mjs'
 const tick = () => new Promise(r=>setImmediate(r))
 const history = [{role:'user',content:'original'}]
+test('变更后 SDK 即使正常返回也必须暂停，不能续跑',async t=>{
+  const {execution,send,store,item,release}=await setup(t)
+  execution.steering.attachNative(async()=>{},()=>{})
+  send({message:'请发布并安装',files:[]})
+  release()
+  await tick()
+  const run=store.get(item.runId)
+  assert.equal(run.status,'interrupted')
+  assert.equal(run.resumeAvailable,false)
+  assert.equal(send({},true).data.state,'change')
+})
+test('不接受歧义附件，重启中止自动接续需结算未采用补充',async t=>{
+  const {send,store,item,eventLog}=await setup(t)
+  const file = {path:'a.png',content:'',image:'data:image/png;base64,iVBORw0KGgo='}
+  for(const extra of [{digest:'0'.repeat(64)},{content:'other'},{other:1}])
+    assert.equal(send({files:[{...file,...extra}]}).status,400)
+  assert.equal(send().status,200)
+  assert.equal(store.get(item.runId).backgroundRecovery.enabled,true)
+  const restarted=createRunManager({store,eventLog,instanceId:'next'})
+  restarted.recover({autoResume:false})
+  assert.equal(send({},true).data.state,'unused')
+})
 test('整批和可恢复的历史原子保存，失败时不更改原件；重读不二次注入',async t=>{
   const {execution,store,send,item,eventLog} = await setup(t)
   send()

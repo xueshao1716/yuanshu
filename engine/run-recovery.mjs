@@ -99,11 +99,12 @@ export function checkpointBlockReason(run, effects) {
   return null
 }
 
-export function createBackgroundRecovery({ store, effects, workspaceScope, instanceId, append, resume, scheduleRecovery }) {
+export function createBackgroundRecovery({ store, effects, workspaceScope, instanceId, append, resume, scheduleRecovery, onBlocked }) {
   const timers = new Map()
   const schedule = scheduleRecovery || ((callback, delayMs = 1000) => { const timer = setTimeout(callback, delayMs); timer.unref?.(); return () => clearTimeout(timer) })
   const cancel = id => { timers.get(id)?.(); timers.delete(id) }
   const blocked = (run, reason, publish = false) => {
+    if (publish) onBlocked?.(run)
     const updated = store.update(run.id, { ...(publish ? { status: 'interrupted', resumeAvailable: true, pauseReason: 'recovery_blocked', error: null } : {}),
       backgroundRecovery: { ...run.backgroundRecovery, state: 'blocked', reason } })
     if (publish) append(updated, 'interrupted', { reason: 'recovery_blocked', recoveryReason: reason, message: '自动接续已暂停，请检查运行状态后手动继续。' })

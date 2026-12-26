@@ -4,6 +4,20 @@ import http from 'node:http';
 import fs from 'node:fs';
 import { initUnifiedChat, unifiedChat } from '../../engine/unified-chat.mjs';
 import { initDshKeys } from '../../engine/dsh-keys.mjs';
+import { runYuanshuToolRound } from '../../engine/yuanshu-loop.mjs';
+
+test('同一轮第一个工具完成时目标变更，拦截第二次操作并保留工具配对',async()=>{
+  const history=[],calls=[]
+  const result=await runYuanshuToolRound({
+    history, toolCalls:['a','b'].map(id=>({id,type:'function',function:{name:'write',arguments:JSON.stringify({path:id})}})),
+    sandboxMode:'danger-full-access',policyDecide:()=>({decision:'allow'}),jitForPath:()=>[],
+    guard:()=>calls.length ? {pauseReason:'supplement_change',message:'暂停'} : null,
+    execute:async(_,args)=>{calls.push(args.path);return {text:'ok'}},
+  })
+  assert.deepEqual(calls,['a'])
+  assert.deepEqual(history.filter(m=>m.role==='tool').map(m=>m.tool_call_id),['a','b'])
+  assert.equal(result.stop.pauseReason,'supplement_change')
+})
 
 const toolMessage = { content: null, tool_calls: [{ id: 'grep-1', type: 'function', function: { name: 'inspect', arguments: '{}' } }] };
 

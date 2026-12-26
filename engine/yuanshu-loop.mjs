@@ -289,6 +289,7 @@ export async function runYuanshuToolRound({
   toolCalls = [],
   history = [],
   execute,
+  guard,
   signal,
   onTool,
   onToolEnd,
@@ -313,6 +314,7 @@ export async function runYuanshuToolRound({
   // 每个工具一轮最多重试 1 次；第二次仍非法就明确告诉它"别再重发同一调用"，
   // 避免把整轮预算耗在一个改不对的参数上（也顺带防死循环）。
   const argRetries = new Map();
+  let pause;
   const tools = {
     getDef: exclusiveDef,
     execute: async (name, args, toolContext) => {
@@ -338,7 +340,13 @@ export async function runYuanshuToolRound({
       if (!sb.ok) {
         return { text: `${sb.tag}\n${sb.note}`, isError: true, denied: true };
       }
-      const dispatch = (toolName, params, context) => execute(toolName, params, { ...executionContext, ...context, signal });
+      const blocked = () => {
+        pause ||= guard?.();
+        return pause && { text: pause.message, isError: true, denied: true };
+      };
+      const denial = blocked();
+      if (denial) return denial;
+      const dispatch = (toolName, params, context) => blocked() || execute(toolName, params, { ...executionContext, ...context, signal });
       const raw = taskStage
         ? taskStage.isControl(name)
           ? taskStage.control(name, args, toolContext.effectKey)
@@ -449,5 +457,5 @@ export async function runYuanshuToolRound({
     const staleReminder = checkTodoStale(loopState);
     if (staleReminder) history.push({ role: "system", content: staleReminder });
   }
-  return { history, toolPlan };
+  return pause ? { history, toolPlan, stop:pause } : { history, toolPlan };
 }

@@ -36,7 +36,7 @@ export function createClientDelivery({ contract, runId, effects, save, restored,
     return [];
   }
 
-  async function advance({ signal, deadline, sandboxMode } = {}) {
+  async function advance({ signal, deadline, sandboxMode, guard } = {}) {
     if (invalid || !effects.inspect(runId)?.ok) return unavailable();
     if (signal?.aborted || Date.now() >= deadline) return paused('已停止调度，保留检查点。');
     if (!['workspace-write','danger-full-access'].includes(sandboxMode)) return paused('当前权限不允许构建。');
@@ -67,6 +67,8 @@ export function createClientDelivery({ contract, runId, effects, save, restored,
         || !(await gateSandboxCall({ mode: sandboxMode, name: toolName, args: job })).ok)
       return defer(item, '所需权限未获批准');
     if (signal?.aborted) return paused('已取消。');
+    const blocked = guard?.()
+    if (blocked) return paused(blocked.message, blocked.pauseReason)
     const reservation = effects.begin(runId, key, { toolName, replayPolicy: 'never' });
     if (reservation.action !== 'execute') return defer(item, '上次操作状态需核实，不自动重放');
     if (action === 'inspect') item.attempts++;
@@ -105,7 +107,12 @@ export function createClientDelivery({ contract, runId, effects, save, restored,
     persist();
     return null;
   }
-  return { advance, check, outputRoot:host.root, blocker: () => invalid ? unavailable().message : null, reason: () => 'task_stage_state' };
+  return { advance, check, get outputRoot() {
+    try {
+      outputFile(host.root,runId,contract.clients[0])
+      return fs.statSync(host.root).isDirectory() ? host.root : null
+    } catch { return null }
+  }, blocker: () => invalid ? unavailable().message : null, reason: () => 'task_stage_state' };
 }
 
 export async function checkClientRun(run, effects, host = clientHost()) {

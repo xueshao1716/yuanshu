@@ -23,6 +23,7 @@ export function buildConstraint(contract, root, text) {
 }
 
 export function changesGoal(text) {
+  if (/(?:发布(?!说明|记录|日志|文档)|安装(?!包|说明|文档)|部署|(?:改|换|切换)(?:一下)?(?:平台|目录|目标|输出位置|路径|签名|系统)|真机(?:测试|验证|验收)|(?:放|存)到?[a-df-z]盘)/i.test(text.replace(/\s+/g,''))) return true
   return /(?:取消|放弃|停止|推翻|不要再|不用再|改做|改成|换成|换个目标|重新规划|只打|只做|只要.*端|更?换版本|改版本|改签名|发布到|直接发布|上线部署|真机操作|安装到|重装|改为|改到|删掉|切换到|instead of|change (?:the )?goal|stop (?:the )?task)/i.test(text)
 }
 

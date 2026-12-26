@@ -10,8 +10,9 @@ const rows = run => run.checkpoint?.supplements || []
 const validPath = p => typeof p === 'string' && p.length <= 512 &&
   !/[\\:\x00-\x1f]/.test(p) && p.split('/').every(s=>s && s !== '.' && s !== '..' && !/[. ]$/.test(s))
 const validFile = f => validPath(f?.path) && typeof f.content === 'string' &&
-  (f.digest === undefined || /^[a-f0-9]{64}$/.test(f.digest)) &&
-  (f.image === undefined || /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*$/.test(f.image))
+  Object.keys(f).every(key=>['path','content','image','digest'].includes(key)) &&
+  (f.digest === undefined || (!f.content && !f.image && typeof f.digest==='string' && /^[a-f0-9]{64}$/.test(f.digest))) &&
+  (f.image === undefined || (!f.content && typeof f.image==='string' && /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(f.image)))
 
 export function createSupplements({store, executions, continuityActor, workspaceScope, append}) {
   const owns = (run,ctx) => run && belongs(run,continuityActor(ctx),scopeKey(workspaceScope()))

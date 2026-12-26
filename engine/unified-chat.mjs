@@ -637,7 +637,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
     const resumed = await withToolIdentity(opts.executionContext, () => runYuanshuToolRound({
       toolCalls: resumeCalls,
       history,
-      execute: _executeUnifiedTool,
+      guard: () => checkSupplements(true), execute: _executeUnifiedTool,
       signal: opts.signal,
       onTool: opts.onTool,
       onToolEnd: trackToolEnd,
@@ -695,7 +695,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
     if (taskStage?.advance) {
       turn++;
       opts.onCheckpoint?.({ phase: "tool_results", toolPlan: [], ...snapshot(turn) });
-      const verdict = await taskStage.advance({ sandboxMode: opts.sandboxMode, signal: opts.signal, deadline: continuation.deadline });
+      const verdict = await taskStage.advance({ guard: () => checkSupplements(true), sandboxMode: opts.sandboxMode, signal: opts.signal, deadline: continuation.deadline });
       if (opts.signal?.aborted) return { aborted: true, history, text: null };
       if (!verdict) continue;
       if (!verdict.complete) return stagePause(verdict.message, verdict.reason, verdict.reason === "task_stage_state");
@@ -878,7 +878,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
           ...(typeof msg.reasoning_content === "string" ? { reasoning_content: msg.reasoning_content } : {}) });
         try { opts.onCheckpoint?.({ phase: "tool_plan", turn, toolPlan: toolPlanFor(validCalls), ...snapshot(turn) }); } catch {}
         const recovered = await withToolIdentity(opts.executionContext, () => runYuanshuToolRound({
-          toolCalls: validCalls, history, execute: _executeUnifiedTool, signal: opts.signal,
+          toolCalls: validCalls, history, guard: () => checkSupplements(true), execute: _executeUnifiedTool, signal: opts.signal,
           onTool: opts.onTool, onToolEnd: trackToolEnd, onNote: noteToolProgress, seenCalls, jitInjected, spill: spillIfHuge,
           stuckEvents, sandboxMode: opts.sandboxMode, sandboxWsRoot: opts.sandboxWsRoot || _cwd,
           sandboxAsk: resumeSandboxAsk, effects: opts.effects, toolDefs, taskStage,
@@ -923,7 +923,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       continuedText = "";
       try { opts.onCheckpoint?.({ phase: "tool_plan", turn, toolPlan: toolPlanFor(tcs), ...snapshot(turn) }); } catch {}
       const official = await withToolIdentity(opts.executionContext, () => runYuanshuToolRound({
-        toolCalls: tcs, history, execute: _executeUnifiedTool, signal: opts.signal,
+        toolCalls: tcs, history, guard: () => checkSupplements(true), execute: _executeUnifiedTool, signal: opts.signal,
         onTool: opts.onTool, onToolEnd: trackToolEnd, onNote: noteToolProgress, seenCalls, jitInjected, spill: spillIfHuge,
         stuckEvents, sandboxMode: opts.sandboxMode, sandboxWsRoot: opts.sandboxWsRoot || _cwd,
         sandboxAsk: opts.sandboxAsk,
@@ -952,7 +952,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       continuedText = "";
       try { opts.onCheckpoint?.({ phase: "tool_plan", turn, toolPlan: toolPlanFor(scavCalls), ...snapshot(turn) }); } catch {}
       const scavengedRound = await withToolIdentity(opts.executionContext, () => runYuanshuToolRound({
-        toolCalls: scavCalls, history, execute: _executeUnifiedTool, signal: opts.signal,
+        toolCalls: scavCalls, history, guard: () => checkSupplements(true), execute: _executeUnifiedTool, signal: opts.signal,
         onTool: opts.onTool, onToolEnd: trackToolEnd, onNote: noteToolProgress, seenCalls, jitInjected, spill: spillIfHuge,
         stuckEvents, sandboxMode: opts.sandboxMode, sandboxWsRoot: opts.sandboxWsRoot || _cwd,
         sandboxAsk: opts.sandboxAsk,

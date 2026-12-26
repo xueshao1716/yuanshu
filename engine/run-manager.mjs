@@ -283,6 +283,10 @@ export function createRunManager({ store, eventLog, executeChat, instanceId, onS
     identities.revoke(control)
     let current = store.get(runId)
     if (!current || TERMINAL.has(current.status)) return current
+    if (status !== 'stopped' && current.checkpoint?.supplements?.some(row=>row.state==='change')) {
+      status = 'interrupted'
+      data = {reason:'supplement_change',resumeUnavailable:true,message:'目标已变化，原任务已暂停。请核对后重新规划。'}
+    }
     if (status === 'interrupted' && recovery.trySchedule(current, data.reason)) return store.get(runId)
     current = supplements.settle(current)
     // 插话进来时引擎已过最后一轮：必须在终态事件之前留痕，前端收到终态就收尾了，排在后面等于没说。
@@ -551,6 +555,8 @@ export function createRunManager({ store, eventLog, executeChat, instanceId, onS
     disableRecovery(runId) { return recovery.disable(runId) },
     dispose() { identities.dispose(); recovery.dispose() },
   }
-  recovery = createBackgroundRecovery({ store, effects, workspaceScope, instanceId, append, scheduleRecovery, resume: id => manager.resume(id, { automaticRecovery: true }) })
+  recovery = createBackgroundRecovery({ store, effects, workspaceScope, instanceId, append, scheduleRecovery,
+    onBlocked:run=>supplements.settle(run,'自动接续已暂停，未重新投递。'),
+    resume: id => manager.resume(id, { automaticRecovery: true }) })
   return manager
 }
