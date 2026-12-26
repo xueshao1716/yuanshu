@@ -28,7 +28,9 @@ class MainActivity : TauriActivity() {
 
     // 保活前台服务：进程别被系统轻易杀掉，任务完成提醒才靠谱
     val svcIntent = Intent(this, KeepAliveService::class.java)
-    ContextCompat.startForegroundService(this, svcIntent)
+    startOptionalService {
+      ContextCompat.startForegroundService(this, svcIntent)
+    }?.let { android.util.Log.w("Yuanshu", "Keep-alive unavailable; continuing in foreground", it) }
   }
 
   override fun onWebViewCreate(webView: WebView) {

@@ -1,4 +1,9 @@
 # Add project specific ProGuard rules here.
+# Native Tauri looks up this method by its exact name at startup. Protect
+# it even when a cached Cargo build skips generating proguard-tauri.pro.
+-keep class com.yuanshu.app.TauriActivity {
+    public app.tauri.plugin.PluginManager getPluginManager();
+}
 # You can control the set of applied configuration files using the
 # proguardFiles setting in build.gradle.
 #
