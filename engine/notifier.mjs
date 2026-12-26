@@ -2,6 +2,7 @@
 // 扇出：全局 SSE（网页、桌面客户端、手机客户端各自订阅后弹系统通知）+ 微信（面板里打开了「通知发到微信」才会真发）+ 落盘（离线补读）。
 // 为什么要有：会话 SSE 只有“正在看这个会话”的页面才收得到，任务在没人看的时候做完，用户永远不知道。
 import fs from "node:fs";
+import { safeText } from "./dynamic-snapshot.mjs";
 import { formatWechatPush } from './wechat/push-format.mjs';
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -14,7 +15,7 @@ import { readPauseGate } from "./degradation.mjs";
 const RING = 100;
 const LONG_RUN_MS = Number(process.env.YUANSHU_NOTIFY_LONG_RUN_MS) || 45_000;
 
-export function createNotifier({ file, wechat = null, now = Date.now, log = console, wsRoot = "D:/pi-workspace" } = {}) {
+export function createNotifier({ file, center, workspace, wechat = null, now = Date.now, log = console, wsRoot = "D:/pi-workspace" } = {}) {
   let seq = 0;
   let events = [];
   const subs = new Set();
@@ -34,11 +35,25 @@ export function createNotifier({ file, wechat = null, now = Date.now, log = cons
 
   const send = (sub, ev) => { try { sub.write(`event: notify\ndata: ${JSON.stringify(ev)}\n\n`); } catch { /* 订阅端已断开 */ } };
 
-  async function notify({ kind = "agent", title = "", body = "", sessionId = "", key = "", toWechat = false, sender = "", summary = "", facts = [] } = {}) {
-    const t = String(title || "").trim().slice(0, 80) || "元枢";
-    const b = String(body || "").trim().slice(0, 600);
+  async function notify({ kind = "agent", title = "", body = "", sessionId = "", key = "", incidentId, pending, status, toWechat = false, sender = "", summary = "", facts = [] } = {}) {
+    let t = String(title || "").trim().slice(0, 80) || "元枢";
+    let b = String(body || "").trim().slice(0, 600);
     if (!b && !title) return { ok: false, error: "通知内容为空" };
     const ev = { id: randomUUID(), seq: ++seq, ts: now(), kind, title: t, body: b, sessionId: String(sessionId || ""), key: String(key || "") };
+    if (center) {
+      Object.assign(ev,{ workspace, incidentId, pending, status })
+      try {
+        const row = center.append(ev)
+        t = row.title
+        b = row.body
+      } catch {
+        ev.historyFailed = true
+        t = safeText(t,80)
+        b = "历史保存异常 · " + safeText(b)
+        log.warn?.("[动态] 保存失败，将从通知缓存补写")
+      }
+      Object.assign(ev,{title:t,body:b})
+    }
     events.push(ev);
     if (events.length > RING) events.splice(0, events.length - RING);
     persist();
@@ -132,7 +147,7 @@ export function createNotifier({ file, wechat = null, now = Date.now, log = cons
     res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache", Connection: "keep-alive", "X-Accel-Buffering": "no" });
     const sub = { write: (s) => { if (!res.writableEnded) res.write(s); } };
     // after 缺省 = 只看以后的；显式给了游标才补发（重连不丢）
-    if (Number.isInteger(after)) for (const ev of events) if (ev.seq > after) send(sub, ev);
+    if (Number.isInteger(after)) for (const ev of events) if (ev.seq > after && (!ev.workspace || ev.workspace===workspace)) send(sub, {...ev,replay:true});
     try { res.write(`event: subscribed\ndata: ${JSON.stringify({ lastSeq: seq })}\n\n`); } catch { /* 断开即忽略 */ }
     subs.add(sub);
     const hb = setInterval(() => { try { sub.write(": ping\n\n"); } catch { /* 断开即忽略 */ } }, 20000);

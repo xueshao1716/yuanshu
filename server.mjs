@@ -26,6 +26,8 @@ import { createMiscApi } from "./engine/misc-api.mjs";
 import { createModelKeys } from "./engine/model/keys.mjs";
 import { createSessionBus } from "./engine/session/bus.mjs";
 import { createNotifier, NOTIFY_USER_TOOL, execNotifyUser } from "./engine/notifier.mjs";
+import { createCenter } from "./engine/dynamic-center.mjs";
+import { dynamicRoutes } from "./engine/dynamic-routes.mjs";
 import { createHeartbeat } from "./engine/heartbeat.mjs";
 import { createModelSessionApi } from "./engine/model/session.mjs";
 import { buildModelCatalog } from './engine/model/catalog.mjs';
@@ -1318,7 +1320,16 @@ const sessionBusApi = createSessionBus({ json });
 const { busGet, busPush, busReset, handleSessionStream } = sessionBusApi;
 // 主动通知中枢：wechat 在后面才创建，这里用闭包延迟取。
 let agentBeat = null;
-const notifier = createNotifier({ file: path.join(AGENT_DIR, "notifications.json"), wsRoot: WS_ROOT, wechat: { notifyOwner: (...a) => wechat.notifyOwner(...a) } });
+const dynamicWorkspace = crypto.createHash("sha256").update(JSON.stringify([AGENT_DIR, WS_ROOT])).digest("hex").slice(0, 24);
+const dynamicCenter = createCenter({
+  workspace: dynamicWorkspace, file: path.join(AGENT_DIR, "dynamics", dynamicWorkspace + ".sqlite"),
+  incident: id => getDriftIncident(WS_ROOT, id),
+  findTask: id => {
+    const hits = timeEngine?.list().filter(t => t.id === id)
+    return hits?.length === 1 ? hits[0] : null
+  },
+});
+const notifier = createNotifier({ file: path.join(AGENT_DIR, "notifications.json"), center: dynamicCenter, workspace: dynamicWorkspace, wsRoot: WS_ROOT, wechat: { notifyOwner: (...a) => wechat.notifyOwner(...a) } });
 const { handleModels, handleSwitchModel } = createModelSessionApi({ json, readJsonFile, resolveAuth, modelCapabilities, modelsPath: MODELS_PATH, getModelList: () => modelList, getDefaultModel: () => defaultModel, getModelRuntime: () => modelRuntime, getConfig: () => CONFIG, activeSessions, createSessionAgent, saveLastModel, saveSessionModelKey });
 
 // ── 隔离子任务执行器初始化（P2）──
@@ -4712,7 +4723,7 @@ setInterval(() => {
             console.log(`[watchdog] 该提醒，但今天的主动预算用完了（${esc.key} 已记账，不再重试）`);
           } else {
             void notifier.notify({
-              kind: "watchdog", title: "元枢 · 有一轮活可能跑偏",
+              kind: "watchdog", incidentId, title: "电子狗 · " + (res.issues[0]?.detail || "有一轮活可能跑偏"),
               body: composeDriftNotice(res.issues, { incidentId }), key: `watchdog-drift:${esc.incident}:${esc.key}:${day}`, toWechat: true,
             }).catch(() => {});
             console.log(`[watchdog] 已提醒（${esc.key}）：${esc.reason}`);
@@ -4989,6 +5000,12 @@ function currentContextWindow() {
   } catch { return 0; }
 }
 const API_ROUTES = [
+  ...dynamicRoutes({ center: dynamicCenter, json, readBody, actorOf: req => {
+    const auth = req.headers.authorization || ""
+    if (auth === "Bearer " + CONFIG.token) return "host"
+    const device = auth.startsWith("Bearer ") && verifyDeviceToken(WS_ROOT, auth.slice(7).trim())
+    return device?.capabilities?.includes("view") ? "device:" + device.id : null
+  }}),
   ...createComputerRoutes({service:computerUse,json,readBody}),
   ...createPhoneRoutes({ hub: phoneHub, json, readBody }),
   ...createAppReleaseRoutes(process.env.YUANSHU_APK_DIR || [
@@ -9635,12 +9652,14 @@ ${rows.map((r) => `- [${r.status}${r.closed ? "/已结清" : ""}] ${r.text}\n  �
               }
             }
           } catch (e) { console.log("[harness-probe] 跳过:", String(e?.message || e).slice(0, 100)); }
-          if (t.status === "error") return notifier.notify({ kind: "task", title: "元枢 · 定时任务失败", body: `${taskName}：${t.result}`, key: `task:${t.id}:${t.queueId}` });
+          if (t.status === "error") return notifier.notify({ kind: "task", title: taskName + " · 定时任务失败", body: t.result || "暂无原因记录", key: `task:${t.id}:${t.queueId}` });
           if (t.status === "ok" && t.notify) return notifier.notify({ kind: "task", title: `元枢 · ${taskName} 已完成`, body: t.result || "任务已完成", key: `task:${t.id}:${t.queueId}`, toWechat: true });
         },
       }); // 技能自主沉淀钩子（09-03，Hermes 闭环）
       timeEngine.start();
     } catch (e) { console.log("[time-engine] 启动失败:", String(e?.message || e).slice(0, 100)); }
+    try { console.info("[动态] 历史核对", dynamicCenter.importEvents(notifier.list())) }
+    catch { console.warn("[动态] 历史导入未完成，下次启动重试") }
     // 2026-11-07：值班程序——她自己写的「盯梢」：长期盯一件事，只有真的命中才唤醒她。
     // 值守是确定性检查（命令/HTTP/文件/到点），不花模型；命中后走 jobPool 跑一轮 prompt（复用排队/限并发/取消），
     // 结果经 notifier 推送、agent-mailbox 回执，日志按天切分到 记忆/运行时/值班日志-YYYYMMDD.jsonl（2MB 滚动归档、留 30 天）。
