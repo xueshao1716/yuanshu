@@ -27,7 +27,10 @@ export function deliveryScope(base: string, token: string) {
 }
 export function newMessage(scope: string, body: MessageBody): Outgoing {
   const id = 'msg1-' + hex(crypto.getRandomValues(new Uint8Array(16)))
-  return { scope, id, at: Date.now(), state: 'prepared', body: { ...structuredClone(body), clientRequestId: id } }
+  // Snapshot the two mutable fields without requiring structuredClone on older WebViews.
+  const snapshot = { ...body, files: body.files?.map(file => ({ ...file })),
+    params: body.params && { ...body.params }, clientRequestId: id }
+  return { scope, id, at: Date.now(), state: 'prepared', body: snapshot }
 }
 
 function matches(value: any, session: string): value is Receipt {

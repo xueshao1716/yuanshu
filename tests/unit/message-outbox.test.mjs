@@ -109,3 +109,16 @@ test('发送前已离线：保持未发送，可明确用原件重试',async()=>
   assert.equal(r.state,'prepared')
   assert.equal(rows.get(item.id).state,'prepared')
 })
+
+test('旧版手机 WebView 无 structuredClone 也能冻结原文、附件和参数',async t=>{
+  const {newMessage,scope}=await setup()
+  const input=structuredClone(body)
+  const clone=globalThis.structuredClone
+  t.after(()=>{ globalThis.structuredClone=clone })
+  globalThis.structuredClone=undefined
+  const item=newMessage(scope,input)
+  input.files[0].content='替换'
+  input.params.temperature=1
+  assert.deepEqual(item.body.files,files)
+  assert.equal(item.body.params.temperature,0)
+})
