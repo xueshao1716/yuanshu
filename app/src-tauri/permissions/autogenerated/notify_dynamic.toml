@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-notify-dynamic"
+description = "Enables the notify_dynamic command without any pre-configured scope."
+commands.allow = ["notify_dynamic"]
+
+[[permission]]
+identifier = "deny-notify-dynamic"
+description = "Denies the notify_dynamic command without any pre-configured scope."
+commands.deny = ["notify_dynamic"]

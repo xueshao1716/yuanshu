@@ -48,7 +48,14 @@ class YuanshuBridge(private val activity: MainActivity, private val webView: Web
 
     /** 任务完成提醒：只在页面不可见（App 在后台）时前端才会调用，避免正盯着屏幕还被弹一下 */
     @JavascriptInterface
-    fun notify(title: String, body: String) {
+    fun notify(title: String, body: String) = display(title, body, null)
+
+    @JavascriptInterface fun peekDynamic(): String = activity.peekDynamic()
+    @JavascriptInterface fun ackDynamic(value: String) = activity.ackDynamic(value)
+    @JavascriptInterface fun notifyDynamic(title: String, body: String, workspace: String, id: String) =
+        display(title, body, "$workspace:$id")
+
+    private fun display(title: String, body: String, target: String?) {
         try {
             ensureTaskChannel()
             if (ContextCompat.checkSelfPermission(activity, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
@@ -57,10 +64,12 @@ class YuanshuBridge(private val activity: MainActivity, private val webView: Web
                 .setContentTitle(title.ifBlank { "元枢" })
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .apply { if (target != null) DynamicTap.bind(activity, this, target) }
                 .setAutoCancel(true)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .build()
-            androidx.core.app.NotificationManagerCompat.from(activity).notify(NOTIF_ID_TASK, n)
+            val manager = androidx.core.app.NotificationManagerCompat.from(activity)
+            if (target == null) manager.notify(NOTIF_ID_TASK, n) else manager.notify(target, 3000, n)
         } catch (_: SecurityException) {
             // 权限被用户拒绝，静默跳过——不影响正常使用
         }

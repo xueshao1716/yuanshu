@@ -19,6 +19,12 @@ class MainActivity : TauriActivity() {
     @JvmStatic fun isMainTask(intent: Intent?) = intent?.component?.className == MainActivity::class.java.name
   }
   private var page: WebView? = null
+  private val pendingDynamic = java.util.concurrent.atomic.AtomicReference<String?>()
+  fun peekDynamic(): String = pendingDynamic.get().orEmpty()
+  fun ackDynamic(value: String) {
+    val current = pendingDynamic.get()
+    if (current == value) pendingDynamic.compareAndSet(current, null)
+  }
   private val phone = YuanshuPhone(this)
   private val flash = YuanshuFlash()
   private val downloads = YuanshuDownloads(this)
@@ -89,6 +95,11 @@ class MainActivity : TauriActivity() {
   }
 
   private fun handleShortcut() {
+    DynamicTap.consume(intent)?.let {
+      pendingDynamic.set(it)
+      page?.evaluateJavascript("window.dispatchEvent(new Event('yuanshu-dynamic-pending'))", null)
+      return
+    }
     val session = intent.getStringExtra(EXTRA_OPEN_SESSION)
     val newChat = intent.getBooleanExtra("com.yuanshu.app.NEW_CHAT", false)
     if (session.isNullOrEmpty() && !newChat) return

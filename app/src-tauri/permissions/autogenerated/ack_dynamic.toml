@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ack-dynamic"
+description = "Enables the ack_dynamic command without any pre-configured scope."
+commands.allow = ["ack_dynamic"]
+
+[[permission]]
+identifier = "deny-ack-dynamic"
+description = "Denies the ack_dynamic command without any pre-configured scope."
+commands.deny = ["ack_dynamic"]
