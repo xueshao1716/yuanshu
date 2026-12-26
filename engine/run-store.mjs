@@ -6,6 +6,7 @@ import { atomicWriteJson } from './atomic-io.mjs'
 import { withLegacyContinuation } from './task-continuation.mjs'
 import { createRunActivityReader } from './run-activity.mjs'
 import { deriveRunTitle } from './run-title.mjs'
+import { clientContract } from './client-contract.mjs'
 
 const ACTIVE_STATUSES = new Set(['queued', 'running', 'stopping'])
 // 内部轮次（定时任务/子代理/值班唤醒）复用同一套终态词，收尾只认这四个；
@@ -194,6 +195,7 @@ export function createRunStore({ rootDir, now = () => new Date().toISOString(), 
         at: Number.isFinite(createdMs) ? createdMs : undefined,
       })
       const surface = String(input.surface || '').trim().slice(0, 24)
+      const contract = !input.workflow && clientContract(input.message)
       const run = {
         v: 1,
         id: idFactory(),
@@ -206,6 +208,7 @@ export function createRunStore({ rootDir, now = () => new Date().toISOString(), 
         ...(surface ? { surface } : {}),
         input: persistedInput(input),
         request: persistedRequest(input),
+        ...(contract ? { clientContract: contract } : {}),
         ...(typeof input.motherIdentityEligible === 'boolean' ? { motherIdentityEligible: input.motherIdentityEligible } : {}),
         ...(input.voiceTaskAdmission ? { voiceTaskAdmission: input.voiceTaskAdmission } : {}),
         ...(input.backgroundRecovery ? { backgroundRecovery: input.backgroundRecovery } : {}),

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { clientContract } from './client-contract.mjs';
 import { canonicalArtifactPath } from './task-evidence-artifacts.mjs';
 import { reviewStoragePath } from './review-file-safety.mjs';
 
@@ -19,6 +20,8 @@ export const sameStagePath = (left, right) => pathKey(left) === pathKey(right);
 // Require an execution request, rather than filenames in a question or an
 // instruction to produce only a plan.
 export function taskStageRequirements(message, wsRoot = process.cwd()) {
+  const contract = clientContract(message);
+  if (contract) return contract;
   const prompt = String(message ?? '').trim();
   if (!prompt || /^(?:请问|怎么|怎样|如何|什么是|为什么|how\b|what\b|why\b)/i.test(prompt)
       || /(?:只|仅)(?:给我|帮我)?(?:出|写|讨论|谈谈|介绍|解释|看|做)?(?:个|一份|一下)?(?:方案|计划|建议|思路)|不要(?:实际)?(?:动手|执行|写入|改文件)/.test(prompt)) return null;
