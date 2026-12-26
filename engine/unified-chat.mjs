@@ -481,7 +481,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       messages: expandToolImages(history, {
         supportsImage: modelSupportsVision({ model, mdef }),
         readImage: makeImageReader({ fs }),
-      }).map(({ anthropic_content, anthropic_model, _imagePath, _supplement, ...message }) => message),
+      }).map(({ anthropic_content, anthropic_model, _supplement, _imagePath, ...message }) => message),
       ...(toolDefs ? { tools: normTools(toolDefs), tool_choice: "auto" } : {}),
       stream: wantStream,
     };

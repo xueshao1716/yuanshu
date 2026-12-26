@@ -448,6 +448,7 @@ export async function runYuanshuToolRound({
     // 内部自查放在 tool 结果之后：tool_calls 与 tool 结果必须相邻，中间不能插 system。
     for (const hint of hints) history.push({ role: "system", content: hint });
   }
+  if (pause) return { history, toolPlan, stop: pause };
   // 待办陈旧提醒：清单还有未完成项、又连着多轮没更新它，就补一条内部 system 自查。
   // 放在整轮工具结果之后（tool_calls 与 tool 结果必须相邻），只插提示、不改 stop。
   if (roundAdvanced) {
@@ -457,5 +458,5 @@ export async function runYuanshuToolRound({
     const staleReminder = checkTodoStale(loopState);
     if (staleReminder) history.push({ role: "system", content: staleReminder });
   }
-  return pause ? { history, toolPlan, stop:pause } : { history, toolPlan };
+  return { history, toolPlan };
 }
