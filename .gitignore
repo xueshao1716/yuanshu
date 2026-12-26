@@ -1,6 +1,7 @@
 # 敏感信息 —— 绝不提交
 **/记忆/知识/
 .token*
+/.worktrees/
 .token
 *.token
 .setup-*
