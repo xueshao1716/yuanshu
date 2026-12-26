@@ -1,9 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { clientContract } from '../../engine/client-contract.mjs'
-import { existsSync } from 'node:fs'
-const lib = new URL('../../engine/run-continuity.mjs', import.meta.url)
-const { parseControl, selectRuns, describeRun } = existsSync(lib) ? await import(lib) : {}
+import { parseControl, selectRuns, describeRun } from '../../engine/run-continuity.mjs'
 const contract = clientContract('打包四大客户端，安卓闪退')
 const run = { id: 'abc', sessionId: 'old', status: 'interrupted', resumeAvailable: true,
   request: { message: 'secret' }, continuityActor: 'host', backgroundRecovery: { scope: 'root' },

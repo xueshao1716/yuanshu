@@ -96,7 +96,8 @@ export async function runControl(manager, body, context, identify, scope) {
     if (!run.resumeAvailable || !['interrupted','failed'].includes(run.status)) return describeRun(run)+'。本次未启动。'
     try {
       const controlKey = hashArgs([body.sessionId, body.clientRequestId])
-      manager.resume(run.id, { ...context, expectedAttempt:run.checkpoint?.attempt, controlKey })
+      const queued = manager.resume(run.id, { ...context, expectedAttempt:run.checkpoint?.attempt, expectedUpdatedAt:run.updatedAt, controlKey })
+      if (queued?.status !== 'queued') return '本次未能接续，请回原会话查看任务状态。'
       return '已接续原任务 #'+run.id+'。可回原会话查看，或发送“查看 #'+run.id+'”。'
     } catch (error) {
       if (error.code === 'session_busy') return '原会话正在执行其他任务，本次未启动。'

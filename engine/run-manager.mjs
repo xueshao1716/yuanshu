@@ -197,6 +197,37 @@ export function createRunManager({ store, eventLog, executeChat, instanceId, onS
         return updated.checkpoint
       },
     }
+    if (effects && run.continuityActor && !run.clientContract && !run.checkpoint?.team) {
+      runContext.roundRetry = {
+        read: () => store.get(run.id)?.roundRetry,
+        canRetry() {
+          if (context.automaticRecovery) return false
+          const journal = effects.inspect(run.id)
+          const last = journal.ok && journal.steps.at(-1)
+          return !!last && !journal.steps.some(step => step.turn === last.turn && step.result?.isError !== false)
+        },
+        guard(turn, digest, attempt) {
+          const current = store.get(run.id)
+          const cp = current?.checkpoint
+          const prior = current?.roundRetry
+          if (!identities.resolve(runContext.executionIdentity) || current.stopRequestedAt ||
+              !belongs(current, run.continuityActor, scopeKey(workspaceScope())) ||
+              cp?.checkpointKind !== 'model_request' || cp.turn !== turn || cp.historyDigest !== digest ||
+              cp.historySnapshot?.turn !== turn || !cp.completedSteps?.length ||
+              !cp.historySnapshot.messages?.some(m => m.role === 'tool') ||
+              (prior?.turn === turn ? prior.attempt !== attempt : attempt !== 0) ||
+              checkpointBlockReason(current, effects)) return false
+          // Automatic recovery has no fresh device credentials. It must not
+          // replay an outstanding POST or authorize a new route.
+          if (context.automaticRecovery) return !attempt && current.backgroundRecovery.enabled
+          return (!attempt || !current.approvalRequired) && continuityActor(context) === current.continuityActor
+        },
+        save(roundRetry) {
+          if (!identities.resolve(runContext.executionIdentity)) throw new Error('当前执行已停止或过期。')
+          store.update(run.id, {roundRetry})
+        },
+      }
+    }
     return {
       runId: run.id,
       body: {
@@ -455,6 +486,7 @@ export function createRunManager({ store, eventLog, executeChat, instanceId, onS
           throw Object.assign(new Error('run_not_found'), { code:'run_not_found' })
         if (current.stopRequestedAt || current.approvalRequired || !['failed','interrupted'].includes(current.status) ||
             (context.expectedAttempt !== undefined && current.checkpoint?.attempt !== context.expectedAttempt) ||
+            (context.expectedUpdatedAt !== undefined && current.updatedAt !== context.expectedUpdatedAt) ||
             (context.controlKey && current.controlKeys?.includes(context.controlKey)) || checkpointBlockReason(current, effects))
           throw Object.assign(new Error('resume_unavailable'), { code:'resume_unavailable' })
       }

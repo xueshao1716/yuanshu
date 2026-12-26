@@ -69,6 +69,8 @@ export function recoveryBlockReason(run, { effects, scope, reserved = false, now
   if (!policy?.enabled) return 'disabled'
   if (run.stopRequestedAt || ['stopped', 'stopping'].includes(run.status)) return 'user_stop'
   if (run.approvalRequired) return 'approval_required'
+  if (run.roundRetry?.state === 'ready' && run.checkpoint?.checkpointKind === 'model_request' &&
+      run.roundRetry.turn === run.checkpoint.turn) return 'fresh_authorization_required'
   if (!scopeKey(scope) || policy.scope !== scopeKey(scope)) return 'scope_changed'
   if (run.checkpoint?.team || run.request?.workflow) return 'team_requires_review'
   if (!Number.isFinite(Date.parse(policy.deadlineAt)) || Date.parse(policy.deadlineAt) <= now) return 'deadline_reached'
@@ -78,6 +80,10 @@ export function recoveryBlockReason(run, { effects, scope, reserved = false, now
 
 export function checkpointBlockReason(run, effects) {
   const checkpoint = run.checkpoint
+  const retry = run.roundRetry
+  if (retry && checkpoint?.checkpointKind === 'model_request' && retry.turn === checkpoint.turn &&
+      (retry.state !== 'ready' || retry.digest !== checkpoint.historyDigest ||
+       !Number.isInteger(retry.attempt) || retry.attempt < 1 || retry.attempt >= 3)) return 'round_uncertain'
   const stage = checkpoint?.taskStages
   const stagedPlan = checkpoint?.checkpointKind === 'tool_plan' && stage?.v === 1 && stage.runId === run.id
     && Array.isArray(stage.stages) && !stage.blocked

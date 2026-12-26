@@ -10,6 +10,11 @@ import { createRunEffects, hashArgs } from '../../engine/run-effects.mjs'
 import { createRunApi } from '../../engine/run-api.mjs'
 
 const req = { headers:{ actor:'host' } }
+async function waitForPause(store,id) {
+  const deadline = Date.now()+5000
+  while (store.get(id).status!=='interrupted' && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,10))
+  assert.equal(store.get(id).status,'interrupted')
+}
 async function fixture(t) {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(),'yuanshu-continuity-'))
   const store = createRunStore({ rootDir })
@@ -33,8 +38,7 @@ async function fixture(t) {
   const send = (message,request=req,sessionId='new',clientRequestId=message) => api.create(null,
     { message, sessionId, clientRequestId, continuity:true, continuityActor:'forged', timeZone:'Asia/Shanghai' },request)
   const {body:{runId:id}} = await send('secret', req, 'old')
-  await new Promise(resolve => setTimeout(resolve,25))
-  assert.equal(store.get(id).status,'interrupted')
+  await waitForPause(store,id)
   return {send,api,id,store,manager,calls,effects}
 }
 
@@ -45,9 +49,9 @@ test('查进度不进模型，跨会话接回原运行且重发不重复排队',
   assert.doesNotMatch(JSON.stringify(status), /secret|host|forged|old/)
   assert.equal(manager.list().length,1)
   const [a,b] = await Promise.all([send('继续 #'+id),send('继续 #'+id)])
-  assert.match(a.body.control,/已接续/)
-  assert.ok(b.body.control)
-  await new Promise(resolve => setTimeout(resolve,25))
+  assert.ok(a.body.control && b.body.control)
+  assert.equal([a,b].filter(reply=>reply.body.control.includes('已接续')).length,1)
+  await waitForPause(manager,id)
   await send('继续 #'+id)
   assert.equal(manager.get(id).checkpoint.attempt, 1)
   assert.equal(manager.list().length,1)
@@ -74,6 +78,20 @@ test('原会话裸继续可以手动跨过自动时限，不能清零额度',asy
   store.update(id,{backgroundRecovery:{...policy,used:3,deadlineAt:'2020-01-01T00:00:00Z'}})
   assert.match((await send('继续',req,'old')).body.control || '',/已接续/)
   assert.equal(manager.get(id).backgroundRecovery.used,3)
+})
+
+test('选择后版本变化、入队初始化失败均不能回显已接续',async t=>{
+  const {send,manager,id} = await fixture(t)
+  const list = manager.listAsync
+  manager.listAsync=async()=> {
+    const records=await list()
+    return records.map(r=>({...r,updatedAt:'2000-01-01T00:00:00Z'}))
+  }
+  assert.doesNotMatch((await send('继续 #'+id)).body.control,/已接续/)
+  assert.equal(manager.get(id).checkpoint.attempt,0)
+  manager.listAsync=list
+  manager.resume=()=>({status:'failed'})
+  assert.doesNotMatch((await send('继续 #'+id)).body.control,/已接续/)
 })
 
 test('聊天在连接事件流前消费控制响应，不把旧会话消息拉到新会话',()=>{

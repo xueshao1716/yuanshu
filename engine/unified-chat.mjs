@@ -115,6 +115,8 @@ const withToolIdentity = (executionContext, work) => withTeamToolContext({
 
 import { restorePendingToolPlan } from "./resume-tool-plan.mjs";
 import { canonicalStepKey, hashArgs } from "./run-effects.mjs";
+import { compatibleRoutes, requestRound } from "./model/round-retry.mjs";
+import { toolSandboxNeed } from "./yuanshu-sandbox.mjs";
 import {
   EMPTY_TURN_ERROR,
   TRUNCATED_TOOL_ERROR,
@@ -517,7 +519,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
     }
   };
 
-  const mkReq = (u, withThinking, wantStream = true) => { return httpHedgedFetch(nativeMessages ? messagesEndpoint(base) : u, {
+  const mkReq = (u, withThinking, wantStream = true, single = false) => { return httpHedgedFetch(nativeMessages ? messagesEndpoint(base) : u, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -529,7 +531,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
     body: (() => { const b = buildBody(withThinking, wantStream); _diagBody(b); return JSON.stringify(b) })(),
     timeout: 300000,
     signal: opts.signal, // P2: 客户端断开时取消 fetch
-  }, { hedgeAfterMs: isReasoning ? 0 : 8000 }); }; // 思考模型首包本来就慢，对冲会白白翻倍计费，只对非思考模型开
+  }, { hedgeAfterMs: single || isReasoning ? 0 : 8000 }); }; // 有持久次数限制的单次请求禁用对冲
   let usedThinking = thinkingParam !== null;
   // 单次输出预算：起步 = min(模型声明, 32k)，命中截断时往上抬（见 escalateOutputTokens）。
   // 2026-09-18 补：还要受**剩余窗口**约束——上下文快满时向窗口装不下的量要输出，
@@ -553,6 +555,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
   let pauseReason = 'tool_turn_limit';
   const executionStartedAt = Date.now();
   let executionToolCount = 0;
+  let switchedAfterTool = false;
   let modelResponses = 0;
   let measuredTokens = 0;
   let hasUnknownUsage = false;
@@ -694,34 +697,59 @@ async function _unifiedChatCore(model, messages, opts = {}) {
     turn++;
     outputBudget = budgetWithinWindow({ declaredMaxTokens: declaredOutputBudget, contextWindow, usedTokens: estimateHistoryTokens(history), fallback: OUTPUT_TOKEN_FALLBACK });
     reportBudget();
-    try { opts.onCheckpoint?.({ phase: "model_request", turn, toolPlan: [], ...snapshot(turn) }); } catch {}
+    const boundary = snapshot(turn);
+    try { opts.onCheckpoint?.({ phase: "model_request", turn, toolPlan: [], ...boundary }); } catch {}
     let r;
     // An empty streaming round is retried on the same model as a JSON response.
     // Keep this transport choice only until the round makes real progress.
     let wantStream = emptyTries === 0;
-    // 自动重试：网络错误/5xx 重试最多 2 次
-    for (let attempt = 0; attempt < 2; attempt++) {
+    const guarded = opts.roundRetry && (executionToolCount || (opts.resumeSnapshot && history.some(m => m.role === 'tool')));
+    if (guarded) {
+      const origin = { ...model, ...mdef, id:model.id, provider:model.provider };
+      const route = model.provider + '/' + model.id;
+      const candidates = () => compatibleRoutes(origin, _readJsonFile(_modelsPath)[model.provider]?.models || [],
+        _getModelList(), base, resolved?.baseUrl).map(m => m.provider + '/' + m.id);
       try {
-        r = await mkReq(modelEndpoint(base, 'chat/completions'), usedThinking, wantStream);
-        if (r.status === 404 && !nativeMessages) r = await mkReq(`${baseNoV1}/chat/completions`, usedThinking, wantStream);
-        if (!r.ok && r.status >= 500 && attempt === 0) { await new Promise(x => setTimeout(x, 1500)); continue; }
-        break;
-      } catch (e) {
-        if (attempt === 0 && !/timeout/i.test(String(e?.message || ""))) { await new Promise(x => setTimeout(x, 1500)); continue; }
-        throw e;
+        r = await requestRound({ ledger:opts.roundRetry, turn, digest:boundary.digest, route, candidates,
+          locked:opts.modelLocked, signal:opts.signal, send:selected => {
+            if (_readJsonFile(_authPath)[model.provider]?.key !== key) throw new Error('授权已更改');
+            if (selected !== model.provider + '/' + model.id) {
+              switchedAfterTool = true;
+              model = { ...model, id:selected.slice(model.provider.length+1) };
+              opts.executionContext.model = model;
+              opts.onNote?.('保留工具结果，本轮切换到 ' + selected);
+            }
+            return mkReq(modelEndpoint(base, 'chat/completions'), usedThinking, wantStream, true);
+          } });
+      } catch (error) {
+        if (opts.signal?.aborted) return { aborted:true, history, usedModel };
+        return { error:error.message, history, usedModel };
       }
-    }
-    // 模型不接受 reasoning_effort → 去掉思考参数重试（统一降级，非厂商特判）
-    if (!r.ok && usedThinking && (r.status === 400 || r.status === 422)) {
-      usedThinking = false;
-      r = await mkReq(modelEndpoint(base, 'chat/completions'), false, wantStream);
-      if (r.status === 404) r = await mkReq(`${baseNoV1}/chat/completions`, false, wantStream);
-    }
-    // 个别中转不接受 stream:true → 降级整包 JSON（readOpenAIChatStream 仍能抽出正文）
-    if (!r.ok && wantStream && (r.status === 400 || r.status === 422)) {
-      wantStream = false;
-      r = await mkReq(modelEndpoint(base, 'chat/completions'), usedThinking, false);
-      if (r.status === 404 && !nativeMessages) r = await mkReq(`${baseNoV1}/chat/completions`, usedThinking, false);
+    } else {
+      // 自动重试：网络错误/5xx 重试最多 2 次
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          r = await mkReq(modelEndpoint(base, 'chat/completions'), usedThinking, wantStream);
+          if (r.status === 404 && !nativeMessages) r = await mkReq(`${baseNoV1}/chat/completions`, usedThinking, wantStream);
+          if (!r.ok && r.status >= 500 && attempt === 0) { await new Promise(x => setTimeout(x, 1500)); continue; }
+          break;
+        } catch (e) {
+          if (attempt === 0 && !/timeout/i.test(String(e?.message || ""))) { await new Promise(x => setTimeout(x, 1500)); continue; }
+          throw e;
+        }
+      }
+      // 模型不接受 reasoning_effort → 去掉思考参数重试（统一降级，非厂商特判）
+      if (!r.ok && usedThinking && (r.status === 400 || r.status === 422)) {
+        usedThinking = false;
+        r = await mkReq(modelEndpoint(base, 'chat/completions'), false, wantStream);
+        if (r.status === 404) r = await mkReq(`${baseNoV1}/chat/completions`, false, wantStream);
+      }
+      // 个别中转不接受 stream:true → 降级整包 JSON（readOpenAIChatStream 仍能抽出正文）
+      if (!r.ok && wantStream && (r.status === 400 || r.status === 422)) {
+        wantStream = false;
+        r = await mkReq(modelEndpoint(base, 'chat/completions'), usedThinking, false);
+        if (r.status === 404 && !nativeMessages) r = await mkReq(`${baseNoV1}/chat/completions`, usedThinking, false);
+      }
     }
     if (!r.ok) {
       const errBody = await r.text().catch(() => "");
@@ -781,6 +809,9 @@ async function _unifiedChatCore(model, messages, opts = {}) {
     reportBudget();
     const msg = parsed.message || {};
     const inspected = inspectToolCalls(msg.tool_calls);
+    if (switchedAfterTool && inspected.calls?.some(call => toolSandboxNeed(call.function?.name) !== 'read-only')) {
+      return stagePause('备用模型请求写入或设备操作，需先核对已完成的步骤。', 'review_after_switch', true);
+    }
     const lengthLimited = ['length', 'max_tokens'].includes(parsed.finishReason);
     if (inspected.truncated || lengthLimited) {
       // 只丢弃无法解析的调用；同一响应里已经完整的调用仍然执行。
@@ -871,7 +902,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       continue;
     }
     // ══ P2 scavenge（Reasonix 借鉴，2026-08-19）：无 tool_calls 但思考里捞到合法工具调用 → 执行（带策略拦截）
-    const scavenged = nativeMessages || tcs?.length ? [] : scavengeToolCalls(msg.reasoning_content || "", toolDefs, seenCalls);
+    const scavenged = switchedAfterTool || nativeMessages || tcs?.length ? [] : scavengeToolCalls(msg.reasoning_content || "", toolDefs, seenCalls);
     if (scavenged.length) {
       emptyTries = 0;
       if (!roundStreamed) {
@@ -917,7 +948,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
         thinkingLength: think.length, completionTokens: parsed.usage?.completion_tokens ?? parsed.usage?.output_tokens ?? null,
       };
       try { opts.executionContext?.onEvent?.('model_empty_response', emptyDiagnostic); } catch {}
-      if (emptyTurnDecision(emptyTries) === "retry") {
+      if (!guarded && emptyTurnDecision(emptyTries) === "retry") {
         opts.onNote?.(`模型 ${model.provider}/${model.id} 本次未返回正文，正在用同一模型非流式重试（${emptyTries}/2），已保留工具结果。`);
         turn -= 1;
         continue;
@@ -1817,6 +1848,8 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   const chatOpts = {
     executionBudgetMs: runContext?.executionBudgetMs,
     executionDeadlineAt: runContext?.executionDeadlineAt,
+    roundRetry: runContext?.roundRetry,
+    modelLocked: !!requestedModel && !isAutoModel(requestedModel),
     onNote: text => writer.push('note', { text }),
     onBudget: budget => writer.push('execution_budget', budget),
     onModel: model => writer.push('model_used', { model, requestedModel }),
@@ -1888,7 +1921,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     result = await unifiedChat(chatModel, history, chatOpts);
   } catch (err) {
     const msg = String(err?.message || err || "");
-    if (toolStarted || signal?.aborted || _emitted.any || !isChannelLevelError(msg)) throw err;
+    if (chatOpts.roundRetry?.started || toolStarted || signal?.aborted || _emitted.any || !isChannelLevelError(msg)) throw err;
     const next = channelFallback();
     if (!next) throw err;
     console.log(`[model-failover] 主对话换通道：${chatModel.provider}/${chatModel.id} → ${next.provider}/${next.id}（${msg.slice(0, 60)}）`);
@@ -1898,7 +1931,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   }
   // 2026-11-17：上游 HTTP 错误是 *返回* { error } 的（不抛），上面的 catch 接不到。
   // deepseek 欠费 402 时微信端每条都回「出了点问题」，就是因为这里从没换过通道。
-  if (result?.error && !toolStarted && !result.text && !_emitted.any && !signal?.aborted && isChannelLevelError(result.error)) {
+  if (!chatOpts.roundRetry?.started && result?.error && !toolStarted && !result.text && !_emitted.any && !signal?.aborted && isChannelLevelError(result.error)) {
     const next = channelFallback();
     if (next) {
       console.log(`[model-failover] 主对话换通道：${chatModel.provider}/${chatModel.id} → ${next.provider}/${next.id}（${String(result.error).slice(0, 60)}）`);
@@ -1939,7 +1972,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     collected = abortedAssistantText(result);
     clearTask(taskId, "aborted"); finishEmotion(); return;
   }
-  if (result?.empty && !result.text) {
+  if (!chatOpts.roundRetry?.started && result?.empty && !result.text) {
     // 同下方截断：用户指定的模型空回复也不静默换弱模型重答
     const fbModel = requestedModel ? null : pickFallbackExcluding(chatModel);
     if (fbModel) {
@@ -1971,7 +2004,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   // 弱模型接手改代码、清账本、写汇报，结果还挂着强模型的名义。停下来如实说，让用户决定继续还是换。
   if (result?.error === TRUNCATED_TOOL_ERROR && requestedModel) {
     writer.push("note", { text: `⚠️ ${chatModel.provider}/${chatModel.id} 输出连续截断。你指定了这个模型，不自动换备用模型接班；已完成的步骤都保留了，回「继续」会接着做。` });
-  } else if (result?.error === TRUNCATED_TOOL_ERROR) {
+  } else if (!chatOpts.roundRetry?.started && result?.error === TRUNCATED_TOOL_ERROR) {
     const fbModel = pickFallbackExcluding(chatModel);
     if (fbModel && Array.isArray(result.history)) {
       writer.push("note", { text: `⚠️ ${TRUNCATED_TOOL_ERROR}，正在切换 ${fbModel.provider}/${fbModel.id} 接续已完成步骤…` });
@@ -2045,7 +2078,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   }
   // ══ NEEDS_PRO 自报升级（Reasonix P3，2026-08-19）：模型认为任务超纲 → 用 pro 模型重试一次（纯自报、无静默升级）
   const proMatch = NEEDS_PRO_RE.exec(text || "");
-  if (proMatch) {
+  if (proMatch && !chatOpts.roundRetry?.started) {
     const proModel = routeProCandidate();
     if (proModel && (proModel.provider !== chatModel.provider || proModel.id !== chatModel.id)) {
       writer.push("note", { text: `🚀 模型自报任务超纲，升级 ${proModel.provider}/${proModel.id} 重试${proMatch[1] ? `（原因：${proMatch[1].trim()}）` : ""}…` });
