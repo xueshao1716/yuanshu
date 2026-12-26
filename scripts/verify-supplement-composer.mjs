@@ -1,5 +1,6 @@
 // Real composer and local drafts, no model, API server or device access.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { chromium } from 'playwright'
 import { build } from '../frontend/node_modules/vite/dist/node/index.js'
 
@@ -68,6 +69,11 @@ try {
     await page.getByLabel('发送消息').waitFor()
     await page.getByText(/确认变更，填入/).click()
     await page.waitForFunction(()=>document.querySelector('textarea').value.includes('仅重新规划'))
+    const draft=await field.inputValue()
+    assert.match(draft,/^\/plan /)
+    const pattern=readFileSync(new URL('../server.mjs',import.meta.url),'utf8').match(/const planCmd = .*?\.match\(\/(.+)\/([a-z]+)\)/)
+    const plan=new RegExp(pattern[1],pattern[2]).exec(draft)
+    assert.ok(plan && !plan[1] && plan[2].includes('打四端') && plan[2].includes('只打电脑端'))
     assert.equal(await page.evaluate(()=>calls.length),2)
     console.log('PASS',width,'draft revision, attachment, target change and manual planning')
     await page.close()

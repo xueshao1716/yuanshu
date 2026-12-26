@@ -4,6 +4,14 @@ import { buildConstraint, changesGoal, supplementInput } from './supplement-inpu
 const pending = row => row.state==='received' && !row.native
 const pause = '补充涉及目标变更，原任务已暂停。请核对原目标与新要求后重新规划。'
 
+// Before the first emitted token/tool the outer loop can switch providers.
+// The original request predates any additions adopted by the first provider.
+export function supplementRetryOptions(opts,context) {
+  const snapshot = context?.getCheckpoint?.()?.historySnapshot
+  if (!snapshot?.messages?.some(m=>m._supplement)) return opts
+  return {...opts,resumeSnapshot:snapshot,resumeCheckpointKind:'model_request',resumeToolPlan:null}
+}
+
 export function supplementChannel({get, save, notify, root, authorized}) {
   const rows = () => get()?.checkpoint?.supplements || []
   const restore = (ref,vision=true) => {
@@ -79,7 +87,10 @@ export function supplementChannel({get, save, notify, root, authorized}) {
         try { await native.send(row.message) }
         catch { change({state:'unused',reason:'原生通道拒绝了这条补充。'}) }
       }
-    } catch { /* no blind retry after uncertain persistence */ }
+    } catch {
+      // A change may not have reached the checkpoint. Stop, never retry blindly.
+      try { await native?.stop?.() } catch {}
+    }
     finally { busy=false }
   }
   return {restore, consume, flushNative, attachNative(send,stop) { native=send ? {send,stop} : null; void flushNative() }}

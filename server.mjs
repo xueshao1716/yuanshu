@@ -2795,8 +2795,9 @@ async function handleChat(req, res, body) {
   // v2 用 agent.setActiveToolsByName 把工具集硬切为只读集（read/search_files）——模型目录里没有写工具，
   // 无法调用 write/edit/bash/dsh/share，结构性杜绝违规（v1 仅指令约束靠模型自觉）；accept 时恢复全量。
   // unifiedChat 兑底路径在 handleUnifiedChat 内做工具定义层过滤（见下）。
-  const planCmd = typeof message === "string" && message.trim().match(/^\/plan(?:\s+(accept|cancel|execute)\b)?\s*(.*)$/i);
+  const planCmd = typeof message === "string" && message.trim().match(/^\/plan\b(?:\s+(accept|cancel|execute)\b)?\s*(.*)$/is);
   if (planCmd) {
+    if (planCmd[1] && /[\r\n]/.test(planCmd[2])) return json(res, 400, { error: "规划操作命令请单独发送。" });
     const pAct = (planCmd[1] || "").toLowerCase();
     const pRest = (planCmd[2] || "").trim();
     const applyPlanTools = async (readonly) => {

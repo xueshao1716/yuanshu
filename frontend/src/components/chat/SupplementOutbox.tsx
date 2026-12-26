@@ -55,7 +55,7 @@ export default function SupplementOutbox({scope,sessionId,revision,current,inser
     {rows.map((row,i)=>{
       const change = row.state === 'change'
       const pending = row.state === 'queued' || row.state === 'pending'
-      const prefix = change ? '仅重新规划，不执行任何操作，也不新增授权。原目标：' + (row.goal || row.runId) + '\n新要求：' : ''
+      const prefix = change ? '/plan 仅重新规划，不执行任何操作，也不新增授权。原目标：' + (row.goal || row.runId) + '\n新要求：' : ''
       return <details key={row.nonce}>
         <summary className="min-h-[44px] cursor-pointer py-3 truncate">
           <span className="text-pi-text">{labels[row.state]}</span>

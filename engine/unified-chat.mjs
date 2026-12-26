@@ -325,6 +325,7 @@ try {
 import { sanitizeToolCallList, sanitizeToolCalls, repairToolArgs, modelAllowsTools, toolLoopMaxTurns, splitAssistantPayload, lastPartialAssistantText, fallbackHistoryForDirectChat, sessionStartedAt, carriesReasoningDuty, formatSessionHistory, snapshotMessage, createRunHistorySnapshot, restoreRunHistorySnapshot, toolPlanFor, createRunCheckpointWriter, emitRoundStream } from "./chat-history.mjs";
 export { sanitizeToolCallList, sanitizeToolCalls, repairToolArgs, modelAllowsTools, toolLoopMaxTurns, splitAssistantPayload, lastPartialAssistantText, fallbackHistoryForDirectChat, sessionStartedAt, carriesReasoningDuty, formatSessionHistory, snapshotMessage, createRunHistorySnapshot, restoreRunHistorySnapshot, toolPlanFor, createRunCheckpointWriter, emitRoundStream };
 
+import { supplementRetryOptions } from './supplement-channel.mjs';
 export async function unifiedChat(model, messages, opts = {}) {
   // 2026-10-31：母体执行身份必须在这整段里都可见——工具可能走 gateway、也可能走 tool round，
   if (process.env.YUANSHU_IDENTITY_DIAG === "1" && !globalThis.__ucDiag) { globalThis.__ucDiag = true; try { console.log(`[identity] unifiedChat 收到 executionIdentity=${opts?.executionContext?.executionIdentity ? "有" : "无"}`) } catch {} }
@@ -1964,7 +1965,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     if (!next) throw err;
     console.log(`[model-failover] 主对话换通道：${chatModel.provider}/${chatModel.id} → ${next.provider}/${next.id}（${msg.slice(0, 60)}）`);
     writer.push('note', { text: `⚠️ ${chatModel.provider}/${chatModel.id} 不可用（${msg.slice(0, 60)}），本轮改用 ${next.provider}/${next.id}` });
-    result = await unifiedChat(next, history, chatOpts);
+    result = await unifiedChat(next, history, supplementRetryOptions(chatOpts,runContext));
     chatModel = next;
   }
   // 2026-11-17：上游 HTTP 错误是 *返回* { error } 的（不抛），上面的 catch 接不到。
@@ -1977,7 +1978,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
       // 2026-11-18：备用模型要把整轮工具循环跑完才返回（实测 30 分钟），model_switched 那时才发——
       // 用户全程以为在用自己选的模型。换之前先说一声。
       writer.push('note', { text: `⚠️ ${failed.provider}/${failed.id} 不可用（${String(result.error).slice(0, 60)}），本轮改用 ${next.provider}/${next.id}` });
-      const fb = await unifiedChat(next, history, chatOpts);
+      const fb = await unifiedChat(next, history, supplementRetryOptions(chatOpts,runContext));
       if (fb?.error && chatOpts.roundRetry?.started) result = fb;
       if (!fb?.error) {
         chatModel = next;

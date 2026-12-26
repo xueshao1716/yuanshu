@@ -10,6 +10,29 @@ import { createRunEventLog } from '../../engine/run-event-log.mjs'
 import { createRunHistorySnapshot,restoreRunHistorySnapshot } from '../../engine/chat-history.mjs'
 const tick = () => new Promise(r=>setImmediate(r))
 const history = [{role:'user',content:'original'}]
+test('通道切换只恢复已写入的补充，不重复注入或重放工具',async t=>{
+  const {supplementRetryOptions}=await import('../../engine/supplement-channel.mjs')
+  const {execution,send}=await setup(t)
+  const opts={resumeToolPlan:['old']}
+  assert.equal(supplementRetryOptions(opts,execution),opts)
+  send()
+  const batch=execution.steering.consume(history,1,{})
+  const retry=supplementRetryOptions(opts,execution)
+  assert.equal(retry.resumeToolPlan,null)
+  assert.equal(retry.resumeCheckpointKind,'model_request')
+  assert.deepEqual(restoreRunHistorySnapshot(retry.resumeSnapshot,execution.steering.restore),[...history,...batch.messages])
+})
+test('原生通道无法持久化目标变更时仍应请求停止',async t=>{
+  const {execution,send,store}=await setup(t)
+  send({message:'改成只打电脑端',files:[]})
+  let stopped=false
+  const save=store.saveCheckpoint
+  store.saveCheckpoint=()=>{throw Error('disk')}
+  execution.steering.attachNative(async()=>{},()=>{stopped=true})
+  await tick()
+  store.saveCheckpoint=save
+  assert.equal(stopped,true)
+})
 test('变更后 SDK 即使正常返回也必须暂停，不能续跑',async t=>{
   const {execution,send,store,item,release}=await setup(t)
   execution.steering.attachNative(async()=>{},()=>{})
