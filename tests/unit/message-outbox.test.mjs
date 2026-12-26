@@ -85,6 +85,8 @@ test('手机直连失败不自动发第二次创建；聊天恢复有只读入�
   assert.ok(chat.includes('RunsApi.receipt') && chat.includes('deliver('))
   assert.ok(!chat.includes("setItem('pi_pending_msg'"))
   assert.ok(chat.includes('核对结果') || source('components/chat/MessageOutbox.tsx').includes('核对结果'))
+  const outbox=source('components/chat/MessageOutbox.tsx')
+  assert.ok(!outbox.includes('touch-hit') && outbox.includes('min-h-[44px]'), '核对与原件重试的点击区必须互不重叠')
 })
 
 test('未知冲突、异会话回执和晚到的旧身份响应均不能解锁重投',async()=>{

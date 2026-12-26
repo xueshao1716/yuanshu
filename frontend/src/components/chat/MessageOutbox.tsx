@@ -62,7 +62,7 @@ export default function MessageOutbox({ scope, sessionId, revision, busy, unsave
   const items = unsaved ? [unsaved, ...rows] : rows
   if (!items.length && !error) return null
   return (
-    <div className="max-h-32 overflow-y-auto text-xs text-pi-dim" aria-live="polite">
+    <div className="max-h-40 overflow-y-auto text-xs text-pi-dim" aria-live="polite">
       {items.map(item => {
         const pending = item.state === 'pending'
         const label = pending ? '待确认' : item.state === 'rejected' ? '会话忙，未受理' : '未发送'
@@ -71,7 +71,8 @@ export default function MessageOutbox({ scope, sessionId, revision, busy, unsave
             <span className="shrink-0">{label}</span>
             <span className="truncate flex-1">{item.body.message}</span>
             {!!item.body.files?.length && <span>{item.body.files.length} 个附件</span>}
-            <button className="btn-tool shrink-0 touch-hit" disabled={busy || checking}
+            <button className="btn-ghost shrink-0 min-h-[44px]" disabled={busy || checking}
+              aria-label={`${pending ? '核对结果' : '原件重试'}：${item.body.message.slice(0, 30)}`}
               onClick={() => pending ? void load(true, item.id) : retry(item)}>
               {pending ? (checking ? '核对中…' : '核对结果') : '原件重试'}
             </button>
