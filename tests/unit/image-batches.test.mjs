@@ -4,7 +4,8 @@ import {mkdtempSync, mkdirSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {setImmediate as tick} from 'node:timers/promises'
-import {createMediaToolExecutor} from '../../engine/media/channels.mjs'
+import {createMediaToolExecutor, mediaExtraExecutors} from '../../engine/media/channels.mjs'
+import {createUnifiedToolExecutorGuarded} from '../../engine/tools/unified-tools.mjs'
 import {snapshot} from '../../engine/dynamic-snapshot.mjs'
 import {runYuanshuToolRound} from '../../engine/yuanshu-loop.mjs'
 
@@ -42,7 +43,7 @@ test('动态只从结构化键定位批次，正文不决定打开对象',()=>{
   assert.equal(snapshot({kind:'image',body:'image:'+id},{}).batchId,undefined)
 })
 
-async function setup(t,enabled=true) {
+async function setup(t,enabled=true,overrides={}) {
   const {createImageBatches}=await import('../../engine/media/image-batches.mjs')
   const root=mkdtempSync(join(tmpdir(),'batch-'))
   const calls=[],events=[]
@@ -53,7 +54,7 @@ async function setup(t,enabled=true) {
       mkdirSync(join(root,'生成物','图片'),{recursive:true})
       writeFileSync(join(root,'生成物','图片','a.png'),Buffer.from('89504e470d0a1a0a0000000d494844520000004000000040','hex'))
       return {local:true,url:'/api/ws/file?path=生成物/图片/a.png&sig=private'}
-    },stats:async()=>({stddev:0,dominantShare:1})})
+    },stats:async()=>({stddev:0,dominantShare:1}),...overrides})
   t.after(()=>service.close())
   const routes=service.routes({actorOf:r=>r.actor,readBody:r=>r.body,json:(_,status,data)=>({status,data})})
   const run=(method,actor,body={},suffix='')=>routes.find(([m,p])=>m===method&&p==='/api/image-batches'+suffix)[2](null,{actor,body},new URL('http://local/?'+new URLSearchParams(body)))
@@ -85,4 +86,47 @@ test('关闭入口仍可查询，不派发新任务',async t=>{
   assert.equal((await run('GET','host')).data.enabled,false)
   assert.equal((await run('POST','host',body)).status,409)
   assert.equal(calls.length,0)
+})
+
+test('聊天三张先受理，控制设备停止中间一张；重放不重画，乱序成品只发一条动态',async t=>{
+  const jobs=[]
+  const {service,run,events}=await setup(t,true,{
+    can:(actor,cap)=>actor==='host'||(actor==='phone'&&['view','control'].includes(cap)),
+    generateImage:async(...args)=>new Promise((resolve,reject)=>{
+      const {signal}=args.at(-1)
+      signal.addEventListener('abort',()=>reject(signal.reason),{once:true})
+      jobs.push({signal,resolve})
+    })
+  })
+  const execute=createUnifiedToolExecutorGuarded({extraExecutors:mediaExtraExecutors({
+    generateMediaAsync:()=>assert.fail('不能走同步通道')
+  })})
+  const round=()=>runYuanshuToolRound({
+    toolCalls:[{id:'draw',function:{name:'generate_image',arguments:JSON.stringify({prompt:'骑车的鹈鹕',count:3})}}],
+    execute,executionContext:{sessionId:'s1',runId:'r1',
+      enqueueImage:input=>service.enqueue('host',{...input,position:'s1',requestId:'chat:r1'})}
+  })
+  const result=await round()
+  assert.match(result.stop?.text||'',/后台/)
+  const [batch]=(await run('GET','phone')).data.batches
+  assert.equal(batch.position,'s1')
+  assert.equal(batch.source,'chat')
+  assert.ok(result.history.at(-1).content.includes('[image-batch:'+batch.id+']'))
+  await round()
+  assert.equal(jobs.length,3)
+  const target={workspace:'home',id:batch.id}
+  assert.equal((await run('POST','phone',{...target,slot:1},'/cancel')).status,202)
+  assert.deepEqual(jobs.map(j=>j.signal.aborted),[false,true,false])
+  jobs[2].resolve('data:image/png;base64,AA==')
+  await tick()
+  assert.equal(events.length,0)
+  assert.equal((await run('GET','phone',target)).data.items[2].state,'done')
+  jobs[0].resolve('data:image/png;base64,AA==')
+  await tick()
+  const {items}=(await run('GET','host',target)).data
+  assert.deepEqual(items.map(i=>i.state),['done','unknown','done'])
+  assert.deepEqual(items.map(i=>!!i.url),[true,false,true])
+  assert.equal(events.length,1)
+  assert.equal(snapshot(events[0],{}).batchId,batch.id)
+  assert.match(events[0].title,/2\/3/)
 })
