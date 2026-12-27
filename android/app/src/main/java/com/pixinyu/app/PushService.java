@@ -397,21 +397,25 @@ public class PushService extends Service {
             long seq = j.optLong("seq", -1);
             if (seq < 0 || seq <= cursor(base)) return;
             saveCursor(base, seq);
+            if (j.optBoolean("replay")) return;
             // 刚发生的事件先等一会儿，让还醒着的页面有机会 ack，避免页面和原生各弹一次
             if (System.currentTimeMillis() - j.optLong("ts") < 10000) Thread.sleep(1500);
             if (visible || acked >= seq) return;
             String title = j.optString("title", "");
-            show(seq, title.trim().isEmpty() ? "元枢" : title, j.optString("body", ""));
+            show(this, title.trim().isEmpty() ? "元枢" : title, j.optString("body", ""), j.optString("workspace") + ":" + j.optString("id"));
         }
     }
 
-    private void show(long seq, String title, String body) {
+    static final String DYNAMIC = "com.pixinyu.app.DYNAMIC.";
+    static boolean validTarget(String target) { return target.matches("[a-f0-9]{24}:[a-f0-9-]{36}"); }
+    static void show(Context ctx, String title, String body, String target) {
         if (Build.VERSION.SDK_INT >= 33
-            && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
-        Intent open = getPackageManager().getLaunchIntentForPackage(getPackageName());
-        if (open == null) return;
-        PendingIntent tap = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        Notification n = new NotificationCompat.Builder(this, CH_PUSH)
+            && ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
+        Intent open = new Intent(ctx, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        if (validTarget(target)) open.setAction(DYNAMIC + target);
+        PendingIntent tap = PendingIntent.getActivity(ctx, target.hashCode(), open, PendingIntent.FLAG_IMMUTABLE);
+        Notification n = new NotificationCompat.Builder(ctx, CH_PUSH)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(title)
             .setContentText(body)
@@ -420,6 +424,6 @@ public class PushService extends Service {
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build();
-        try { NotificationManagerCompat.from(this).notify(3000 + (int) (seq % 1000), n); } catch (SecurityException ignored) { }
+        try { NotificationManagerCompat.from(ctx).notify(target, 3000, n); } catch (SecurityException ignored) { }
     }
 }

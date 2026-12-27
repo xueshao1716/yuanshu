@@ -433,6 +433,7 @@ export interface CanvasNode {
   provider: string
   modelId: string
   status: CanvasNodeStatus
+  imageTicket?: string
   url: string
   error: string
   /** 参考图（图生全景分支） */

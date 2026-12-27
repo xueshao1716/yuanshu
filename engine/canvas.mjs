@@ -49,6 +49,7 @@ export function normalizeCanvasDoc(raw) {
     seen.add(id);
     const [dw, dh] = DEFAULT_SIZE[kind];
     const n = {};
+    if (kind === 'image' && typeof item.imageTicket === 'string' && /^[\w:-]{1,190}$/.test(item.imageTicket)) n.imageTicket = item.imageTicket;
     for (const k of NODE_KEYS) if (item[k] !== undefined) n[k] = item[k];
     Object.assign(n, {
       id, kind,

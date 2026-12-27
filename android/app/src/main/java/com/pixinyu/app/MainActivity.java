@@ -65,6 +65,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void attachPage(WebView webView) {
+        webView.addJavascriptInterface(new DynamicBridge(), "YuanshuBridge");
         downloads.attach(webView);
         webView.addJavascriptInterface(downloads, "YuanshuDownloads");
         webView.addJavascriptInterface(new YuanshuPush(getApplicationContext()), "YuanshuPush");
@@ -132,8 +133,31 @@ public class MainActivity extends BridgeActivity {
     private static final int ASSIST_RETRY = 40;   // 250ms × 40 = 10s；超过这个时长就只靠前端补拉
 
     /** 被设为默认数字助理后，长按电源/主页键会以 ACTION_ASSIST 打开：直接进语音卡片。 */
+    private final java.util.concurrent.atomic.AtomicReference<String> dynamic = new java.util.concurrent.atomic.AtomicReference<>("");
+    public final class DynamicBridge {
+        @android.webkit.JavascriptInterface public String peekDynamic() { return dynamic.get(); }
+        @android.webkit.JavascriptInterface public void ackDynamic(String value) {
+            String current = dynamic.get();
+            if (current.equals(value)) dynamic.compareAndSet(current, "");
+        }
+        @android.webkit.JavascriptInterface public void notifyDynamic(String title, String body, String workspace, String id) {
+            String target = workspace + ":" + id;
+            if (PushService.validTarget(target)) PushService.show(MainActivity.this, title, body, target);
+        }
+    }
     private void handleAssist(Intent intent) {
         if (intent == null) return;
+        String action = intent.getAction();
+        if (action != null && action.startsWith(PushService.DYNAMIC)) {
+            String target = action.substring(PushService.DYNAMIC.length());
+            intent.setAction(Intent.ACTION_MAIN);
+            if (PushService.validTarget(target)) {
+                dynamic.set(target);
+                WebView view = bridge == null ? null : bridge.getWebView();
+                if (view != null) view.evaluateJavascript("window.dispatchEvent(new Event('yuanshu-dynamic-pending'))", null);
+            }
+            return;
+        }
         String openSid = intent.getStringExtra(EXTRA_OPEN_SESSION);
         if (openSid != null && !openSid.isEmpty()) {
             intent.removeExtra(EXTRA_OPEN_SESSION);

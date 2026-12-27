@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-peek-dynamic"
+description = "Enables the peek_dynamic command without any pre-configured scope."
+commands.allow = ["peek_dynamic"]
+
+[[permission]]
+identifier = "deny-peek-dynamic"
+description = "Denies the peek_dynamic command without any pre-configured scope."
+commands.deny = ["peek_dynamic"]

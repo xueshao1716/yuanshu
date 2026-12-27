@@ -3,7 +3,6 @@ package com.yuanshu.app
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -111,14 +110,15 @@ class PushListener(private val ctx: Context) {
             val seq = j.optLong("seq", -1)
             if (seq < 0 || seq <= cursor(base)) return
             saveCursor(base, seq)
+            if (j.optBoolean("replay")) return
             // 刚发生的事件先等一会儿，让还醒着的页面有机会 ack，避免页面和原生各弹一次
             if (System.currentTimeMillis() - j.optLong("ts") < 10000) Thread.sleep(1500)
             if (visible || acked >= seq) return
-            show(seq, j.optString("title", "元枢").ifBlank { "元枢" }, j.optString("body"))
+            show(seq, j.optString("title", "元枢").ifBlank { "元枢" }, j.optString("body"), j.optString("workspace") + ":" + j.optString("id"))
         }
     }
 
-    private fun show(seq: Long, title: String, body: String) {
+    private fun show(seq: Long, title: String, body: String, target: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -129,17 +129,15 @@ class PushListener(private val ctx: Context) {
                 nm.createNotificationChannel(ch)
             }
         }
-        val open = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: return
-        val tap = PendingIntent.getActivity(ctx, 0, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setContentIntent(tap)
+            .apply { DynamicTap.bind(ctx, this, target) }
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
-        try { NotificationManagerCompat.from(ctx).notify(3000 + (seq % 1000).toInt(), n) } catch (_: SecurityException) {}
+        try { NotificationManagerCompat.from(ctx).notify(if (target == ":") seq.toString() else target, 3000, n) } catch (_: SecurityException) {}
     }
 }

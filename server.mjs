@@ -26,6 +26,10 @@ import { createMiscApi } from "./engine/misc-api.mjs";
 import { createModelKeys } from "./engine/model/keys.mjs";
 import { createSessionBus } from "./engine/session/bus.mjs";
 import { createNotifier, NOTIFY_USER_TOOL, execNotifyUser } from "./engine/notifier.mjs";
+import { createCenter } from "./engine/dynamic-center.mjs";
+import { dynamicRoutes } from "./engine/dynamic-routes.mjs";
+import { createImageBatches } from "./engine/media/image-batches.mjs";
+import { varyImagePrompt } from "./engine/media/api.mjs";
 import { createHeartbeat } from "./engine/heartbeat.mjs";
 import { createModelSessionApi } from "./engine/model/session.mjs";
 import { buildModelCatalog } from './engine/model/catalog.mjs';
@@ -1318,7 +1322,25 @@ const sessionBusApi = createSessionBus({ json });
 const { busGet, busPush, busReset, handleSessionStream } = sessionBusApi;
 // 主动通知中枢：wechat 在后面才创建，这里用闭包延迟取。
 let agentBeat = null;
-const notifier = createNotifier({ file: path.join(AGENT_DIR, "notifications.json"), wsRoot: WS_ROOT, wechat: { notifyOwner: (...a) => wechat.notifyOwner(...a) } });
+const dynamicWorkspace = crypto.createHash("sha256").update(JSON.stringify([AGENT_DIR, WS_ROOT])).digest("hex").slice(0, 24);
+const dynamicCenter = createCenter({
+  workspace: dynamicWorkspace, file: path.join(AGENT_DIR, "dynamics", dynamicWorkspace + ".sqlite"),
+  incident: id => getDriftIncident(WS_ROOT, id),
+  findTask: id => {
+    const hits = timeEngine?.list().filter(t => t.id === id)
+    return hits?.length === 1 ? hits[0] : null
+  },
+});
+const notifier = createNotifier({ file: path.join(AGENT_DIR, "notifications.json"), center: dynamicCenter, workspace: dynamicWorkspace, wsRoot: WS_ROOT, wechat: { notifyOwner: (...a) => wechat.notifyOwner(...a) } });
+const imageBatches = createImageBatches({
+  root: WS_ROOT, workspace: dynamicWorkspace, models: () => modelList,
+  file: path.join(AGENT_DIR, "dynamics", dynamicWorkspace + "-images.sqlite"),
+  enabled: process.env.YUANSHU_IMAGE_BATCHES !== "0",
+  can: (actor, cap) => actor === "host" || (actor.startsWith("device:") &&
+    !!getDeviceRecord(WS_ROOT, actor.slice(7))?.capabilities?.includes(cap)),
+  notify: event => notifier.notify({ ...event, internalOnly: true }),
+  track: options => jobPool.track(options), generateImage, saveArtifact, vary: varyImagePrompt,
+});
 const { handleModels, handleSwitchModel } = createModelSessionApi({ json, readJsonFile, resolveAuth, modelCapabilities, modelsPath: MODELS_PATH, getModelList: () => modelList, getDefaultModel: () => defaultModel, getModelRuntime: () => modelRuntime, getConfig: () => CONFIG, activeSessions, createSessionAgent, saveLastModel, saveSessionModelKey });
 
 // ── 隔离子任务执行器初始化（P2）──
@@ -1464,6 +1486,24 @@ function checkAuth(req) {
 
 // POST /api/ticket {scope} → {ticket, exp, scope}
 // 只认 Authorization: Bearer（URL 里的 ?token= 不能换票，否则票据就成了绕过 AUTH-003 的后门）。
+const notifyTickets = new Map()
+function dynamicActor(req) {
+  const auth = req.headers.authorization || ""
+  if (CONFIG.token && auth === "Bearer " + CONFIG.token) return "host"
+  const device = auth.startsWith("Bearer ") && verifyDeviceToken(WS_ROOT, auth.slice(7).trim())
+  return device?.capabilities?.includes("view") ? "device:" + device.id : null
+}
+function notificationAccess(req, url) {
+  if (req.headers.authorization) return () => !!dynamicActor(req)
+  const ticket = url.searchParams.get("ticket")
+  if (!ticket) return () => !!CONFIG.token && url.searchParams.get("token") === CONFIG.token
+  const actor = notifyTickets.get(ticket)?.actor
+  if (!actor || !verifyTicket(ticket,{scope:"stream:notify"}).ok) return () => false
+  // Bind a valid stream at connection time, then re-check device permission on each delivery.
+  const tokenAtOpen = CONFIG.token
+  return () => tokenAtOpen === CONFIG.token && (actor === "host" ||
+    getDeviceRecord(WS_ROOT, actor.slice(7))?.capabilities?.includes("view"))
+}
 async function handleTicketRoute(res, req) {
   const auth = String(req.headers.authorization || "");
   if (!auth.startsWith("Bearer ")) {
@@ -1481,6 +1521,11 @@ async function handleTicketRoute(res, req) {
   }
   try {
     const { ticket, exp } = issueTicket({ scope });
+    if ("stream:notify".startsWith(scope)) {
+      for (const [key, value] of notifyTickets) if (value.exp <= Date.now()) notifyTickets.delete(key)
+      const actor = dynamicActor(req)
+      if (actor) notifyTickets.set(ticket,{actor,exp})
+    }
     return json(res, 200, { ticket, exp, scope });
   } catch (e) {
     return json(res, 400, { error: String(e?.message || e).slice(0, 160), code: "TICKET_ISSUE_FAILED" });
@@ -2670,6 +2715,18 @@ async function handleChat(req, res, body) {
     knowledgeContext,
     surface: String(body?.surface || ""), // 微信桥带 "wechat"：主链按它注入微信规矩
   };
+  const imageActor = dynamicActor(req);
+  const allowBatch = imageBatches.enabled && imageActor && chatRunContext.runId && chatRunContext.sessionId
+    && !directMediaMode(WS_ROOT) && !body.workflow && !body.origin && !body.taskKey
+    && !chatRunContext.clientContract && !useStagedUnified && !chatRunContext.surface
+    && !/视频|动画|改图|编辑图片|设计委托|幻灯片|再把|然后|ppt|video/i.test(message);
+  // 一个普通对话 run 只允许一个付费批次；重放时命中同一编号。
+  Object.defineProperty(chatRunContext, 'enqueueImage', { enumerable: false,
+    value: allowBatch ? input => imageBatches.enqueue(imageActor, {
+      ...input, position: chatRunContext.sessionId,
+      requestId: 'chat:' + crypto.createHash('sha256').update(JSON.stringify([chatRunContext.sessionId, chatRunContext.runId])).digest('hex'),
+    }) : undefined,
+  });
   // Keep the live execution authority available to both chat engines without
   // making it enumerable. This prevents accidental prompt/event/persistence
   // leakage while allowing unifiedChat to forward it to its tool scheduler.
@@ -4712,7 +4769,7 @@ setInterval(() => {
             console.log(`[watchdog] 该提醒，但今天的主动预算用完了（${esc.key} 已记账，不再重试）`);
           } else {
             void notifier.notify({
-              kind: "watchdog", title: "元枢 · 有一轮活可能跑偏",
+              kind: "watchdog", incidentId, title: "电子狗 · " + (res.issues[0]?.detail || "有一轮活可能跑偏"),
               body: composeDriftNotice(res.issues, { incidentId }), key: `watchdog-drift:${esc.incident}:${esc.key}:${day}`, toWechat: true,
             }).catch(() => {});
             console.log(`[watchdog] 已提醒（${esc.key}）：${esc.reason}`);
@@ -4989,6 +5046,8 @@ function currentContextWindow() {
   } catch { return 0; }
 }
 const API_ROUTES = [
+  ...dynamicRoutes({ center: dynamicCenter, json, readBody, actorOf: dynamicActor }),
+  ...imageBatches.routes({ json, readBody, actorOf: dynamicActor }),
   ...createComputerRoutes({service:computerUse,json,readBody}),
   ...createPhoneRoutes({ hub: phoneHub, json, readBody }),
   ...createAppReleaseRoutes(process.env.YUANSHU_APK_DIR || [
@@ -6206,10 +6265,16 @@ const API_ROUTES = [
   ["POST", "/api/wechat/stop", wechatAction(() => wechat.stop())],
   ["POST", "/api/wechat/logout", wechatAction(() => wechat.logout())],
   ["POST", "/api/wechat/settings", wechatAction(async (req) => wechat.setNotify((await readBody(req, 1)).notify))],
-  ["GET", "/api/notify/stream", (res, req, url) => notifier.subscribe(res, req, url.searchParams.has("after") ? parseInt(url.searchParams.get("after"), 10) : undefined)],
+  ["GET", "/api/notify/stream", (res, req, url) => {
+    const allowed = notificationAccess(req,url)
+    if (!allowed()) return json(res,403,{error:"无权查看通知"})
+    return notifier.subscribe(res, req, url.searchParams.has("after") ? parseInt(url.searchParams.get("after"), 10) : undefined, allowed)
+  }],
   ["GET", "/api/agent-heartbeat", (res) => json(res, 200, agentBeat ? agentBeat.status() : { running: false })],
   ["POST", "/api/agent-heartbeat/beat", async (res) => json(res, 200, agentBeat ? await agentBeat.beat() : { error: "心跳未启用" })],
-  ["GET", "/api/notify/recent", (res, req, url) => json(res, 200, { events: notifier.list(parseInt(url.searchParams.get("after") || "0", 10) || 0), lastSeq: notifier.lastSeq })],
+  ["GET", "/api/notify/recent", (res, req, url) => notificationAccess(req,url)()
+    ? json(res, 200, { events: notifier.list(parseInt(url.searchParams.get("after") || "0", 10) || 0), lastSeq: notifier.lastSeq })
+    : json(res,403,{error:"无权查看通知"})],
   ["POST", "/api/wechat/notify", wechatAction(async (req) => { const b = await readBody(req, 1); return wechat.notifyOwner(String(b.text || '').slice(0, 2000), String(b.image || '').slice(0, 500), String(b.file || '').slice(0, 500)); })],
   // 邮件接入：Gmail + Outlook，2026-10-08
   ["GET", "/api/email/status", (res) => json(res, 200, emailBridge.status())],
@@ -9635,12 +9700,14 @@ ${rows.map((r) => `- [${r.status}${r.closed ? "/已结清" : ""}] ${r.text}\n  �
               }
             }
           } catch (e) { console.log("[harness-probe] 跳过:", String(e?.message || e).slice(0, 100)); }
-          if (t.status === "error") return notifier.notify({ kind: "task", title: "元枢 · 定时任务失败", body: `${taskName}：${t.result}`, key: `task:${t.id}:${t.queueId}` });
+          if (t.status === "error") return notifier.notify({ kind: "task", title: taskName + " · 定时任务失败", body: t.result || "暂无原因记录", key: `task:${t.id}:${t.queueId}` });
           if (t.status === "ok" && t.notify) return notifier.notify({ kind: "task", title: `元枢 · ${taskName} 已完成`, body: t.result || "任务已完成", key: `task:${t.id}:${t.queueId}`, toWechat: true });
         },
       }); // 技能自主沉淀钩子（09-03，Hermes 闭环）
       timeEngine.start();
     } catch (e) { console.log("[time-engine] 启动失败:", String(e?.message || e).slice(0, 100)); }
+    try { console.info("[动态] 历史核对", notifier.importHistory()) }
+    catch { console.warn("[动态] 历史导入未完成，下次启动重试") }
     // 2026-11-07：值班程序——她自己写的「盯梢」：长期盯一件事，只有真的命中才唤醒她。
     // 值守是确定性检查（命令/HTTP/文件/到点），不花模型；命中后走 jobPool 跑一轮 prompt（复用排队/限并发/取消），
     // 结果经 notifier 推送、agent-mailbox 回执，日志按天切分到 记忆/运行时/值班日志-YYYYMMDD.jsonl（2MB 滚动归档、留 30 天）。

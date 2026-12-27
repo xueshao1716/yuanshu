@@ -1931,7 +1931,8 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     resumeSnapshot: runContext?.resume ? runContext.checkpoint?.historySnapshot : null,
     resumeCheckpointKind: runContext?.resume ? runContext.checkpoint?.checkpointKind : null,
     resumeToolPlan: runContext?.resume && runContext.checkpoint?.checkpointKind === "tool_plan" ? runContext.checkpoint?.toolPlan : null,
-    executionContext: { runId: runContext?.runId, executionIdentity: runContext?.executionIdentity, sessionId: runContext?.sessionId, attempt: runContext?.attempt, onEvent: runContext?.onEvent, aibodyContext: runContext?.aibodyContext, history },
+    executionContext: { runId: runContext?.runId, executionIdentity: runContext?.executionIdentity, sessionId: runContext?.sessionId, attempt: runContext?.attempt, onEvent: runContext?.onEvent, aibodyContext: runContext?.aibodyContext, history,
+      enqueueImage: taskStage ? undefined : runContext?.enqueueImage },
   };
   // 2026-11-04：主对话也要能换通道。
   // 只在"一个字还没吐出去"时重试，避免流式输出重复或工具结果丢失。

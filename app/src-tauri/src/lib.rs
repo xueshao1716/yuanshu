@@ -6,6 +6,7 @@ use tauri_plugin_opener::OpenerExt;
 mod startup;
 mod owner;
 mod bubble;
+mod dynamic;
 
 #[tauri::command]
 fn open_download_folder(app: tauri::AppHandle) -> Result<(), String> {
@@ -62,6 +63,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![open_download_folder, probe_local_workspace, startup::ensure_local_service, startup::enter_local_workspace,
             owner::owner_confirmation_status, owner::owner_confirmation_pair, owner::owner_confirmation_sign,
+            dynamic::notify_dynamic, dynamic::peek_dynamic, dynamic::ack_dynamic,
             bubble::configure_bubble, bubble::restore_workspace, bubble::bubble_ready])
         .setup(|app| {
             #[cfg(desktop)]

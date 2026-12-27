@@ -8,7 +8,8 @@ import { ROUTE_LABELS, STUDIO_PRIMARY, railOwner } from '../../nav'
 import type { Route } from '../../hooks/useHashRoute'
 import '../../theme/studio.css'
 
-export default function StudioHeader({ route, nav, pending, more, accounts, sessions, search, pins }: {
+export default function StudioHeader({ route, nav, pending, more, accounts, sessions, search, pins, dynamics }: {
+  dynamics?: ReactNode
   pins: Route[]; route: Route; nav: (r:Route)=>void; pending: number; more?: ReactNode
   accounts: ()=>void; sessions?: ()=>void; search: ()=>void
 }) {
@@ -40,6 +41,7 @@ export default function StudioHeader({ route, nav, pending, more, accounts, sess
           {meta.header}
         </button>}
         <button title="目标与跟进" aria-label="查看待决定事项" onClick={()=>nav('goals')}><Bell size={19}/>{pending>0 && <i className="ys-dot"/>}</button>
+        {dynamics}
         <Menu.Root>
           <Menu.Trigger aria-label="个人与设置" title="个人与设置"><UserRound size={18}/></Menu.Trigger>
           <Menu.Portal>

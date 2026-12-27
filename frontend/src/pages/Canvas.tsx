@@ -10,6 +10,9 @@ import CommissionPanel from '../components/panels/CommissionPanel'
 import ResearchPanel from '../components/panels/ResearchPanel'
 import type { CanvasNode, CanvasEdge, CanvasView, Model } from '../types'
 import { MediaApi, getToken, getApiBase } from '../api'
+import { active, imageId, submitImage, useCanvasHistory, useImages } from '../lib/image-batches'
+import { deliveryScope } from '../lib/message-outbox'
+import { applyCanvasImage, canvasBatchMatches, missingCanvasBatches } from '../lib/canvas-nodes.mjs'
 import { useApp } from '../store'
 import { useMediaModel } from '../hooks/useMediaModel'
 import {
@@ -23,6 +26,7 @@ const STORAGE_KEY = 'pi-canvas-doc-v1'
 const GRID = 32
 
 type Doc = { nodes: CanvasNode[]; edges: CanvasEdge[]; view: CanvasView }
+const imageVersion=(n:CanvasNode,d:Doc)=>deliveryScope(n.id,JSON.stringify([n.url,mediaRequest(n,d.nodes,d.edges).body]))
 
 const EMPTY: Doc = { nodes: [], edges: [], view: { x: 0, y: 0, z: 1 } }
 
@@ -42,6 +46,10 @@ export default function Canvas({ models: modelsProp, bare }: { models?: Model[];
   // 视频节点要能自己选视频模型（配置节点只列图片模型，选不到 agnes-video-*）
   const { choices: videoModels } = useMediaModel(models, 'video')
   const [doc, setDoc] = useState<Doc>(loadDoc)
+  const {feed,warning} = useImages()
+  const historyBatches=useCanvasHistory(feed,feed && !warning
+    ? missingCanvasBatches(doc.nodes,feed.workspace,feed.batches) : [])
+  const drawing=(n:CanvasNode)=>feed?.batches.find(b=>canvasBatchMatches(n,b) && active(b))
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [gen, setGen] = useState<{ id: string; startedAt: number } | null>(null)
   const [toast, setToast] = useState('')
@@ -424,7 +432,16 @@ export default function Canvas({ models: modelsProp, bare }: { models?: Model[];
     say(r.errors.length ? `已导入，跳过 ${r.errors.length} 处无效内容` : '导入完成')
   }
 
-  // ── 生成：图片走 /api/image；视频走 /api/media（可能是异步任务，要轮询）──
+  useEffect(()=>{
+    if(!feed || warning || !nodes.some(n=>n.imageTicket)) return
+    const finished=[...feed.batches,...historyBatches].filter(b=>!active(b)
+      && nodes.some(n=>canvasBatchMatches(n,b)))
+    if(!finished.length) return
+    setDoc(current=>finished.reduce((d,b)=>applyCanvasImage(d,b,imageVersion),current))
+    if(finished.some(b=>b.items[0].url)) window.setTimeout(()=>void runAudit(),400)
+  },[feed,warning,nodes,runAudit,historyBatches])
+
+  // 图片优先后台；仅工作台明确关闭时使用原同步接口。
   const generate = async (id: string) => {
     if (genRef.current) { say('已有生成任务在进行，等它完成'); return }
     const node = nodes.find(n => n.id === id)
@@ -432,8 +449,28 @@ export default function Canvas({ models: modelsProp, bare }: { models?: Model[];
     const ready = imageReady(node, nodes, edges)
     if (!ready.ok) { patchNode(id, { error: ready.reason }); say(ready.reason); return }
     const req = mediaRequest(node, nodes, edges)
+    if(req.kind==='image') {
+      if(!feed || warning || !feed.initiate) { say(warning || '工作台尚未连接或无出图权限'); return }
+      if(drawing(node)) { say('这张图正在绘制'); return }
+      if(node.imageTicket && !window.confirm('上一张图的结果还未确认，重新生成可能重复计费。继续吗？')) return
+      if(feed.enabled) {
+        const requestId=imageId()
+        const imageTicket=feed.workspace+':'+requestId
+        setGen({id,startedAt:Date.now()})
+        patchNode(id,{imageTicket,status:'running',error:''})
+        try {
+          const batch=await submitImage(feed,{source:'canvas',position:imageVersion(node,doc),...req.body},requestId)
+          setDoc(d=>({...d,nodes:d.nodes.map(n=>n.imageTicket===imageTicket
+            ? {...n,imageTicket:feed.workspace+':'+batch.id} : n)}))
+        } catch(e:any) {
+          setDoc(d=>({...d,nodes:d.nodes.map(n=>n.imageTicket===imageTicket
+            ? {...n,status:'error',error:e.message,imageTicket:e.status?undefined:imageTicket} : n)}))
+        } finally { setGen(null) }
+        return
+      }
+    }
     setGen({ id, startedAt: Date.now() })
-    patchNode(id, { status: 'running', error: '' })
+    patchNode(id, { status: 'running', error: '', imageTicket:undefined })
     try {
       if (req.kind === 'video') {
         let r = await MediaApi.video(req.body)
@@ -635,7 +672,9 @@ export default function Canvas({ models: modelsProp, bare }: { models?: Model[];
                   selected={n.id === selectedId}
                   degraded={renderSet !== null && !renderSet.has(n.id)}
                   derived={derived}
-                  busy={gen?.id === n.id}
+                  busy={gen?.id === n.id || !!drawing(n)}
+                  imageBatchId={drawing(n)?.id}
+                  imageScope={feed?.scope}
                   ready={ready}
                   imageModels={imageModels}
                   videoModels={videoModels}
@@ -740,7 +779,7 @@ export default function Canvas({ models: modelsProp, bare }: { models?: Model[];
                   </div>
                   <div className="flex items-center gap-1.5">
                     <button className="btn-primary !text-[11px] !px-2 !min-h-0 !py-1 flex-1 disabled:opacity-50"
-                      disabled={gen !== null || !selReady.ok}
+                      disabled={gen !== null || !!drawing(selected) || !selReady.ok}
                       title={selReady.ok ? '生成' : selReady.reason}
                       onClick={() => generate(selected.id)}>
                       {gen?.id === selected.id ? <><Loader2 className="w-3 h-3 animate-spin inline mr-1" />生成中</> : <><Wand2 className="w-3 h-3 inline mr-1" />生成</>}

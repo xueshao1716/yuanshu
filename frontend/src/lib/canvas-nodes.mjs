@@ -322,7 +322,35 @@ export function nextPosition(nodes, kind, size) {
 }
 
 // ── 序列化：导出 / 导入，带白名单校验 ──
-const NODE_KEYS = ['id', 'kind', 'x', 'y', 'w', 'h', 'title', 'text', 'template', 'model', 'size', 'provider', 'modelId', 'status', 'url', 'error', 'ref']
+const NODE_KEYS = ['id', 'kind', 'x', 'y', 'w', 'h', 'title', 'text', 'template', 'model', 'size', 'provider', 'modelId', 'status', 'url', 'error', 'ref', 'imageTicket']
+
+export function canvasBatchMatches(node,batch) {
+  if (node.kind !== 'image' || batch.source !== 'canvas' || !node.imageTicket) return false
+  const prefix = batch.workspace + ':'
+  return node.imageTicket === prefix + batch.requestId || (!!batch.id && node.imageTicket === prefix + batch.id)
+}
+
+export function missingCanvasBatches(nodes, workspace, recent) {
+  const prefix = workspace + ':'
+  return [...new Set(nodes.filter(n => n.kind === 'image' && typeof n.imageTicket === 'string'
+    && n.imageTicket.startsWith(prefix) && !recent.some(b => canvasBatchMatches(n,b)))
+    .map(n => n.imageTicket.slice(prefix.length)).filter(id => /^[a-f0-9-]{36}$/.test(id)))]
+}
+
+export function applyCanvasImage(doc, batch, key) {
+  const item = batch.items[0]
+  if (batch.source !== 'canvas' || !item?.ended) return doc
+  const node = doc.nodes.find(n => canvasBatchMatches(n,batch))
+  if (!node) return doc
+  const same = key(node, doc) === batch.position
+  const ok = same && item.state === 'done' && item.url
+  const url = ok && item.url.startsWith('/api/ws/file?')
+    ? '/api/ws/file?path=' + encodeURIComponent(new URL(item.url,'http://local').searchParams.get('path')) : item.url
+  const patch = !same ? {status: node.url ? 'done' : 'idle', error: '画布已修改，本次结果请在动态中查看'}
+    : ok ? {status:'done',url,error:item.note || ''}
+    : {status:'error',error:item.note || (item.state === 'cancelled' ? '已取消' : '作品不可用，请查看动态')}
+  return {...doc, nodes:doc.nodes.map(n => n === node ? {...n,...patch,imageTicket:undefined} : n)}
+}
 
 export function serializeCanvas(doc) {
   return JSON.stringify({

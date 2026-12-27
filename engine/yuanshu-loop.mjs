@@ -309,6 +309,7 @@ export async function runYuanshuToolRound({
   taskStage = null,
 } = {}) {
   const schemas = toolSchemaIndex(toolDefs);
+  const { enqueueImage, ...executorContext } = executionContext || {};
   const knownNames = toolNameList(toolDefs);
   // 2026-12-13：参数非法不是"整轮失败"，而是"带着具体原因让它重发这一个调用"。
   // 每个工具一轮最多重试 1 次；第二次仍非法就明确告诉它"别再重发同一调用"，
@@ -346,12 +347,12 @@ export async function runYuanshuToolRound({
       };
       const denial = blocked();
       if (denial) return denial;
-      const dispatch = (toolName, params, context) => blocked() || execute(toolName, params, { ...executionContext, ...context, signal });
+      const dispatch = (toolName, params, context) => blocked() || execute(toolName, params, { ...executorContext, ...context, signal });
       const raw = taskStage
         ? taskStage.isControl(name)
           ? taskStage.control(name, args, toolContext.effectKey)
           : await taskStage.execute(name, args, dispatch, toolContext)
-        : await execute(name, args, { signal, ...(executionContext || {}) });
+        : await execute(name, args, { signal, ...executorContext, ...(name === 'generate_image' && enqueueImage ? { enqueueImage } : {}) });
       const out = raw && typeof raw === "object" ? raw : { text: String(raw || ""), isError: true };
       if ((name === "read" || name === "write" || name === "edit") && args?.path) {
         try {
@@ -449,6 +450,9 @@ export async function runYuanshuToolRound({
     for (const hint of hints) history.push({ role: "system", content: hint });
   }
   if (pause) return { history, toolPlan, stop: pause };
+  if (enqueueImage && results.some(({name,out}) => name === 'generate_image' && out?.imageBatchId)) {
+    return {history,toolPlan,stop:{history,text:'已受理，正在后台绘制。你可以继续聊，完成后在这里和动态里看图。'}};
+  }
   // 待办陈旧提醒：清单还有未完成项、又连着多轮没更新它，就补一条内部 system 自查。
   // 放在整轮工具结果之后（tool_calls 与 tool 结果必须相邻），只插提示、不改 stop。
   if (roundAdvanced) {
