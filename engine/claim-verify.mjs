@@ -316,7 +316,8 @@ async function evalContains(claim, ctx) {
   const src = await sourceText(claim, ctx);
   if (!src.ok) return { ...res, actual: "无法判定", detail: src.error };
   const found = src.text.includes(needle);
-  return { ...res, actual: found ? "含" : "未找到", ok: found, detail: found ? `找到「${needle}」` : `未找到「${needle}」` };
+  return { ...res, ...(src.commandOk === false ? {sourceFailed:true} : {}),
+    actual: found ? "含" : "未找到", ok: found, detail: found ? `找到「${needle}」` : `未找到「${needle}」` };
 }
 
 async function evalLine(claim, ctx, includes) {

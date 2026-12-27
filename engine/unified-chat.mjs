@@ -581,7 +581,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
     const instruction = truncationRecoveryPrompt(outputBudget, 1);
     if (!history.some(m => m.role === 'system' && m.content === instruction)) history.push({ role: 'system', content: instruction });
   }
-  const verificationReminder = '若本次成功写入或编辑文件，请在最后一次改动后、报告完成前验证交付物。文档已回读只表示写入一致，其他要求用 verify_check 逐个核对实际文件；代码运行相应测试或检查。验证失败先修正再重试同一项，delivery_check 本身不算验证。无法验证时说明原因，不要声称完成。';
+  const verificationReminder = '若本次成功写入或编辑文件，请在最后一次改动后、报告完成前验证交付物。文档已回读只表示写入一致，其他要求用 verify_check 逐个核对实际文件；代码运行相应测试或检查。优先直接断言文件内容，探查数据结构不要当验收断言；代码检查单独执行，勿用 echo 掩盖退出码。验证失败先修正再重试同一项，delivery_check 本身不算验证。无法验证时说明原因，不要声称完成。';
   const snapshot = turn => createRunHistorySnapshot(history, {
     // Reassembly needs the whole prefix; only the model's history is trimmed.
     turn, textRecovery: recoveryActive ? { text: continuedText } : null,

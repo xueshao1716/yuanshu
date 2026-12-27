@@ -13,6 +13,7 @@
 //   · 失败项 → RED；有文件没被覆盖 → RED；只有外部阻塞 → YELLOW；全部覆盖 → GREEN
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { fileId, shellReceipt } from "./delivery-receipts.mjs";
 
 export const CHANGE_TOOLS = new Set(["write", "edit", "apply_patch", "patch", "multiedit", "notebook_edit", "str_replace_editor"]);
 
@@ -33,6 +34,7 @@ const VERIFY_CMD = /(npm\s+(run\s+)?(test|build|lint|check)|node\s+--test|node\s
 
 /** 从审计行的 argsPreview 里抠路径（预览被截断到 80 字，所以用正则而不是 JSON.parse）。 */
 export function pathOfRow(row) {
+  if (row?.fileHint) return row.fileHint;
   const preview = String(row?.argsPreview || "");
   const token = preview.match(/"(?:path|file)"\s*:\s*("(?:\\.|[^"\\])*")/)?.[1];
   try { return token ? JSON.parse(token) : ""; } catch { return ""; }
@@ -57,9 +59,17 @@ function checkTargets(tool, row) {
   try { return claimTargetIds(JSON.parse(row.argsPreview)); } catch { return []; }
 }
 
-function checkCovers(check, file) {
+const SOURCE_FILE = /\.(?:[cm]?[jt]sx?|py|go|rs|java|cpp|c|cs|rb|php|sh|ps1)$/i;
+function checkCovers(check, file, write, cwd) {
+  if (write && (check.scope !== write.scope || check.start <= write.index)) return false;
+  const id = write?.row.fileId || (!write && file ? fileId(cwd,file) : undefined);
+  if (check.syntax) {
+    if (id && check.structured) return id === check.syntax;
+    return /^node\s+--check\b/i.test(check.command) ? covers(check.command,file) : !!file && check.syntax === fileId(cwd,file);
+  }
   // 源码需要测试/语法检查；对文件做断言不能代替运行检查。
-  if (check.targets && /\.(?:[cm]?[jt]sx?|py|go|rs|java|cpp|c|cs|rb|php|sh|ps1)$/i.test(file)) return false;
+  if (check.targets && SOURCE_FILE.test(file)) return false;
+  if (check.files && id) return check.files.includes(id);
   return check.targets ? check.targets.includes(file ? targetId(file) : "") : covers(check.command, file);
 }
 
@@ -87,8 +97,10 @@ function commandOf(preview) {
 
 function isVerification(tool, command, output) {
   if (!["bash","pwsh","run_code"].includes(tool)) return false;
+  if (!command || /[;&|\r\n]|node\s+--check\b/i.test(command)) return false;
   if (/^(?:rg|grep|echo|cat|type|Get-Content|Select-String|Write-Output)\s/i.test(command)) return false;
-  return VERIFY_CMD.test(command) || VERIFY_OUTPUT.test(output);
+  if (/^(?:node|python3?)\s+-(?:e|c)\b/i.test(command)) return false;
+  return /^node\s+--test(?:\s|$)/i.test(command) || VERIFY_OUTPUT.test(output);
 }
 
 // 只对完整的定向命令缩小范围。相对路径之间不能仅凭同名互相覆盖。
@@ -116,69 +128,91 @@ function noMatches(f) {
     && (!f.output || f.output === f.error || !f.error);
 }
 
-function later(v, at, index) {
-  return v.at > at || (v.at === at && v.index > index);
+
+function unresolved(item, successes) {
+  if (!item.keys.length) return true;
+  return !item.keys.every(keys => keys.some(key =>
+    successes.some(v => v.scope === item.scope && v.start > item.index && v.passed.includes(key))));
 }
 
-function unresolved(item, checks) {
-  return !item.retryKey || !checks.some(v => v.ok && later(v, item.at, item.index) && v.retryKey === item.retryKey);
-}
+// A receipt belongs to the invocation that started it, not the latest tool
+// with the same name. Order by append position even if the clock moves.
+export function extractEvidence(rows = [], { successfulOnly = false } = {}) {
+  const changes = new Map(), lastWrite = new Map(), readbacks = new Set();
+  const verifications = [], failures = [], successes = [];
+  const pending = new Map(), lastByTool = new Map();
+  function recordWrite(row, index, scope, readback) {
+    const file = pathOfRow(row);
+    if (isScratchPath(file) || lastWrite.get(file)?.index > index) return;
+    changes.set(file,Number(row.at) || 0);
+    lastWrite.set(file,{row,index,scope});
+    if (readback && file) readbacks.add(file);
+    else readbacks.delete(file);
+  }
 
-/** 审计行 → {changes, verifications, failures}。 */
-export function extractEvidence(rows = []) {
-  const changes = new Map();   // file -> lastAt
-  const lastWrite = new Map();
-  const readbacks = new Set();
-  const verifications = [];    // {at, command, ok}
-  const failures = [];         // {at, tool, error}
-  const pending = new Map();   // argsHash -> {tool, preview, at}（after 行没有参数，要回查）
-  const lastByTool = new Map(); // tool -> preview（老审计行没有 argsHash 时的兜底）
-
-  for (const [index, row] of rows.entries()) {
-    const at = Number(row?.at) || 0;
-    const tool = String(row?.tool || "");
-    const hash = String(row?.argsHash || "");
-    if (row?.phase === "before") {
-      const preview = String(row?.argsPreview || "");
-      if (hash) pending.set(hash, row);
-      if (tool) lastByTool.set(tool, preview);
-      if (CHANGE_TOOLS.has(tool)) {
-        const file = pathOfRow(row);
-        if (isScratchPath(file)) continue;
-        if (file) {
-          changes.set(file, Math.max(changes.get(file) || 0, at));
-          lastWrite.set(file, {row, index});
-          readbacks.delete(file);
-        }
-      }
+  for (const [index,row] of rows.entries()) {
+    const tool = String(row?.tool || '');
+    const hash = String(row?.argsHash || '');
+    const scope = JSON.stringify([row?.runId || '',row?.session || '']);
+    const pair = JSON.stringify([scope,tool,hash]);
+    if (row?.phase === 'before') {
+      if (!pending.has(pair)) pending.set(pair,[]);
+      pending.get(pair).push({row,index,scope});
+      if (!hash) lastByTool.set(pair,row.argsPreview);
       continue;
     }
-    if (row?.phase !== "after") continue;
-    const before = hash ? pending.get(hash) : null;
-    const preview = String(before?.argsPreview || row.argsPreview || (!hash && lastByTool.get(tool)) || "");
-    if (before && before.tool === tool && CHANGE_TOOLS.has(tool) && row.readback === true && row.ok === true) {
-      const file = pathOfRow(before);
-      if (file && lastWrite.get(file)?.row === before) readbacks.add(file);
+    if (row?.phase !== 'after') continue;
+    const begin = pending.get(pair)?.shift();
+    const before = begin?.row || row;
+    const ok = row.ok === true;
+    if (CHANGE_TOOLS.has(tool) && ok) recordWrite(before,index,scope,row.readback === true);
+    const preview = String(before.argsPreview || row.argsPreview || (!hash && lastByTool.get(pair)) || '');
+    const rawCommand = commandOf(preview);
+    const command = rawCommand.replace(/^cd\s+(?:"[^"]+"|'[^']+'|[^\s;&|]+)\s*&&\s*(?=node\s+--test(?:\s|$))/i,'');
+    const output = String(row.resultPreview || '');
+    const targets = checkTargets(tool,before);
+    const shell = before.shell || (['bash','pwsh'].includes(tool) ? shellReceipt(command,'.') : undefined);
+    const syntax = shell?.kind === 'syntax' ? shell.target : undefined;
+    const verify = !!syntax || shell?.kind === 'suite' || isVerification(tool,command,output);
+    const claims = before.claims || [];
+    const outcomes = row.outcomes?.length === claims.length ? row.outcomes : [];
+    const keys = [], passed = [];
+    if (claims.length) {
+      for (const [i,claim] of claims.entries()) {
+        if (ok || outcomes[i] === 'pass') passed.push(claim.key);
+        else keys.push(outcomes[i] === 'source_failed' && claim.fallback
+          ? [claim.key,claim.fallback] : [claim.key]);
+      }
+    } else {
+      // Legacy assertions use exact identity. A corrected script/probe may
+      // clear its own error, but running it isn't proof of source validity.
+      const exact = hash || (targets ? preview : command);
+      const retryable = targets || verify || (begin && ['bash','pwsh','run_code'].includes(tool));
+      const ids = shell?.keys || (retryable && exact ? [tool+':'+exact] : []);
+      if (ok && (!shell?.exitMarker || /(?:^|\n)exit=0\s*$/.test(output))) {
+        passed.push(...ids);
+        if (syntax) passed.push('syntax:'+syntax);
+      }
+      else if (!ok && (!shell?.keys.some(k=>k.startsWith('json:')) ||
+        /(?:TypeError: .*indices|AttributeError: .*has no attribute)/.test(row.error || output))) {
+        keys.push(...ids.map(k=>[k]));
+      }
     }
-    const targets = checkTargets(tool, before || { argsPreview: preview });
-    const command = commandOf(preview);
-    const retryKey = targets || (command && isVerification(tool, command, ""))
-      ? JSON.stringify([row.runId, row.session, tool, hash, targets ? preview : command]) : "";
-    if (row.ok === false) failures.push({
-      at, index,
-      retryKey,
-      tool: String(before?.tool || tool || ""),
-      error: String(row.error || "").slice(0, 160),
-      // 2026-11-08：RED 要说清"卡在哪条命令、报了什么"，所以把命令与输出摘要一起留下。
-      command: String(command || "").slice(0, 160),
-      output: String(row.resultPreview || row.error || "").slice(0, 240),
-    });
-    const output = String(row?.resultPreview || "");
-    if (targets) verifications.push({ at, index, retryKey, targets, command: tool, ok: row.ok === true });
-    const looksLikeVerify = isVerification(tool, command, output);
-    if (looksLikeVerify) verifications.push({ at, index, retryKey, command: command || output.slice(0, 120), ok: row.ok !== false, viaOutput: !VERIFY_CMD.test(command) });
+    const item = {at:Number(row.at)||0,index,start:begin?.index ?? index,scope,keys,tool,ok};
+    if (passed.length) successes.push({...item,passed});
+    if (row.ok === false) failures.push({...item, error:String(row.error || '').slice(0,160),
+      command:command.slice(0,160),output:(output || row.error || '').slice(0,240)});
+    if (targets || verify) verifications.push({...item,targets,syntax,structured:!!before.shell,command:targets ? tool : command,
+      files:claims.length ? claims.map(c=>c.target).filter(Boolean) : undefined,
+      kinds:claims.filter((_,i)=>outcomes[i] !== 'pass').map(c=>c.kind),
+      viaOutput:!targets && !syntax && !VERIFY_CMD.test(command)});
   }
-  return { changes, verifications, failures, readbacks, lastWrite };
+  // Old delivery ledgers may only contain a before row. Completion requires
+  // successful writes; a failed write never invalidates an earlier receipt.
+  if (!successfulOnly) for (const queue of pending.values()) {
+    for (const entry of queue) if (CHANGE_TOOLS.has(entry.row.tool)) recordWrite(entry.row,entry.index,entry.scope,false);
+  }
+  return {changes,verifications,failures,readbacks,lastWrite,successes};
 }
 
 /** 把多行输出压成一行可读摘要（日志/通知里不能换行）。 */
@@ -208,11 +242,11 @@ export function summarizeFailures({ failedChecks = [], uncovered = [] } = {}) {
  * @param {{rows?: any[], changedFiles?: string[], blockers?: string[], verified?: string[]}} input
  * @returns {{verdict:'GREEN'|'YELLOW'|'RED', covered:string[], uncovered:string[], failedChecks:any[], reasons:string[], conditions:string[]}}
  */
-export function judgeDelivery({ rows = [], changedFiles = [], blockers = [], verified = [], strictness = "normal" } = {}) {
+export function judgeDelivery({ rows = [], changedFiles = [], blockers = [], verified = [], strictness = "normal", successfulOnly = false, cwd = "." } = {}) {
   // 2026-11-01：strictness 由脑区 verification 权重决定；
   // strict = 声明已验证不算覆盖，loose = 声明即视为覆盖。
   const declareCounts = strictness !== "strict";
-  const { changes, verifications, failures, readbacks, lastWrite } = extractEvidence(rows);
+  const { changes, verifications, failures, readbacks, lastWrite, successes } = extractEvidence(rows,{successfulOnly});
   // 显式给出的改动（比如调用方自己有清单）也要算
   for (const f of changedFiles) if (f && !changes.has(f)) changes.set(f, 0);
   // 显式声明的已验证文件：把它当成"有证据"，但要写进 conditions 里提醒
@@ -220,17 +254,18 @@ export function judgeDelivery({ rows = [], changedFiles = [], blockers = [], ver
 
   const covered = [];
   const uncovered = [];
-  for (const [file, changedAt] of changes) {
+  for (const file of changes.keys()) {
     const ok = readbacks.has(file) || verifications.some((v) =>
-      v.ok && later(v, changedAt, lastWrite.get(file)?.index) && checkCovers(v, file));
+      v.ok && checkCovers(v, file, lastWrite.get(file), cwd));
     if (ok || (declareCounts && declared.has(file))) covered.push(file);
     else uncovered.push(file);
   }
 
   const failedChecks = failures.filter(f => ["bash","pwsh","run_code"].includes(f.tool)
-    && !noMatches(f) && unresolved(f, verifications));
-  const failingVerify = verifications.filter(v => !v.ok && unresolved(v, verifications));
+    && !noMatches(f) && unresolved(f, successes));
+  const failingVerify = verifications.filter(v => !v.ok && unresolved(v, successes));
   const uncoveredList = dedupePaths(uncovered);
+  if (uncovered.includes('')) uncoveredList.push('（路径未知）');
   const structured = summarizeFailures({ failedChecks, uncovered: uncoveredList });
   const reasons = [];
   const conditions = [];
@@ -247,6 +282,7 @@ export function judgeDelivery({ rows = [], changedFiles = [], blockers = [], ver
 
   return {
     verdict,
+    hasChanges: changes.size > 0,
     covered: dedupePaths(covered),
     uncovered: uncoveredList,
     uncoveredTotal: structured.uncoveredTotal,
@@ -291,46 +327,32 @@ export function describeVerdict(result) {
 }
 
 /** 最近一次判定（按 runId 过滤），供接口用。 */
-export function judgeRun({ rows = [], runId = "", changedFiles = [], verified = [], blockers = [], strictness = "normal" } = {}) {
+export function judgeRun({ rows = [], runId = "", changedFiles = [], verified = [], blockers = [], strictness = "normal", cwd = "." } = {}) {
   const scoped = runId ? rows.filter((r) => String(r.runId || "") === String(runId)) : rows;
-  return judgeDelivery({ rows: scoped, changedFiles, verified, blockers, strictness });
+  return judgeDelivery({ rows: scoped, changedFiles, verified, blockers, strictness, cwd });
 }
 
 // Completion uses successful tool receipts, not model prose or a declaration
 // in delivery_check. A new write invalidates older verification, across resumes.
 export function checkAuditedRunCompletion(rows, runId) {
   if (!runId) return { complete: true };
-  const pending = new Map();
-  const writes = new Map();
-  const readbacks = new Set();
-  const checks = [];
-  for (const [i, row] of rows.entries()) {
-    if (row?.runId !== runId) continue;
-    const key = `${row.tool}:${row.argsHash || ''}`;
-    if (row.phase === 'before') {
-      pending.set(key, row);
-      continue;
-    }
-    if (row.phase !== 'after') continue;
-    const before = pending.get(key);
-    pending.delete(key);
-    if (CHANGE_TOOLS.has(row.tool) && row.ok === true) {
-      const file = pathOfRow(before || row);
-      if (!isScratchPath(file)) {
-        writes.set(file, i);
-        if (file && row.readback === true) readbacks.add(file);
-        else readbacks.delete(file);
-      }
-    }
-    const command = commandOf(String(before?.argsPreview || row.argsPreview || ""));
-    if (row.tool === 'verify_check' || isVerification(row.tool,command,row.resultPreview || "")) {
-      const targets = checkTargets(row.tool, before || row);
-      checks.push({ at:i, command, targets, retryKey:JSON.stringify([key,targets ? before?.argsPreview : command]), ok:row.ok === true });
-    }
+
+  const result = judgeDelivery({rows:rows.filter(r=>r?.runId === runId),strictness:'strict',successfulOnly:true});
+  if (!result.hasChanges || result.verdict !== 'RED') return {complete:true};
+  const parts = [];
+  if (result.uncovered.length) {
+    const files = result.uncovered.slice(0,3).map(f=>path.win32.basename(f).slice(0,80));
+    const hint = result.uncovered.some(f=>SOURCE_FILE.test(f)) ? '请补做对应的语法检查或测试' : '请用 verify_check 核对实际文件';
+    parts.push(files.join('、')+' 最后修改后缺少验证，'+hint);
+  } else if (result.uncoveredTotal === 0 && !result.covered.length) {
+    parts.push('缺少可对应到改动文件的验证记录');
   }
-  const complete = [...writes].every(([file, at]) => readbacks.has(file) || checks.some(v => v.ok && v.at > at && checkCovers(v,file)))
-    && !checks.some(v => !v.ok && unresolved(v,checks));
-  return !writes.size || complete
-    ? { complete: true }
-    : { complete: false, message: '检测到文件改动，但最后一次改动后没有通过的验证。任务尚未完成。' };
+  if (result.failingVerify.length) {
+    const labels = result.failingVerify.flatMap(v=>v.kinds?.length ? v.kinds : [
+      v.syntax ? '语法检查' : /\blint\b/.test(v.command) ? 'lint' : v.tool]);
+    parts.push(result.failingVerify.length+' 次验证仍未通过（'+[...new Set(labels)].slice(0,4).join('、')+'），请修正后复验');
+  }
+  const commands = result.failedChecks.filter(f=>!result.failingVerify.some(v=>v.index === f.index));
+  if (commands.length) parts.push(commands.length+' 次命令失败未解决，请查看 delivery_check');
+  return {complete:false,message:'检测到文件改动：'+parts.join('；')+'。任务尚未完成。'};
 }
