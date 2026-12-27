@@ -28,6 +28,8 @@ import { createSessionBus } from "./engine/session/bus.mjs";
 import { createNotifier, NOTIFY_USER_TOOL, execNotifyUser } from "./engine/notifier.mjs";
 import { createCenter } from "./engine/dynamic-center.mjs";
 import { dynamicRoutes } from "./engine/dynamic-routes.mjs";
+import { createImageBatches } from "./engine/media/image-batches.mjs";
+import { varyImagePrompt } from "./engine/media/api.mjs";
 import { createHeartbeat } from "./engine/heartbeat.mjs";
 import { createModelSessionApi } from "./engine/model/session.mjs";
 import { buildModelCatalog } from './engine/model/catalog.mjs';
@@ -1330,6 +1332,15 @@ const dynamicCenter = createCenter({
   },
 });
 const notifier = createNotifier({ file: path.join(AGENT_DIR, "notifications.json"), center: dynamicCenter, workspace: dynamicWorkspace, wsRoot: WS_ROOT, wechat: { notifyOwner: (...a) => wechat.notifyOwner(...a) } });
+const imageBatches = createImageBatches({
+  root: WS_ROOT, workspace: dynamicWorkspace, models: () => modelList,
+  file: path.join(AGENT_DIR, "dynamics", dynamicWorkspace + "-images.sqlite"),
+  enabled: process.env.YUANSHU_IMAGE_BATCHES !== "0",
+  can: (actor, cap) => actor === "host" || (actor.startsWith("device:") &&
+    !!getDeviceRecord(WS_ROOT, actor.slice(7))?.capabilities?.includes(cap)),
+  notify: event => notifier.notify({ ...event, internalOnly: true }),
+  track: options => jobPool.track(options), generateImage, saveArtifact, vary: varyImagePrompt,
+});
 const { handleModels, handleSwitchModel } = createModelSessionApi({ json, readJsonFile, resolveAuth, modelCapabilities, modelsPath: MODELS_PATH, getModelList: () => modelList, getDefaultModel: () => defaultModel, getModelRuntime: () => modelRuntime, getConfig: () => CONFIG, activeSessions, createSessionAgent, saveLastModel, saveSessionModelKey });
 
 // ── 隔离子任务执行器初始化（P2）──
@@ -2704,6 +2715,18 @@ async function handleChat(req, res, body) {
     knowledgeContext,
     surface: String(body?.surface || ""), // 微信桥带 "wechat"：主链按它注入微信规矩
   };
+  const imageActor = dynamicActor(req);
+  const allowBatch = imageBatches.enabled && imageActor && chatRunContext.runId && chatRunContext.sessionId
+    && !directMediaMode(WS_ROOT) && !body.workflow && !body.origin && !body.taskKey
+    && !chatRunContext.clientContract && !useStagedUnified && !chatRunContext.surface
+    && !/视频|动画|改图|编辑图片|设计委托|幻灯片|再把|然后|ppt|video/i.test(message);
+  // 一个普通对话 run 只允许一个付费批次；重放时命中同一编号。
+  Object.defineProperty(chatRunContext, 'enqueueImage', { enumerable: false,
+    value: allowBatch ? input => imageBatches.enqueue(imageActor, {
+      ...input, position: chatRunContext.sessionId,
+      requestId: 'chat:' + crypto.createHash('sha256').update(JSON.stringify([chatRunContext.sessionId, chatRunContext.runId])).digest('hex'),
+    }) : undefined,
+  });
   // Keep the live execution authority available to both chat engines without
   // making it enumerable. This prevents accidental prompt/event/persistence
   // leakage while allowing unifiedChat to forward it to its tool scheduler.
@@ -5024,6 +5047,7 @@ function currentContextWindow() {
 }
 const API_ROUTES = [
   ...dynamicRoutes({ center: dynamicCenter, json, readBody, actorOf: dynamicActor }),
+  ...imageBatches.routes({ json, readBody, actorOf: dynamicActor }),
   ...createComputerRoutes({service:computerUse,json,readBody}),
   ...createPhoneRoutes({ hub: phoneHub, json, readBody }),
   ...createAppReleaseRoutes(process.env.YUANSHU_APK_DIR || [

@@ -35,7 +35,7 @@ export function createNotifier({ file, center, workspace, wechat = null, now = D
 
   const send = (sub, ev) => { try { sub.write(`event: notify\ndata: ${JSON.stringify(ev)}\n\n`); } catch { /* 订阅端已断开 */ } };
 
-  async function notify({ kind = "agent", title = "", body = "", sessionId = "", key = "", incidentId, pending, status, toWechat = false, sender = "", summary = "", facts = [] } = {}) {
+  async function notify({ kind = "agent", title = "", body = "", sessionId = "", key = "", incidentId, pending, status, toWechat = false, internalOnly = false, sender = "", summary = "", facts = [] } = {}) {
     let t = String(title || "").trim().slice(0, 80) || "元枢";
     let b = String(body || "").trim().slice(0, 600);
     if (!b && !title) return { ok: false, error: "通知内容为空" };
@@ -59,6 +59,7 @@ export function createNotifier({ file, center, workspace, wechat = null, now = D
     persist();
     for (const sub of subs) send(sub, ev);
     const result = { ok: true, id: ev.id, seq: ev.seq, clients: subs.size, wechat: "skipped" };
+    if (internalOnly) return result;
     // ⓪ 退化自救的全局暂停闸：外发（微信 / PushPlus）只记不发；站内 SSE 与落盘不受影响。
     let gate = { on: false, reason: "" };
     try { gate = readPauseGate(wsRoot); } catch { /* 读不到闸就当没暂停 */ }

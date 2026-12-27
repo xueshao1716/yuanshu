@@ -10,6 +10,8 @@ export function safeText(value, limit=600) {
     .replace(/\s+/g,' ').trim().slice(0,limit)
 }
 function references(e) {
+  const batch=e.kind==='image' && /^image:([a-f0-9-]{36})$/.exec(e.key)
+  if(batch) return {source:'image',batchId:batch[1]}
   const task=e.kind==='task' && /^task:([\w-]{1,128}):([\w-]{1,128})$/.exec(e.key)
   if (task) return {source:'task',taskId:task[1],queueId:task[2]}
   if (e.kind==='watchdog') {

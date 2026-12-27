@@ -58,7 +58,7 @@ export function createImageQueue({file,generate,notify,canDispatch=()=>true}) {
     const b={id,requestId,source,position,size,provider,modelId,created,
       items:Array.from({length:count},(_,slot)=>({slot,state:'queued'}))}
     const json=JSON.stringify(input)
-    const persist=!unsafe.test(json) && json.length<=20000
+    const persist=!unsafe.test(json) && json.length<=20000 && (!input.image || /^生成物\/[^?#]+$/.test(input.image))
     db.prepare('INSERT INTO batches VALUES(?,?,?,?,?,?,1)').run(id,actor,requestId,digest,persist?json:null,JSON.stringify(b))
     if(!persist) volatile.set(id,input)
     live.set(id,b)

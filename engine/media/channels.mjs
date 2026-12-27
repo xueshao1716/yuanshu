@@ -54,6 +54,8 @@ export const MEDIA_TOOL_SCHEMAS = [
         type: "object",
         properties: {
           prompt: { type: "string", description: "出图提示词。画**你自己**时不要自己拼外观，改用 subject:\"self\"" },
+          count: { type: "integer", minimum: 1, maximum: 6, description: "普通聊天同一画面多张时只调用一次，传用户要求的张数，默认 1。收到受理回执即结束本轮，不再调用。" },
+          wait_for_result: { type: "boolean", description: "后续步骤依赖图片 URL（编辑、设计委托、视频等）必须传 true，同步只出一张" },
           subject: { type: "string", enum: ["self"], description: "画小语自己时传 self：外观与画风由人设文件（记忆/外观.md + 形象规则）决定，保证同一张脸" },
           provider: { type: "string", description: "list_channels 中的通道名；指定后不自动换通道" },
           modelId: { type: "string", description: "list_channels 中的模型 id；与 provider 一起传，不可杜撰" },
@@ -113,7 +115,7 @@ export function formatSensitiveHint(catalog) {
 export function createMediaToolExecutor(deps = {}) {
   const getModelList = deps.getModelList || (() => []);
   const generate = deps.generateMediaAsync;
-  return async function mediaToolExecutor(name, args = {}) {
+  return async function mediaToolExecutor(name, args = {}, ctx = {}) {
     if (name === "list_channels") {
       return { text: JSON.stringify(listHostChannels({ getModelList }), null, 2) };
     }
@@ -138,6 +140,10 @@ export function createMediaToolExecutor(deps = {}) {
       if (args.modelId) intent.modelId = args.modelId;
       try { Object.assign(intent, resolveImageRequest(args, prompt)); }
       catch (e) { return { text: e.message, isError: true }; }
+      if (ctx.enqueueImage && !args.wait_for_result) {
+        const batch = await ctx.enqueueImage({ ...intent, prompt, count: args.count ?? 1 }, ctx);
+        return { imageBatchId: batch.id, text: '已受理，未完成 [image-batch:' + batch.id + ']。请直接告知用户后台绘制中，完成后可在原消息和动态查看。不要轮询、重复提交或声称已经交付。' };
+      }
     }
     if (type === "video") {
       if (args.mode) intent.mode = args.mode;
