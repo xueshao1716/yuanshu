@@ -1,0 +1,50 @@
+.ink-batch { margin-block: 12px; min-width: 0; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; container-type: inline-size }
+.ink-line { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; min-height: 36px }
+.ink-line span:first-child { min-width: 0; overflow-wrap: anywhere }
+.ink-batch time,.ink-strip time { font-variant-numeric: tabular-nums; letter-spacing: .035em }
+.ink-line button,.ink-batch button { min-height: 44px; min-width: 44px; padding-inline: 8px; color: var(--pi-accent) }
+.ink-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit,minmax(min(100%,190px),1fr)) }
+.ink-frame {
+  position: relative; isolation: isolate; width: 100%; min-height: 140px; max-height: min(54dvh,460px);
+  overflow: hidden; border-radius: var(--pi-r-md,10px); color: #e8fffb; background: #102534;
+  display: grid; place-items: center;
+}
+.ink-orbit {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  background: radial-gradient(ellipse at 50% 46%, #216163 0%, #123745 32%, #102534 70%);
+}
+.ink-orbit i {
+  position: absolute; width: 70%; aspect-ratio: 1.45; border: 1px solid #7bdfd15c;
+  border-top-color: #affff1; border-radius: 50%; transform: rotate(-20deg);
+  animation: ink-turn 14s linear infinite;
+}
+.ink-orbit i+i { width: 64%; aspect-ratio: 1.7; transform: rotate(35deg); animation: ink-cross 19s linear infinite reverse }
+@keyframes ink-turn { to { transform: rotate(340deg) } }
+@keyframes ink-cross { to { transform: rotate(395deg) } }
+.ink-batch[data-paused=true] .ink-orbit i { animation-play-state: paused }
+.ink-caption { position: relative; display: grid; justify-items: center; padding: 8px 12px; background: #102534db; border-radius: 8px }
+.ink-caption time { font-size: 18px; color: #baf3e7 }
+.ink-print { position: absolute; inset: 0; display: grid; place-items: center; cursor: zoom-in }
+.ink-print img { width: 100%; height: 100%; position: absolute; object-fit: contain; opacity: 0; transition: opacity .32s ease-out }
+.ink-print img[data-ready=true] { opacity: 1 }
+.ink-batch[data-compact=true] { position: absolute; inset: 0; margin: 0; z-index: 12; overflow: auto; font-size: 12px }
+.ink-batch[data-compact=true] .ink-frame { min-height: 58px; height: calc(100% - 44px); max-height: 120px; background: transparent }
+.ink-batch[data-compact=true] .ink-orbit { opacity: .62 }
+.ink-batch[data-compact=true] .ink-line { background: var(--pi-bg) }
+.ink-batch[data-compact=true] .ink-caption { display: flex; gap: 8px }
+.ink-strip {
+  position: fixed; z-index: 130; top: calc(env(safe-area-inset-top) + 54px); right: 12px;
+  display: flex; align-items: center; gap: 8px; padding-inline: 14px; min-height: 44px;
+  border-radius: 24px; background: #102534; color: #d1fff3; font-size: 13px; border: 1px solid #408984;
+}
+.ink-dialog {
+  position: fixed; inset: 0; z-index: 181; margin: auto; width: min(840px,94vw);
+  height: fit-content; max-height: 85dvh; padding: 18px; overflow: auto; overscroll-behavior: contain;
+  background: var(--pi-bg); color: var(--pi-text); border-radius: 14px;
+}
+.ink-batch :focus-visible,.ink-strip:focus-visible,.ink-dialog button:focus-visible { outline: 2px solid var(--pi-accent); outline-offset: -3px }
+@container (max-width: 440px) { .ink-grid { grid-template-columns: 1fr } }
+@media (prefers-reduced-motion: reduce) {
+  .ink-orbit i,.ink-orbit i+i { animation: none }
+  .ink-print img { transition: none }
+}

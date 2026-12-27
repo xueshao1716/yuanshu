@@ -6,8 +6,9 @@ import { api, type ServerNotice } from '../api'
 import { pendingDynamic, ackDynamic, type DynamicTarget } from '../lib/notify'
 import { useApp } from '../store'
 import './dynamic-center.css'
+import ImageBatch, { ImageStrip } from './ImageBatch'
 
-const sources = { watchdog:'电子狗', task:'定时任务', companion:'小语主动消息', system:'系统动态' }
+const sources = { watchdog:'电子狗', task:'定时任务', image:'后台出图', companion:'小语主动消息', system:'系统动态' }
 const when = (ts:number) => new Date(ts).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false})
 type Row = {id:string; ts:number; title:string; body:string; source:keyof typeof sources; pending:boolean}
 type Group = Row & {unread:number; members:{id:string; ts:number; read:boolean}[]}
@@ -15,6 +16,7 @@ type Counts = {workspace:string; unread:number; through:number}
 type ReadChange = (DynamicTarget & {read:boolean}) | {workspace:string;through:number}
 type Page = Counts & {items:Group[]; next:string|null; reset:boolean}
 type Detail = Row & {status:string; read:boolean; taskId?:string; sessionId?:string; durationMs?:number
+  batchId?:string
   issues?:{title:string; detail:string; evidence:string; sessionId?:string}[]
   original?:{result?:string; truncated?:boolean}}
 type Props = {mobile:boolean; studio:boolean; analyze:(s:string)=>void}
@@ -128,6 +130,7 @@ export default function DynamicCenter({ mobile, studio, analyze }:Props) {
     <button onClick={()=>{show(false);selectSession(id);location.hash='#/chat'}}>回到原对话</button>
   const trigger=mobile?'mobile-tab-button flex-1 flex flex-col items-center justify-center gap-0.5 text-pi-dim2':studio?'':'desktop-rail-item flex items-center gap-2'
   return <>
+    <ImageStrip/>
     <button aria-label="动态" title="动态" className={'dynamic-trigger '+trigger} onClick={()=>choose()}>
       <span className={mobile?'mobile-tab-icon':''}><Inbox size={mobile?21:18}/></span>
       {!studio || mobile ? <span className={mobile?'mobile-tab-label':'desktop-rail-label'}>动态</span> : null}
@@ -172,8 +175,9 @@ export default function DynamicCenter({ mobile, studio, analyze }:Props) {
               <h2>{detail.title}</h2>
               {detail.durationMs!=null && <small>用时 {Math.round(detail.durationMs/1000)} 秒</small>}
               <p>{detail.body}</p>
+              {detail.batchId && <ImageBatch id={detail.batchId} workspace={target.workspace}/>}
               {detail.issues?.map((i,k)=><section key={k}><strong>{i.title}</strong><p>{i.detail} {i.evidence}</p>{chat(i.sessionId)}</section>)}
-              {!detail.original && <small>仅保存摘要{['watchdog','task'].includes(detail.source)?' · 原记录已不可用':''}</small>}
+              {!detail.original && !detail.batchId && <small>仅保存摘要{['watchdog','task'].includes(detail.source)?' · 原记录已不可用':''}</small>}
               {detail.original?.result && <details><summary>查看本次结果{detail.original.truncated?'（仅保存摘要）':''}</summary><p>{detail.original.result}</p></details>}
               <footer>
                 <button disabled={saving} onClick={()=>void mark({...target,read:!detail.read})}>{detail.read?'标为未读':'标为已读'}</button>

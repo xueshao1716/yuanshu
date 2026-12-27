@@ -52,7 +52,7 @@ export const presenceScope = () => generation
 if (typeof window !== 'undefined') window.addEventListener('offline', () => { generation++ })
 export function setToken(t: string) { generation++; _token = t; try { localStorage.setItem(LOCAL_TOKEN_KEY, t); localStorage.removeItem(LEGACY_TOKEN_KEY) } catch {} resetMediaTickets(); window.dispatchEvent(new Event('yuanshu-auth-change')) }
 export function getToken() { return _token }
-export function setApiBase(b: string) { _apiBase = b.replace(/\/+$/, ''); try { localStorage.setItem(LOCAL_API_BASE_KEY, _apiBase); localStorage.removeItem(LEGACY_API_BASE_KEY) } catch {} }
+export function setApiBase(b: string) { _apiBase = b.replace(/\/+$/, ''); try { localStorage.setItem(LOCAL_API_BASE_KEY, _apiBase); localStorage.removeItem(LEGACY_API_BASE_KEY) } catch {} window.dispatchEvent(new Event('yuanshu-auth-change')) }
 export function getApiBase() { return _apiBase.replace(/\/+$/, '') }
 
 export function apiUrl(path: string): string {
@@ -230,6 +230,7 @@ async function fetchViaDirect(path: string, init: RequestInit): Promise<Response
     try { directBridge()?.directFailed?.() } catch {}
     // A lost acknowledgement does not mean the server failed to start this job.
     if (init.method === 'POST' && path === '/api/runs') throw e
+    if (init.method === 'POST' && path.startsWith('/api/image-batches')) throw e
     if (init.method === 'POST' && path === '/api/runs/supplement') throw e
     if (path.startsWith('/api/runs/') && (originalBase !== getApiBase() ||
         new Headers(init.headers).get('Authorization') !== 'Bearer ' + getToken())) throw e

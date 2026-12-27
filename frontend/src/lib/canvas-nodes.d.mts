@@ -1,4 +1,7 @@
 import type { CanvasNode, CanvasEdge, CanvasView } from '../types'
+export declare function canvasBatchMatches(node:CanvasNode,batch:import('./image-batches').Batch): boolean
+export declare function missingCanvasBatches(nodes:CanvasNode[],workspace:string,recent:import('./image-batches').Batch[]): string[]
+export declare function applyCanvasImage<T extends {nodes: CanvasNode[]; edges: CanvasEdge[]}>(doc:T, batch:import('./image-batches').Batch, key:(node:CanvasNode, doc:T)=>string):T
 
 export declare const CANVAS_LIMITS: {
   render: number

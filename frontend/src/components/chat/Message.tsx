@@ -35,6 +35,7 @@ import SpeechControls from '../voice/SpeechControls'
 import { toolRunningSummary } from '../../lib/tool-summary'
 import { parseCuaSteps } from '../../lib/cua-steps.mjs'
 import { useApp } from '../../store'
+import ImageBatch from '../ImageBatch'
 
 // 2026-10-08 子智能体派单记录折叠块：把「研究员·」行集中显示在执行记录下方
 function DispatchLog({ notes, streaming }: { notes: string[]; streaming: boolean }) {
@@ -300,6 +301,11 @@ function Attachments({ msg }: { msg: ChatMessage }) {
 
 export default function Message({ msg, onEdit, onRetry, onBranch, onNotice }: { msg: ChatMessage & { streaming?: boolean }; onEdit?: (text: string) => void; onRetry?: (msg: ChatMessage) => void; onBranch?: (msg: ChatMessage) => void; onNotice?: (message: string, tone?: 'ok' | 'error') => void } & { [k: string]: any }) {
   const isUser = msg.role === 'user'
+  const { currentSessionId } = useApp()
+  const batchIds = new Set(msg.tools?.flatMap(tool => {
+    const match = tool.name === 'generate_image' && !tool.isError && /\[image-batch:([a-f0-9-]{36})\]/.exec(tool.output || '')
+    return match ? [match[1]] : []
+  }))
   const isSystem = msg.role === 'system'
   const streaming = !!(msg as any).streaming
   const [editing, setEditing] = useState(false)
@@ -468,6 +474,8 @@ export default function Message({ msg, onEdit, onRetry, onBranch, onNotice }: { 
             <div data-tool-details hidden={!showTools} className="mb-2">{showTools && msg.tools.map((t, i) => <ToolCard key={t.id || i} tool={t} />)}</div>
           </>
         ) : null}
+        {currentSessionId && msg.role==='assistant' && Array.from(batchIds,id=>
+          <ImageBatch key={id} id={id} session={currentSessionId}/>)}
         {/* 2026-10-08 派单记录显示在执行记录下方 */}
         {(() => {
           const researchNotes = msg.notes?.filter(n => n.startsWith('研究员·')) ?? []

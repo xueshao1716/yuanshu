@@ -3,7 +3,10 @@ import { Trash2, Wand2, Link2, Loader2, ImageOff } from 'lucide-react'
 import type { CanvasNode } from '../../types'
 import { NODE_KINDS } from '../../lib/canvas-nodes.mjs'
 import PanoramaViewer from '../PanoramaViewer'
-import { withFileToken } from '../../api'
+import { downloadApiFile, getApiBase, getMediaTicket, withFileToken } from '../../api'
+import { withTicketParam } from '../../lib/media-ticket'
+import useSWR from 'swr'
+import ImageBatch from '../ImageBatch'
 
 // ── 画布节点卡片（复刻可乐 AI 画布）──
 // 三种节点：提示词（输出 prompt）/ 配置（输出 provider+modelId+size）/ 图片（吃 prompt+config 出图）。
@@ -21,9 +24,11 @@ export type CardDerived = {
 
 export default function CanvasNodeCard({
   node, selected, degraded, derived, busy, ready, imageModels, videoModels, modelKey, onSelect, onPatch,
-  onHeaderPointerDown, onStartLink, onDelete, onGenerate,
+  onHeaderPointerDown, onStartLink, onDelete, onGenerate, imageBatchId, imageScope,
 }: {
   node: CanvasNode
+  imageBatchId?: string
+  imageScope?: string
   selected: boolean
   degraded: boolean
   derived: CardDerived
@@ -46,6 +51,15 @@ export default function CanvasNodeCard({
     node.status === 'done' ? 'border-pi-success/50' :
     selected ? 'border-pi-accent' : 'border-pi-border-soft'
   const isPano = node.kind === 'image' && node.template === 'panorama'
+  const local = node.kind === 'image' && node.url?.startsWith('/api/ws/file?')
+  const {data:preview,error:previewError,mutate:reload} = useSWR(local && imageScope
+    ? ['canvas-preview',imageScope,node.url] : null, async () => {
+    const base = getApiBase()
+    const ticket = await getMediaTicket('file:')
+    if (!ticket || base !== getApiBase()) throw Error('工作台连接已变化')
+    return withTicketParam(node.url,base,ticket)
+  }, { revalidateOnFocus:false, errorRetryCount:1 })
+  const imageUrl = local && imageScope ? preview : node.url
 
   return (
     <div
@@ -138,11 +152,15 @@ export default function CanvasNodeCard({
             {/* 媒体区 + 悬浮生成按钮（2026-10-19）：按钮不参与排版，永远贴在右下角，
                 不会被内容挤出卡片、也不会跑到屏幕外 */}
             <div className="relative flex-1 min-h-0 flex flex-col">
-              {node.url ? (
+              {local && imageScope && !imageUrl ? (
+                <button disabled={!previewError} onClick={()=>void reload()} className="flex-1 text-xs">
+                  {previewError?'暂时无法查看，点击重试':'正在加载成品'}
+                </button>
+              ) : imageUrl ? (
                 isPano ? (
-                  <PanoramaViewer url={node.url} mode={degraded ? 'backdrop' : 'equirect'} className="flex-1 min-h-0 rounded-pi-sm border border-pi-border-soft" />
+                  <PanoramaViewer url={imageUrl} mode={degraded ? 'backdrop' : 'equirect'} className="flex-1 min-h-0 rounded-pi-sm border border-pi-border-soft" />
                 ) : (
-                  <img src={node.url} alt={node.title} className="flex-1 min-h-0 w-full object-cover rounded-pi-sm border border-pi-border-soft" draggable={false} />
+                  <img src={imageUrl} alt={node.title} className="flex-1 min-h-0 w-full object-cover rounded-pi-sm border border-pi-border-soft" draggable={false} />
                 )
               ) : (
                 <div className="flex-1 min-h-0 rounded-pi-sm border border-dashed border-pi-border-soft flex flex-col items-center justify-center gap-1 text-pi-dim2">
@@ -152,23 +170,35 @@ export default function CanvasNodeCard({
               )}
               {node.url && (
                 <div className="absolute top-2 right-2 z-10 flex items-center gap-1">
-                  <a href={withFileToken(node.url)} target="_blank" rel="noreferrer"
+                  <a href={imageUrl} target="_blank" rel="noreferrer"
                     className="btn-tool !min-h-0 !py-0.5 !px-1.5 !text-[10px] bg-pi-bg/85 backdrop-blur"
-                    onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}
+                    onClick={async e=>{
+                      e.stopPropagation()
+                      if (!local) return
+                      e.preventDefault()
+                      const fresh=await reload()
+                      if (fresh) window.open(fresh,'_blank','noopener,noreferrer')
+                    }} onPointerDown={(e) => e.stopPropagation()}
                     title="在新标签打开原图">打开</a>
-                  <a href={withFileToken(node.url)} download
+                  <a href={imageUrl} download
                     className="btn-tool !min-h-0 !py-0.5 !px-1.5 !text-[10px] bg-pi-bg/85 backdrop-blur"
-                    onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}
+                    onClick={e=>{
+                      e.stopPropagation()
+                      if (!local) return
+                      e.preventDefault()
+                      void downloadApiFile(node.url).catch(err=>onPatch({error:err.message}))
+                    }} onPointerDown={(e) => e.stopPropagation()}
                     title="下载到本地">下载</a>
                 </div>
               )}
-              <button className="btn-primary absolute bottom-2 right-2 z-10 !text-[11px] !px-2.5 !min-h-0 !py-1 shadow-md disabled:opacity-60"
+              {imageBatchId && <ImageBatch key={imageBatchId} id={imageBatchId} compact/>}
+              {!imageBatchId && <button className="btn-primary absolute bottom-2 right-2 z-10 !text-[11px] !px-2.5 !min-h-0 !py-1 shadow-md disabled:opacity-60"
                 disabled={busy || !ready.ok}
                 title={ready.ok ? '生成图片' : ready.reason}
                 onClick={e => { e.stopPropagation(); onGenerate() }}
                 onPointerDown={e => e.stopPropagation()}>
                 {busy ? <><Loader2 className="w-3 h-3 animate-spin inline mr-1" />生成中</> : <><Wand2 className="w-3 h-3 inline mr-1" />生成图片</>}
-              </button>
+              </button>}
             </div>
             {!ready.ok && node.status !== 'running' && <div className="text-[10px] text-pi-dim2 leading-snug">{ready.reason}</div>}
             {node.error && <div className="text-[10px] text-pi-red leading-snug break-all">{node.error}</div>}

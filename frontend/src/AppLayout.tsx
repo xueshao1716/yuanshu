@@ -525,6 +525,8 @@ export default function AppLayout() {
 
         {/* 底部 TabBar：保留内容层次，同时让全面屏底部透出背景 */}
         <nav ref={navRef} onClickCapture={(e) => {
+          // 动态弹窗和任务条通过 Portal 渲染在导航栏外，点击仍会经过 React 捕获。
+          if (!e.currentTarget.contains(e.target as Node)) return
           // 起点在导航栏上方（输入区）的这次点击不能算到导航栏头上
           const top = navRef.current?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY
           if (navDownY.current >= 0 && navDownY.current < top - 1) {
