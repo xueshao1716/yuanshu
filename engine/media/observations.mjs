@@ -27,6 +27,9 @@ function category(status, code) {
   if (status >= 400) return 'invalid_request';
   return Object.hasOwn(descriptions, code) ? code : 'request_failed';
 }
+export function mediaFailureNote(status) {
+  return descriptions[category(status)].replace(/。$/, '') + '（HTTP ' + status + '）。';
+}
 export function createMediaObservations({limit = 80, now = Date.now} = {}) {
   const capacity = Number.isInteger(limit) ? Math.max(1, Math.min(80,limit)) : 80;
   const startedAt = new Date(now()).toISOString();

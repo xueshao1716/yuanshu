@@ -20,14 +20,14 @@ function summary(batch) {
 
 export function createImageBatches({root,file,workspace,enabled=true,models,can,notify,generateImage,saveArtifact,
   stats=imageStats,track,vary=prompt=>prompt}) {
-  async function generate(input,{signal,phase}) {
+  async function generate(input,{signal,phase,beforeDispatch}) {
     const {provider,modelId,size,image}=input
     const prompt=input.source==='chat'?vary(input.prompt):input.prompt
     let job
     try { job=track?.({kind:'image',title:'后台出图 · '+modelId}) } catch {}
     const report=(key,text)=>{try { job?.[key](text) } catch {}}
     try {
-      const url=await generateImage(provider,modelId,prompt,size,image,{signal})
+      const url=await generateImage(provider,modelId,prompt,size,image,{signal,beforeDispatch})
       if(!url) throw Error('empty')
       phase('saving')
       const saved=await saveArtifact({type:'image',url,prompt})
@@ -60,13 +60,15 @@ export function createImageBatches({root,file,workspace,enabled=true,models,can,
     if(!enabled) error(409,'后台出图已关闭，请刷新后使用原通道')
     if(!validId(b.requestId)||typeof b.prompt!=='string'||b.prompt.length>16000||
        (b.position!=null&&!validId(b.position)) || (b.image!=null && typeof b.image!=='string')) error(400,'请检查出图输入')
-    let model,size
+    let model,size,others
     try {
-      model=imageCandidates(models(),b,b.prompt)[0]
+      const candidates=imageCandidates(models(),b,b.prompt)
+      model=candidates[0]
+      others=b.image || source==='retry' ? [] : candidates.slice(1).map(m=>({provider:m.provider,modelId:m.id}))
       size=resolveImageRequest(b,b.prompt).size||'1024x1024'
     } catch { error(400,'请检查绘图模型和画幅设置') }
     return queue.submit(actor,{requestId:b.requestId,source,position:b.position,provider:model.provider,
-      modelId:model.id,prompt:b.prompt,size,count:b.count??1,image:b.image})
+      modelId:model.id,prompt:b.prompt,size,count:b.count??1,image:b.image},others)
   }
   function view(batch) {
     if(!batch) error(404,'出图记录不存在或已过期')

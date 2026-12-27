@@ -62,6 +62,92 @@ async function setup(t,enabled=true,overrides={}) {
 }
 const body={workspace:'home',source:'canvas',position:'node1',prompt:'test',requestId:'abc',size:'1024x1024',image:'data:image/png;base64,AA=='}
 
+test('自动后台绘图跳过目录缺失项，记录实际型号，重放不重发',async t=>{
+  const seen=[]
+  const {run,events}=await setup(t,true,{
+    models:()=>[{provider:'gone',id:'gpt-image-2'},{provider:'live',id:'gpt-image-1'}],
+    generateImage:async provider=>{
+      seen.push(provider)
+      if(provider==='gone') throw Object.assign(Error('private'),{code:'IMAGE_MODEL_MISSING'})
+      return 'saved'
+    }
+  })
+  const request={...body,image:undefined,count:3}
+  const first=await run('POST','host',request)
+  await tick()
+  const replay=await run('POST','host',request)
+  assert.equal(replay.data.id,first.data.id)
+  assert.equal(replay.data.provider,'live')
+  assert.equal(replay.data.modelId,'gpt-image-1')
+  assert.equal(seen.filter(x=>x==='live').length,3)
+  assert.equal(events.length,1)
+  assert.match(events[0].title,/3\/3/)
+})
+test('指定模型和参考图不换通道；拒绝、未知和目录异常给出脱敏原因',async t=>{
+  let fault
+  const seen=[]
+  const {run,events}=await setup(t,true,{
+    models:()=>[{provider:'gone',id:'gpt-image-2'},{provider:'live',id:'gpt-image-1'}],
+    generateImage:async provider=>{
+      seen.push(provider)
+      throw Object.assign(Error('https://private.example?token=secret'),fault)
+    }
+  })
+  for(const [error,state,reason] of [
+    [{code:'IMAGE_MODEL_MISSING'},'failed',/模型不可用.*未发送/],
+    [{code:'IMAGE_CATALOG_UNAVAILABLE',catalogStatus:403},'failed',/目录.*403.*未发送/],
+    [{status:502},'unknown',/上游服务异常.*502.*可能已计费/],
+    [{status:429},'failed',/限流.*429/],
+    [{status:408},'unknown',/超时.*408.*可能已计费/],
+    [{code:'IMAGE_MODEL_MISSING'},'failed',/模型不可用.*未发送/],
+  ]){
+    fault=error
+    const requestId='test-'+events.length
+    const request=events.length===0?{...body,provider:'gone',image:undefined}:events.length===5?body:{...body,image:undefined}
+    const {data}=await run('POST','host',{...request,requestId})
+    await tick()
+    const b=(await run('GET','host',{workspace:'home',id:data.id})).data
+    assert.equal(b.items[0].state,state)
+    assert.match(events.at(-1).body,reason)
+    assert.doesNotMatch(JSON.stringify([events,b]),/private|secret/)
+  }
+  assert.deepEqual(seen,Array(6).fill('gone'))
+})
+test('改选后的手工重试沿用实际型号，不再切换渠道',async t=>{
+  const seen=[]
+  const {run,events}=await setup(t,true,{
+    models:()=>[{provider:'gone',id:'gpt-image-3'},{provider:'live',id:'gpt-image-2'},{provider:'other',id:'gpt-image-1'}],
+    generateImage:async (provider,id,prompt,size,image,opts)=>{
+      seen.push(provider)
+      if(provider==='gone'||seen.length===3) throw Object.assign(Error('missing'),{code:'IMAGE_MODEL_MISSING'})
+      opts.beforeDispatch?.()
+      throw Object.assign(Error('no'),{status:429})
+    }
+  })
+  const {data}=await run('POST','host',{...body,image:undefined})
+  await tick()
+  await run('POST','host',{workspace:'home',retry:data.id,slot:0,requestId:'retry'})
+  await tick()
+  assert.deepEqual(seen,['gone','live','live'])
+  assert.equal(events.length,2)
+})
+test('一个槽位已派发，其他槽位不得另选供应商',async t=>{
+  const seen=[]
+  const {run,events}=await setup(t,true,{
+    models:()=>[{provider:'one',id:'gpt-image-2'},{provider:'two',id:'gpt-image-1'}],
+    generateImage:async (provider,id,prompt,size,image,opts)=>{
+      seen.push(provider)
+      if(seen.length>1) throw Object.assign(Error('missing'),{code:'IMAGE_MODEL_MISSING'})
+      opts.beforeDispatch?.()
+      return 'saved'
+    }
+  })
+  await run('POST','host',{...body,image:undefined,count:2})
+  await tick()
+  assert.deepEqual(seen,['one','one'])
+  assert.match(events[0].title,/1\/2/)
+})
+
 test('查看、提交、停止分权，校验工作台；保存后只返回本地引用和实测核验',async t=>{
   const {run,calls,events}=await setup(t)
   assert.equal((await run('GET',null)).status,403)
