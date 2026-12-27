@@ -1,6 +1,7 @@
 // 在线更新检查：只有远端确实有本地没有的提交才提示「有更新」；本地领先（待推送）不能误报。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { checkUpdate, relateCommits } from '../../engine/system-panel.mjs';
 
 const LOCAL = 'aaaaaaa1111111111111111111111111111111111';
@@ -55,10 +56,14 @@ test('本地提交号不可读 → checkable=false，不判为最新', async () 
   assert.equal(r.upToDate, false);
 });
 
-test('真仓库：HEAD 相对自己的父提交是领先 1', () => {
+test('真仓库：HEAD 领先第一父提交的数量包含合入的分支历史', () => {
+  // 普通提交只增加一条；合并提交还会引入第一父提交不可达的历史。
+  const commits = execFileSync('git', ['log', '--format=%H', 'HEAD~1..HEAD'], { encoding: 'utf8' });
+  const expected = commits.split(/\r?\n/).filter(Boolean).length;
+  assert.ok(expected >= 1);
   const r = relateCommits(process.cwd(), 'HEAD~1');
   assert.equal(r.relation, 'ahead');
-  assert.equal(r.ahead, 1);
+  assert.equal(r.ahead, expected);
 });
 test('安装版：远端提交比本机构建旧 → 不提示更新（防止把降级当新版）', async () => {
   const fs = await import('node:fs');
