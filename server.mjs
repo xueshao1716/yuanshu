@@ -1135,7 +1135,7 @@ const RUNS_DIR = path.join(AGENT_DIR, "yuanshu-runs");
 const restartGuard = createRestartGuard(RUNS_DIR);
 const RUN_INSTANCE_ID = `${process.pid}-${Date.now().toString(36)}`;
 // 动作审计闸门（对应 OpenBot「没有记录就不许行动」）：每次工具调用先落一行，写不进去就拒绝执行。
-const auditGate = createAuditGate({ wsRoot: WS_ROOT });
+const auditGate = createAuditGate({ wsRoot: WS_ROOT, cwd: () => CONFIG.cwd });
 const runStore = createRunStore({ rootDir: RUNS_DIR });
 // 她自己发起的轮次（定时任务/后台子代理/值班唤醒）复用 run-store（kind:'internal'，默认不进用户列表）。
 const internalRounds = createInternalRounds({ runStore, auditGate, ownerId: RUN_INSTANCE_ID });
@@ -2381,9 +2381,9 @@ const DELIVERY_LEDGER = path.join(WS_ROOT, "记忆", "运行时", "交付门.jso
 const readDeliveryLedger = () => { try { const j = JSON.parse(fs.readFileSync(DELIVERY_LEDGER, "utf8")); return Array.isArray(j?.items) ? j.items : [] } catch { return [] } };
 const writeDeliveryLedger = (items) => { try { fs.mkdirSync(path.dirname(DELIVERY_LEDGER), { recursive: true }); fs.writeFileSync(DELIVERY_LEDGER, JSON.stringify({ items: items.slice(-100) }, null, 2), "utf8") } catch {} };
 const checkDelivery = ({ runId = "", rows = null, changedFiles = [], verified = [], blockers = [] } = {}) => {
-  const auditRows = rows || auditGate.tail(400);
+  const auditRows = rows || auditGate.tail(runId ? 4000 : 400);
   // 脑区 verification 权重决定严格度：高=声明已验证不算数，低=声明即算数
-  const result = judgeRun({ rows: auditRows, runId, changedFiles, verified, blockers, strictness: deliveryStrictness(brainWeights()) });
+  const result = judgeRun({ rows: auditRows, runId, changedFiles, verified, blockers, cwd: CONFIG.cwd, strictness: deliveryStrictness(brainWeights()) });
   const item = { at: Date.now(), runId, verdict: result.verdict, uncovered: result.uncovered.slice(0, 20), reasons: result.reasons, conditions: result.conditions, summary: describeVerdict(result) };
   if (runId) { const items = readDeliveryLedger().filter((x) => x.runId !== runId); items.push(item); writeDeliveryLedger(items) }
   // 2026-11-08：RED 日志不再只截 220 字（那会把"哪条命令失败"切掉）。结构化的前 3 条命令
