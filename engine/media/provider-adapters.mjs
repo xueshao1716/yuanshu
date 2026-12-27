@@ -23,7 +23,7 @@ export function imageProviderSize(provider, modelId, size = '1024x1024') {
 }
 
 export async function generateProviderImage({ provider, modelId, prompt, size, image, seed, negative,
-  baseUrl, key, accountId, signal, onRequest }) {
+  baseUrl, key, accountId, signal, onRequest, beforeDispatch }) {
   const special = ['minimax', 'modelscope', 'cloudflare-ai', 'openrouter'].includes(provider)
     || (provider === 'aliyun-bailian' && /^wan\d/.test(modelId));
   if (!special) return null;
@@ -36,6 +36,7 @@ export async function generateProviderImage({ provider, modelId, prompt, size, i
   let attempt = 0;
   const post = async (url, body, extra = {}) => {
     signal?.throwIfAborted();
+    beforeDispatch?.();
     try {
       const observed = onRequest?.({ source: 'host_http_dispatch', model: modelId, size,
         endpointPath: new URL(url).pathname.replace(/\/accounts\/[^/]+/, '/accounts/[configured]'), attempt: ++attempt });
@@ -108,6 +109,7 @@ export async function generateProviderImage({ provider, modelId, prompt, size, i
     const body = multipart ? Object.entries(fields).map(([name,value]) =>
       `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`).join('') + `--${boundary}--\r\n`
       : JSON.stringify({ prompt, width, height, steps: 4, ...params });
+    beforeDispatch?.();
     const r = await observeMediaRequest(observation, () => httpBufferFetch(url, { method: 'POST', headers: { ...headers,
       ...(multipart ? { 'Content-Type': `multipart/form-data; boundary=${boundary}` } : {}) }, body, timeout: 180000, signal }));
     if (r.status >= 300) throw Object.assign(new Error(`cloudflare 绘图失败 ${r.status}`), { status: r.status });

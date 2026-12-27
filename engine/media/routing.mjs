@@ -71,7 +71,7 @@ export async function runImageCandidates(candidates, generate) {
     } catch (e) {
       attempts.push({ model, outcome: 'failed', ...(e.status ? { status: e.status } : {}) });
       // Do not retry policy/parameter errors, ambiguous timeouts or malformed successful responses.
-      if ((e.status !== 429 && !preConnectFailure(e)) || attempts.length === candidates.length) {
+      if ((e.code !== 'IMAGE_MODEL_MISSING' && e.status !== 429 && !preConnectFailure(e)) || attempts.length === candidates.length) {
         return { error: String(e.message || e), model, attempts };
       }
     }

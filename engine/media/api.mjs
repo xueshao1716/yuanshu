@@ -12,6 +12,7 @@ import { currentColorCard } from "../color-prefs.mjs";
 import { resolveImageRequest } from './request.mjs';
 import { verifyImageDimensions, imageVerificationNotice } from './dimensions.mjs';
 import { imageCandidates, runImageCandidates } from './routing.mjs';
+import { checkImageCatalog } from './image-catalog.mjs';
 import { generateProviderImage, imageProviderSize } from './provider-adapters.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { observeMediaRequest, recordMediaFailure, readMediaJson } from './observations.mjs';
@@ -478,12 +479,18 @@ export async function generateImage(provider, modelId, prompt, size, image, opts
   const seed = Number.isFinite(opts?.seed) ? Number(opts.seed) : null;
   const negative = String(opts?.negative || '').trim();
   size = imageProviderSize(provider, modelId, size);
-  const baseUrl = resolved.baseUrl || (_readJsonFile(_modelsPath)[provider]?.models || []).find(m => m.id === modelId)?.baseUrl;
+  const model = _readJsonFile?.(_modelsPath)?.[provider]?.models?.find(m => m.id === modelId);
+  const baseUrl = resolved.baseUrl || model?.baseUrl;
   const key = resolved.key;
   const special = await generateProviderImage({ provider, modelId, prompt, size, image: refImage, seed, negative, baseUrl, key,
+    beforeDispatch: typeof opts.beforeDispatch === 'function' ? opts.beforeDispatch : undefined,
     signal: opts.signal, onRequest: opts.onRequest,
     accountId: provider === 'cloudflare-ai' ? _readJsonFile(_authPath)?.['cloudflare-ai']?.account_id || process.env.CLOUDFLARE_ACCOUNT_ID : undefined });
   if (special) return special;
+  await checkImageCatalog({provider,modelId,model,baseUrl,key});
+  opts.signal?.throwIfAborted();
+  const gate = mediaPauseGate();
+  if (gate) throw Object.assign(new Error(mediaPausedNote(gate)), { paused:true, code:'DEGRADATION_PAUSED' });
   const base = (baseUrl || "").replace(/\/+$/, "");
   const baseNoV1 = base.endsWith("/v1") ? base.slice(0, -3) : base;
   const body = JSON.stringify({ model: modelId, prompt, n: 1, size: size || '1024x1024',
@@ -510,6 +517,7 @@ export async function generateImage(provider, modelId, prompt, size, image, opts
   const attempts = [];
   for (const endpoint of [`${baseNoV1}/v1/images/generations`, `${baseNoV1}/images/generations`, `${baseNoV1}/v3/images/generations`]) {
     opts.signal?.throwIfAborted();
+    if (typeof opts.beforeDispatch === 'function') opts.beforeDispatch();
     // Per-call allowlist: never expose credentials, host/query, prompt or reference images.
     // This proves host dispatch intent, not receipt by an independent upstream.
     try {
