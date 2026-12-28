@@ -60,9 +60,10 @@ if (typeof document !== 'undefined') {
   const error = document.querySelector('#error');
   const desktop = window.__YUANSHU_DESKTOP__ === true;
   if (!desktop) {
-    document.body.classList.add('phone')
-    document.querySelector('#launch').hidden = false
-    window.YuanshuBridge?.requestInsets?.()
+    document.body.classList.add('phone');
+    document.querySelector('#launch').hidden = false;
+    window.YuanshuBridge?.setDarkStatusIcons?.(false);
+    window.YuanshuBridge?.requestInsets?.();
   }
   const localButton = document.querySelector('#local');
   localButton.hidden = !desktop;

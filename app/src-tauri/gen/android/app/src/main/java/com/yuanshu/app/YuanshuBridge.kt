@@ -24,6 +24,18 @@ import androidx.core.content.ContextCompat
  *   window.YuanshuBridge?.canAuthenticate()  // 同步返回 true/false，判断要不要走生物识别这条路
  */
 class YuanshuBridge(private val activity: MainActivity, private val webView: WebView) {
+    @JavascriptInterface
+    fun requestInsets() {
+        webView.post { activity.replayInsets(webView) }
+    }
+
+    @JavascriptInterface
+    fun setDarkStatusIcons(dark: Boolean) {
+        webView.post {
+            androidx.core.view.WindowCompat.getInsetsController(activity.window, webView)
+                .isAppearanceLightStatusBars = dark
+        }
+    }
 
     companion object {
         const val PREFS = "yuanshu_widget"

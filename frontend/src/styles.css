@@ -28,23 +28,28 @@ html[data-zoom] .min-h-\[100dvh\] { min-height: calc(100dvh / var(--pi-ui-zoom, 
   height: 100vh;
   height: 100dvh;
   height: var(--pi-viewport-height);
-  padding-left: env(safe-area-inset-left, 0px);
-  padding-right: env(safe-area-inset-right, 0px);
+  padding-inline: var(--pi-safe-left) var(--pi-safe-right);
 }
-.mobile-safe-top {
-  /* 顶部安全距离（2026-09-18，真机截图后重做）：
-     ① 网页/浏览器里 env(safe-area-inset-top) 是准的（Safari/Chrome 会报刘海高度），用它；
-     ② 但**原生壳**（Tauri Android / Capacitor / 全屏 PWA）边到边绘制时，安卓 WebView
-        只报"屏幕挖孔"，不报状态栏 → env() 退化成 0 → 标题"小语"直接压在时钟上。
-        这种壳由 html[data-app-shell] 标出来，兜底一个状态栏高度（28px，安卓 24~28dp 量级），
-        刘海机型仍取 env() 里更大的那个。 */
-  padding-top: var(--pi-safe-top, env(safe-area-inset-top, 0px));
+:root {
+  --pi-safe-top: env(safe-area-inset-top, 0px);
+  --pi-safe-left: max(var(--pi-native-left, 0px), env(safe-area-inset-left, 0px));
+  --pi-safe-right: max(var(--pi-native-right, 0px), env(safe-area-inset-right, 0px));
 }
-html[data-app-shell="1"] .mobile-safe-top {
-  /* 壳里安卓 WebView 只报挖孔不报状态栏（09-18 真机结论）：
-     透明状态栏后非刘海机 env()=0，标题会顶进时钟 → 克制兖底 24px，刘海机仍取 env() */
-  --pi-safe-top: max(env(safe-area-inset-top, 0px), 24px);
+html[data-app-shell="1"] {
+  --pi-safe-top: max(var(--pi-native-top, 24px), env(safe-area-inset-top, 0px));
 }
+.mobile-safe-top { padding-top: var(--pi-safe-top) }
+:root[data-scene] .mobile-home-root:has(.ys-mast[data-cover]) { padding-top: 0 }
+:root[data-scene] .mobile-home-root .ys-mast[data-cover] {
+  padding-top: var(--pi-safe-top);
+  height: calc(var(--mast-height) + var(--pi-safe-top));
+  margin-bottom: calc(-1 * (var(--mast-height) + var(--pi-safe-top)));
+}
+.mobile-app-root .ys-mast button { min-height: 44px; min-width: 44px }
+@media (max-height: 510px) {
+  :root[data-scene] .mobile-home-root .ys-cover { padding-top: calc(74px + var(--pi-safe-top)) }
+}
+:root[data-scene].keyboard-open .mobile-home-root .ys-cover { padding-top: calc(70px + var(--pi-safe-top)) }
 
 /* ── 文字密集场景：稳定阅读列，不用卡片墙承载长内容 ── */
 .chat-scroll-region {

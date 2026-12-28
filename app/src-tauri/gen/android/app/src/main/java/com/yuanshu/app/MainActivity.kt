@@ -19,6 +19,13 @@ class MainActivity : TauriActivity() {
     @JvmStatic fun isMainTask(intent: Intent?) = intent?.component?.className == MainActivity::class.java.name
   }
   private var page: WebView? = null
+  private var latestInsets: String? = null
+
+  fun replayInsets(webView: WebView) {
+    val script = latestInsets
+    if (script != null) webView.evaluateJavascript(script, null)
+    ViewCompat.requestApplyInsets(webView)
+  }
   private val pendingDynamic = java.util.concurrent.atomic.AtomicReference<String?>()
   fun peekDynamic(): String = pendingDynamic.get().orEmpty()
   fun ackDynamic(value: String) {
@@ -67,13 +74,23 @@ class MainActivity : TauriActivity() {
       val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
       val density = view.resources.displayMetrics.density.coerceAtLeast(1f)
       val cssIme = (imeBottom / density).toInt()
+      val bars = insets.getInsets(WindowInsetsCompat.Type.statusBars() or
+        WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.navigationBars())
+      fun css(px: Int) = kotlin.math.ceil(px / density).toInt()
       val script = """
         (function() {
+          if (!document.documentElement) return;
+          const style = document.documentElement.style;
+          style.setProperty('--pi-native-top', '${css(bars.top)}px');
+          style.setProperty('--pi-native-bottom', '${css(bars.bottom)}px');
+          style.setProperty('--pi-native-left', '${css(bars.left)}px');
+          style.setProperty('--pi-native-right', '${css(bars.right)}px');
           window.dispatchEvent(new CustomEvent('yuanshu-ime', {
             detail: { height: $cssIme, visible: ${imeBottom > 0} }
           }));
         })();
       """.trimIndent()
+      latestInsets = script
       view.post { (view as? WebView)?.evaluateJavascript(script, null) }
       insets
     }

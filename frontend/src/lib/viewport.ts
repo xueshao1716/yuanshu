@@ -90,10 +90,24 @@ function installViewportController() {
   window.addEventListener('resize', update)
   window.addEventListener('orientationchange', update)
   window.addEventListener('yuanshu-ime', onNativeIme)
+  const bridge = (window as Window & { YuanshuBridge?: {
+    requestInsets?: () => void; setDarkStatusIcons?: (dark: boolean) => void
+  } }).YuanshuBridge
+  const refreshInsets = () => bridge?.requestInsets?.()
+  const root = document.documentElement
+  const syncStatusIcons = () => bridge?.setDarkStatusIcons?.(
+    !root.hasAttribute('data-scene') && getComputedStyle(root).colorScheme !== 'dark')
+  const themes = bridge?.setDarkStatusIcons ? new MutationObserver(syncStatusIcons) : null
+  themes?.observe(root, { attributes: true, attributeFilter: ['data-theme', 'data-scene'] })
+  refreshInsets()
+  syncStatusIcons()
+  window.addEventListener('pageshow', refreshInsets)
   document.addEventListener('focusin', update)
   document.addEventListener('focusout', update)
 
   return () => {
+    themes?.disconnect()
+    window.removeEventListener('pageshow', refreshInsets)
     viewport?.removeEventListener('resize', update)
     viewport?.removeEventListener('scroll', update)
     window.removeEventListener('resize', update)

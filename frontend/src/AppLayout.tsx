@@ -237,7 +237,7 @@ export default function AppLayout() {
   useEffect(() => {
     try {
       const w = window as any
-      const inShell = !!w.__TAURI__ || !!w.__TAURI_INTERNALS__ || !!w.Capacitor
+      const inShell = !!w.__TAURI__ || !!w.__TAURI_INTERNALS__ || !!w.Capacitor || !!w.YuanshuBridge
         || /Capacitor|Tauri/i.test(navigator.userAgent)
         || window.matchMedia('(display-mode: standalone)').matches
         || window.matchMedia('(display-mode: fullscreen)').matches
@@ -475,7 +475,7 @@ export default function AppLayout() {
   if (isMobile) {
     return (
       <ShellFrame mobile>
-      <div data-voice-view={voiceViewOpen || undefined} className={`mobile-app-root mobile-safe-top flex flex-col text-pi-text relative ${route === 'chat' ? 'mobile-chat-root' : ''}`}>
+      <div data-voice-view={voiceViewOpen || undefined} className={`mobile-app-root mobile-safe-top flex flex-col text-pi-text relative ${route === 'chat' ? 'mobile-chat-root' : route === 'home' ? 'mobile-home-root' : ''}`}>
         <div id="pi-wallpaper" className="fixed inset-0 z-0 pointer-events-none" />
         <PendingCallout />
         {header}
