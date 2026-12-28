@@ -7,7 +7,7 @@ const center = read('frontend/src/components/DynamicCenter.tsx')
 const android = 'app/src-tauri/gen/android/app/src/main/java/com/yuanshu/app/'
 test('手机自动进入不固定等待；仍能超时返回改地址',()=>{
   const connect = read('app/startup/connect.mjs')
-  assert.ok(!connect.includes('setTimeout(enter, 1250)'))
+  assert.match(connect, /if \(!desktop\) window\.addEventListener\('load',[\s\S]*?setTimeout\(enter, 0\)/)
   assert.ok(connect.includes("paused('连接超时')"))
   assert.ok(connect.includes('window.location.assign'))
   assert.ok(layout.includes('MobileLaunch'))

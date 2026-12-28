@@ -126,7 +126,10 @@ if (typeof document !== 'undefined') {
   else if (!url && desktop) paused('重新连接本机工作台');
   else if (!url) edit();
   else if (shouldReconnect(url, navigation, navigator.onLine)) {
-    if (!desktop) enter();
+    // 导航发生在 load 之前会替换历史记录，导致返回时无法换址。
+    if (!desktop) window.addEventListener('load', () => {
+      timer = setTimeout(enter, 0);
+    }, { once: true });
     else {
       paused('正在连接工作台…');
       retry.hidden = true;
