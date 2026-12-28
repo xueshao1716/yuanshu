@@ -32,6 +32,18 @@ function fixture(t, opts = {}) {
   return { wsRoot, rootDir, store, log, run, event, service, submit };
 }
 
+test('验收接口分批读盘，保留原列表与证据判定', async t => {
+  const f = fixture(t);
+  f.submit();
+  const {createTaskEvidenceApi} = await import('../../engine/task-evidence-api.mjs');
+  const api = createTaskEvidenceApi({service:f.service, json:(_,code,body) => body});
+  let yielded = false;
+  setImmediate(() => { yielded = true; });
+  const result = await api.list({});
+  assert.ok(yielded);
+  assert.deepEqual(result, f.service.list());
+});
+
 test('objective failure prevents positive learning even after human acceptance', t => {
   const f = fixture(t);
   fs.mkdirSync(path.join(f.wsRoot, '生成物'));

@@ -5,6 +5,7 @@
 //   workspaceCwd = CONFIG.cwd（用于列表 group 判定：workspace vs terminal）
 import fs from "node:fs";
 import path from "node:path";
+import { Worker } from "node:worker_threads";
 import { extractText, extractImages, extractFiles } from "./utils.mjs";
 import { classifySessionGroup } from "./groups.mjs";
 
@@ -55,6 +56,7 @@ export function compareSessionTimes(a = {}, b = {}) {
 }
 
 export function initSessionFiles({ sessionsDir = "", workspaceCwd = "" } = {}) {
+  invalidateSessionCache();
   _sessionsDir = sessionsDir;
   _workspaceCwd = workspaceCwd;
 }
@@ -163,7 +165,7 @@ export function parseSessionFileCached(file) {
     // 2026-10-22：512 → 4096。会话 1100+、总 485MB，小缓存导致每次全量扫都要重解析大半。
     if (fileCache.size > 4096) {
       let oldest = null;
-      for (const [k, v] of fileCache) if (!oldest || v.mtimeMs < oldest.v.mtimeMs) oldest = { k, ...v };
+      for (const [k, v] of fileCache) if (!oldest || v.mtimeMs < oldest.mtimeMs) oldest = { k, ...v };
       if (oldest) fileCache.delete(oldest.k);
     }
     return info;
@@ -173,13 +175,9 @@ export function parseSessionFileCached(file) {
   }
 }
 
-function listSessions() {
-  const files = scanSessionFiles();
-  return files.map(parseSessionFileCached)
+function formatSessions(rows) {
+  return rows
     .filter(s => s.id)
-    .map(s => {
-      try { return { ...s, fileMtimeMs: fs.statSync(s.file).mtimeMs }; } catch { return s; }
-    })
     .sort(compareSessionTimes)
     .map(s => ({
       id: s.id,
@@ -202,10 +200,56 @@ function listSessions() {
 // ── 会话列表缓存（避免每次请求全量扫描+解析所有 JSONL，会话多时性能瓶颈）──
 let sessionListCache = null;
 export function getSessionList() {
-  if (!sessionListCache) sessionListCache = listSessions();
+  if (!sessionListCache) sessionListCache = formatSessions(scanSessionFiles().map(file => ({
+    ...parseSessionFileCached(file), fileMtimeMs: fileCache.get(file)?.mtimeMs,
+  })));
   return sessionListCache;
 }
-export function invalidateSessionCache() { sessionListCache = null; }
+
+// Cold JSONL parsing (including multi-MB lines) must not run on the HTTP thread.
+// Transfer only summaries; unchanged files stay in the shared mtime cache.
+let scanning = null;
+function parseColdFiles(files) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL("./list-worker.mjs", import.meta.url), { workerData: files });
+    worker.once("message", resolve);
+    worker.once("error", reject);
+    worker.once("exit", code => reject(new Error("session_list_worker_exit:" + code)));
+  });
+}
+async function scanAsync() {
+  const files = scanSessionFiles();
+  const rows = new Map(), missing = [];
+  for (let i = 0; i < files.length; i += 32) {
+    await new Promise(resolve => setImmediate(resolve));
+    for (const file of files.slice(i, i + 32)) {
+      let st;
+      try { st = fs.statSync(file); } catch { continue; }
+      const hit = fileCache.get(file);
+      if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) {
+        rows.set(file, { ...hit.info, fileMtimeMs: st.mtimeMs });
+      } else missing.push({ file, mtimeMs: st.mtimeMs, size: st.size });
+    }
+  }
+  const parsed = missing.length ? await parseColdFiles(missing) : [];
+  for (const {info, mtimeMs} of parsed) rows.set(info.file, { ...info, fileMtimeMs: mtimeMs });
+  return { parsed, sessions: formatSessions([...rows.values()]) };
+}
+export function getSessionListAsync() {
+  if (sessionListCache) return Promise.resolve(sessionListCache);
+  if (scanning) return scanning;
+  const pending = scanAsync().then(({parsed, sessions}) => {
+    if (scanning === pending && !sessionListCache) {
+      for (const row of parsed) fileCache.set(row.info.file, row);
+      while (fileCache.size > 4096) fileCache.delete(fileCache.keys().next().value);
+      sessionListCache = sessions;
+    }
+    return sessions;
+  }).finally(() => { if (scanning === pending) scanning = null; });
+  scanning = pending;
+  return pending;
+}
+export function invalidateSessionCache() { sessionListCache = null; scanning = null; }
 
 // 按 id 查会话：缓存里没有就强制重扫一次再查。
 // 为什么必须自愈（2026-09-18 真机 bug）：新建会话的 JSONL 是**懒落盘**的（SDK 在出现 assistant
@@ -224,7 +268,7 @@ export function findSession(id) {
       if (!path.basename(file).includes(id)) continue;
       const info = parseSessionFileCached(file);
       if (info?.id === id) {
-        sessionListCache = null; // 列表需要下次重建（此时解析都命中缓存，代价很小）
+        invalidateSessionCache(); // 列表需要下次重建（此时解析都命中缓存，代价很小）
         return getSessionList().find(s => s.id === id) || null;
       }
     }

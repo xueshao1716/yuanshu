@@ -155,6 +155,28 @@ test('repairSessionFile 留备份且只改坏文件', () => {
   }
 });
 
+test('启动批量扫描让出主线程，修复时保留扫描期间追加的消息', async t => {
+  const repair = await import('../../engine/session/repair.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yuanshu-scan-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'a.jsonl');
+  const bad = JSON.stringify({ type: 'message', message: { role: 'user', content: [{ type: 'file', name: 'a.txt' }] } }) + '\n';
+  const tail = '{"type":"message","message":{"role":"user","content":"刚追加"}}\n';
+  fs.writeFileSync(file, bad);
+  fs.writeFileSync(path.join(dir, 'b.jsonl'), tail);
+  let yielded = false;
+  const tick = setImmediate(() => { fs.appendFileSync(file, tail); yielded = true; });
+  t.after(() => clearImmediate(tick));
+  const result = await repair.repairSessionDirAsync(dir);
+  assert.ok(yielded, '启动扫描不能同步占住主线程');
+  assert.equal(result.scanned, 2);
+  assert.equal(result.repaired, 1);
+  assert.equal(result.lines, 1);
+  assert.equal(fs.readFileSync(result.files[0].backup, 'utf8'), bad + tail);
+  assert.equal(fs.readFileSync(file, 'utf8'), repairSessionText(bad).text + tail);
+  assert.equal((await repair.repairSessionDirAsync(dir)).repaired, 0);
+});
+
 test('源码闸门：不许再往 user 消息里塞非 text 块（必须过 sdkSafeUserBlocks）', () => {
   const files = ['server.mjs', ...fs.readdirSync(path.join(ROOT, 'engine')).filter(f => f.endsWith('.mjs')).map(f => path.join('engine', f))];
   const offenders = [];

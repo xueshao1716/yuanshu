@@ -33,6 +33,32 @@ function captureJson() {
   };
 }
 
+test("冷启动会话列表让出主线程、共享扫描且失效后不回填旧结果", async t => {
+  const api = await import("../../engine/session/files.mjs");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "yuanshu-list-"));
+  t.after(() => { invalidateSessionCache(); fs.rmSync(root, { recursive: true, force: true }); });
+  const dir = path.join(root, "sessions");
+  fs.mkdirSync(dir);
+  initSessionFiles({ sessionsDir: dir, workspaceCwd: dir });
+  invalidateSessionCache();
+  sessionFile(dir, "one", 100, [200]);
+  let yielded = false;
+  setImmediate(() => { yielded = true; });
+  const first = (api.getSessionListAsync || getSessionList)();
+  const second = (api.getSessionListAsync || getSessionList)();
+  const result = await first;
+  assert.ok(yielded);
+  assert.equal(result, await second);
+  assert.equal(result, getSessionList());
+  assert.equal(result[0].messageCount, 1);
+  invalidateSessionCache();
+  const pending = api.getSessionListAsync();
+  sessionFile(dir, "two", 300);
+  invalidateSessionCache();
+  await pending;
+  assert.deepEqual((await api.getSessionListAsync()).map(r => r.id), ["two", "one"]);
+});
+
 test("会话列表使用可比较的时间排序，不能按 ISO 字符串字典序误排", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-session-order-"));
   try {

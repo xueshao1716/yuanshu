@@ -12,6 +12,7 @@
 // 只动 user / assistant 两类消息；toolResult 里的图是 SDK 支持的形态，不碰。
 import fs from "node:fs";
 import path from "node:path";
+import { Worker } from "node:worker_threads";
 import { sdkSafeUserBlocks, sdkSafeAssistantBlocks } from "../yuanshu-session.mjs";
 
 const INTERESTING = /"type":"(file|image|video|audio)"/;
@@ -88,17 +89,29 @@ export function repairSessionFile(file, { backup = true } = {}) {
   return res;
 }
 
-// 批量修复一个会话目录（只读一遍就判断：没有可疑块的文件直接跳过）
-export function repairSessionDir(dir, { backup = true, maxFiles = 2000, onFile = null } = {}) {
-  const summary = { dir: String(dir || ""), scanned: 0, repaired: 0, lines: 0, files: [] };
+// 这里只读。跨线程只传需要重检的文件名，不传历史消息或待写入的旧快照。
+export function scanForRepairs(dir, maxFiles = 2000) {
+  const scan = { dir: String(dir || ""), scanned: 0, candidates: [] };
   let names = [];
-  try { names = fs.readdirSync(summary.dir).filter(n => n.endsWith(".jsonl")); } catch { return summary; }
+  try { names = fs.readdirSync(scan.dir, { withFileTypes: true })
+    .filter(e => e.isFile() && e.name.endsWith(".jsonl")).map(e => e.name); } catch { return scan; }
   for (const n of names.slice(0, maxFiles)) {
-    const file = path.join(summary.dir, n);
+    const file = path.join(scan.dir, n);
     let src = "";
     try { src = fs.readFileSync(file, "utf8"); } catch { continue; }
-    summary.scanned++;
+    scan.scanned++;
     if (!INTERESTING.test(src) || !src.includes('"type":"message"')) continue;
+    if (src.split("\n").some(line => repairSessionLine(line).changed)) scan.candidates.push(n);
+  }
+  return scan;
+}
+
+function applyRepairs({ dir, scanned, candidates }, { backup = true, onFile = null }) {
+  const summary = { dir, scanned, repaired: 0, lines: 0, files: [] };
+  for (const n of candidates) {
+    const file = path.join(dir, n);
+    // 与同进程的追加写串行；发现候选后必须重读当前文件。
+    try { if (!fs.lstatSync(file).isFile()) continue; } catch { continue; }
     const r = repairSessionFile(file, { backup });
     if (r.error) { summary.files.push({ file: n, error: r.error }); continue; }
     if (r.changed) {
@@ -109,4 +122,20 @@ export function repairSessionDir(dir, { backup = true, maxFiles = 2000, onFile =
     }
   }
   return summary;
+}
+
+export function repairSessionDir(dir, options = {}) {
+  return applyRepairs(scanForRepairs(dir, options.maxFiles), options);
+}
+
+export async function repairSessionDirAsync(dir, options = {}) {
+  const scan = await new Promise((resolve, reject) => {
+    const worker = new Worker(new URL("./repair-worker.mjs", import.meta.url), {
+      workerData: { dir, maxFiles: options.maxFiles },
+    });
+    worker.once("message", resolve);
+    worker.once("error", reject);
+    worker.once("exit", code => reject(new Error("session_repair_worker_exit:" + code)));
+  });
+  return applyRepairs(scan, options);
 }

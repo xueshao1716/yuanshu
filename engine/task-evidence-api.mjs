@@ -1,6 +1,6 @@
 export function createTaskEvidenceApi({ service, json, onReview }) {
   return {
-    list: res => json(res, 200, service.list()),
+    list: async res => json(res, 200, await service.listAsync()),
     get: (res, id) => json(res, 200, service.get(id)),
     async review(res, id, body) {
       const result = service.review(id, body);

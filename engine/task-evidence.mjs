@@ -62,14 +62,19 @@ export function createTaskEvidence({ wsRoot, rootDir, now = () => new Date().toI
     }
     return result;
   }
-  function list() {
-    const runs = fs.readdirSync(reviewStoragePath(rootDir, 'runs')).filter(n => /^[a-zA-Z0-9_-]+\.json$/.test(n))
-      .map(n => { try { return readEvidenceRun(rootDir, n.slice(0, -5)); } catch { return null; } }).filter(Boolean)
-      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  function* listSteps() {
+    const runs = [];
+    for (const name of fs.readdirSync(reviewStoragePath(rootDir, 'runs'))) {
+      if (!/^[a-zA-Z0-9_-]+\.json$/.test(name)) continue;
+      try { runs.push(readEvidenceRun(rootDir, name.slice(0, -5))); } catch { /* unreadable */ }
+      yield;
+    }
+    runs.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
     const reviewed = new Map();
     const summary = { pass: 0, fail: 0, revoke: 0, stale: 0, invalid: 0, eligible: 0,
       coverage: { text: 0, image: 0, document: 0, code: 0, media: 0, other: 0 } };
     for (const id of reviewIds().slice(0, MAX_REVIEWS)) {
+      yield;
       try {
         const row = get(id); reviewed.set(id, row);
         if (row.acceptance in summary) summary[row.acceptance]++;
@@ -89,14 +94,34 @@ export function createTaskEvidence({ wsRoot, rootDir, now = () => new Date().toI
     const limit = 200;
     const recent = new Set(runs.slice(0, limit).map(run => run.id));
     const retained = new Set(reviewIds().slice(0, MAX_REVIEWS));
-    const items = runs.filter(run => recent.has(run.id) || retained.has(run.id)).map(run => {
+    const items = [];
+    for (const run of runs) {
+      if (!recent.has(run.id) && !retained.has(run.id)) continue;
       try {
         const r = readReview(run.id);
-        return { runId: run.id, input: String(run.request?.message || run.input?.messagePreview || '').slice(0, 160), at: run.createdAt,
-          status: run.status, acceptance: r ? (reviewed.get(run.id) || get(run.id)).acceptance : 'pending', lane: run.request?.workflow === 'team-video' ? 'team' : 'task' };
-      } catch { return { runId: run.id, input: '记录无法读取', at: run.createdAt, status: run.status, acceptance: 'invalid', lane: 'task' }; }
-    });
+        items.push({ runId: run.id, input: String(run.request?.message || run.input?.messagePreview || '').slice(0, 160), at: run.createdAt,
+          status: run.status, acceptance: r ? (reviewed.get(run.id) || get(run.id)).acceptance : 'pending', lane: run.request?.workflow === 'team-video' ? 'team' : 'task' });
+      } catch { items.push({ runId: run.id, input: '记录无法读取', at: run.createdAt, status: run.status, acceptance: 'invalid', lane: 'task' }); }
+      yield;
+    }
     return { items, total: runs.length, limit, retainedReviews: reviewIds().length, reviewLimit: MAX_REVIEWS, summary };
   }
-  return { get, review, episodes, list, reviewedIds: reviewIds };
+  function list() {
+    const steps = listSteps();
+    let step;
+    do { step = steps.next(); } while (!step.done);
+    return step.value;
+  }
+  async function listAsync() {
+    const steps = listSteps();
+    for (;;) {
+      await new Promise(resolve => setImmediate(resolve));
+      const until = performance.now() + 8;
+      do {
+        const step = steps.next();
+        if (step.done) return step.value;
+      } while (performance.now() < until);
+    }
+  }
+  return { get, review, episodes, list, listAsync, reviewedIds: reviewIds };
 }

@@ -122,7 +122,7 @@ import { auditCanvas, formatAudit } from "./engine/canvas-audit.mjs";
 import { createSoilReader } from "./engine/aibody-soil.mjs";
 // ── 会话解析纯函数（拆模块）：消息/文本/图片/文件提取 ──
 import { extractMessages, extractText, extractImages, extractFiles, resolveLeafId, windowMessages } from "./engine/session/utils.mjs";
-import { initSessionFiles, scanSessionFiles, parseSessionFile, parseSessionFileCached, readEntriesFromFile, getSessionList, findSession, invalidateSessionCache, extractMessageFiles, extractMessageImages } from "./engine/session/files.mjs";
+import { initSessionFiles, scanSessionFiles, parseSessionFile, parseSessionFileCached, readEntriesFromFile, getSessionList, getSessionListAsync, findSession, invalidateSessionCache, extractMessageFiles, extractMessageImages } from "./engine/session/files.mjs";
 // ── 统一 HTTP 客户端（拆模块）：原生 fetch + 自动系统代理（env → Windows 注册表），替代 python 子进程 ──
 import { httpJsonFetch, httpBufferFetch } from "./engine/http.mjs";
 import { createReplyTts } from './engine/reply-tts.mjs';
@@ -551,7 +551,7 @@ import { MATCH_WEIGHTS } from "./engine/yuanshu-protocol.mjs";
 import { sanitizeSessionFile } from "./engine/session/sanitize.mjs";
 import { createCorsPolicy } from "./engine/cors-policy.mjs";
 import { initSessionDb, sessionPinnedIds, handleDbList, handleDbRebuild, handleDbSanitize, handleDbMeta, handleDbStats, handleDbSweep, sweepSessionsNow, ensureSessionSequence, hasSessionSequence } from "./engine/session/db.mjs";
-import { repairSessionFile, repairSessionDir } from "./engine/session/repair.mjs";
+import { repairSessionFile, repairSessionDirAsync } from "./engine/session/repair.mjs";
 import { outputRoomTokens, headroomNote } from "./engine/context-headroom.mjs";
 import { loadPersonaDefinition, renderPersonaSection, syncAppendSystemPersona, syncAllSurfaces } from "./engine/persona-def.mjs";
 // 2026-11-07：人格块要同时写 agentDir 与工作区 .pi/——两边都可能被 pi 通道读到。
@@ -5166,7 +5166,7 @@ const API_ROUTES = [
   ["POST", "/api/story/recipes/import", async (res, req) => handleStoryRecipesImport({ root: WS_ROOT }, res, await readBody(req, 4))],
   ["DELETE", /^\/api\/story\/recipes\/([^/]+)$/, (res, req, url, m) => handleStoryRecipeDelete({ root: WS_ROOT }, res, m[1])],
   // ── 会话数据库（08-29 真落地：编号/健康度/批量清理；必须先于 :id 正则路由）──
-  ["GET", "/api/sessions/db/list", (res) => handleDbList(res)],
+  ["GET", "/api/sessions/db/list", async (res) => { await getSessionListAsync(); return handleDbList(res); }],
   ["GET", "/api/sessions/db/stats", (res) => handleDbStats(res)],
   ["POST", "/api/sessions/db/rebuild", (res) => handleDbRebuild(res)],
   // ── 跨会话回忆（Hermes 闭环第三件）──
@@ -7317,9 +7317,10 @@ const API_ROUTES = [
   ["GET", "/api/memcompress/list", (res) => json(res, 200, { proposals: listMemoryCompress() })],
   ["POST", "/api/memcompress/apply", async (res, req) => { const b = await readBody(req); return json(res, 200, applyMemoryCompress(b.id)); }],
   ["POST", "/api/memcompress/dismiss", async (res, req) => { const b = await readBody(req); return json(res, 200, dismissMemoryCompress(b.id)); }],
-  ["GET", "/api/sessions", (res) => {
+  ["GET", "/api/sessions", async (res) => {
+    const sessions = await getSessionListAsync();
     const pinned = sessionPinnedIds();
-    return json(res, 200, { sessions: getSessionList().filter(s => isListedGroup(s.group)).map(s => (pinned.has(s.id) ? { ...s, pinned: true } : s)) });
+    return json(res, 200, { sessions: sessions.filter(s => isListedGroup(s.group)).map(s => (pinned.has(s.id) ? { ...s, pinned: true } : s)) });
   }],
   // 编辑与回退共用有效会话、本机单次确认、版本检查与不可变修订记录。
   ...['apply', 'rollback'].map(action => ['POST', `/api/persona/${action}`, async (res, req) => {
@@ -7473,7 +7474,7 @@ const API_ROUTES = [
       if (!found) return json(res, 404, { error: "会话不存在" });
       return json(res, 200, { ok: true, result: repairSessionFile(found.file) });
     }
-    return json(res, 200, { ok: true, summary: repairSessionDir(SESSIONS_DIR) });
+    return json(res, 200, { ok: true, summary: await repairSessionDirAsync(SESSIONS_DIR) });
   }],
   // ── 工作空间 ──
   ["GET", "/api/prompts", (res) => handlePrompts(res)],
@@ -9945,10 +9946,10 @@ ${rows.map((r) => `- [${r.status}${r.closed ? "/已结清" : ""}] ${r.text}\n  �
     // pi 的 provider 适配会把它写成 image_url(data:;base64,undefined) → 该会话此后每轮都
     // 400「unsupported image」。修写入路径救不回已经在盘上的会话，所以启动时扫一遍。
     // 放 listen 之后异步跑：修会话不是启动前提，不能拖慢或拖挂服务。
-    setTimeout(() => {
+    setTimeout(async () => {
       try {
         const t0 = Date.now();
-        const r = repairSessionDir(SESSIONS_DIR);
+        const r = await repairSessionDirAsync(SESSIONS_DIR);
         if (r.repaired) console.log(`[session-repair] 修复 ${r.repaired} 个会话（${r.lines} 条消息，扫描 ${r.scanned} 个文件，${Date.now() - t0}ms）`);
         else console.log(`[session-repair] 无需修复（扫描 ${r.scanned} 个文件，${Date.now() - t0}ms）`);
       } catch (e) { console.log(`[session-repair] 扫描异常: ${String(e?.message || e).slice(0, 120)}`); }
