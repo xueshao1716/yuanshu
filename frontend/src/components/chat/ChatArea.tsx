@@ -48,6 +48,7 @@ import { waitStatus } from '../../lib/wait-status.mjs'
 // tool_end/turn_end/file/image/media/note/emotion/done/error）
 interface StreamState {
   text: string
+  preToolText: string
   think: string
   thinkDone: boolean
   conclusion: string
@@ -68,7 +69,7 @@ interface StreamState {
   switchedModel?: { provider: string; id: string; sameModel: boolean; reason: string }
 }
 
-const emptyStream = (): StreamState => ({ text: '', think: '', thinkDone: false, conclusion: '', tools: [], notes: [], files: [], images: [], audios: [], videos: [] })
+const emptyStream = (): StreamState => ({ text: '', preToolText: '', think: '', thinkDone: false, conclusion: '', tools: [], notes: [], files: [], images: [], audios: [], videos: [] })
 
 const RIGHT_PANEL_LABELS: Record<string, string> = {
   workspace: '工作区', deliveries: '交付物', terminal: '终端', activity: '活动', tui: 'TUI',
@@ -285,6 +286,8 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
         id: lm.id,
         role: lm.role,
         text: lm.text,
+        preToolText: lm.preToolText,
+        conclusion: lm.conclusion,
         think: lm.think,
         tools: lm.tools,
         notes: lm.notes,
@@ -324,6 +327,8 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
           sessionId: currentSessionId || '',
           role: m.role,
           text: m.text || '',
+          preToolText: m.preToolText,
+          conclusion: m.conclusion,
           think: m.think,
           tools: m.tools,
           notes: m.notes,
@@ -350,6 +355,8 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
         id: lm.id,
         role: lm.role,
         text: lm.text,
+        preToolText: lm.preToolText,
+        conclusion: lm.conclusion,
         think: lm.think,
         tools: lm.tools,
         notes: lm.notes,
@@ -386,6 +393,8 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
         sessionId,
         role: msg.role,
         text: msg.text || '',
+        preToolText: msg.preToolText,
+        conclusion: msg.conclusion,
         think: msg.think,
         tools: msg.tools,
         notes: msg.notes,
@@ -577,7 +586,7 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
     teardownAssembler()
     asmRef.current = new StreamAssembler((snap: AssemblerSnapshot) => {
       if (!isCurrentView()) return
-      updStream(p => ({ ...p, text: snap.text, conclusion: snap.conclusion, think: snap.think, thinkDone: snap.thinkDone, tools: snap.tools }))
+      updStream(p => ({ ...p, text: snap.text, preToolText: snap.preToolText, conclusion: snap.conclusion, think: snap.think, thinkDone: snap.thinkDone, tools: snap.tools }))
     })
     return asmRef.current
   }
@@ -621,6 +630,8 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
         id: assistantMsgIdRef.current,
         role: 'assistant',
         text: s.text,
+        preToolText: s.preToolText,
+        conclusion: s.conclusion,
         think: s.think,
         tools: s.tools,
         notes: s.notes,
@@ -673,6 +684,8 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
       appendMessage({
         id: savedId, role: 'assistant',
         text: s.text + (s.error ? `\n\n⚠️ ${friendlyStreamError(s.error)}` : ''),
+        preToolText: s.preToolText,
+        conclusion: s.conclusion,
         think: s.think, tools: s.tools, notes: s.notes,
         files: s.files, images: s.images, audios: s.audios, videos,
         ts: new Date().toISOString(),
@@ -1639,10 +1652,11 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
                   // 错误信息拼在最后一块，避免重复展示
                   const errTail = stream.error ? `\n\n⚠️ ${friendlyStreamError(stream.error)}` : ''
                   const hasConclusion = !!stream.conclusion
-                  const preToolText = hasConclusion ? stream.text.slice(0, Math.max(0, stream.text.length - stream.conclusion.length)) : stream.text
+                  const preToolText = hasConclusion ? stream.preToolText : stream.text
                   return <Message msg={{
                     id: assistantMsgIdRef.current || '__streaming__', role: 'assistant',
-                    text: hasConclusion ? preToolText : stream.text + errTail,
+                    text: stream.text + errTail,
+                    preToolText: hasConclusion ? preToolText : undefined,
                     conclusion: hasConclusion ? stream.conclusion + errTail : undefined,
                     think: stream.think, tools: stream.tools, notes: stream.notes,
                     // ② 流式期间就带上主驾引擎，回复途中也能看见"这一轮谁在干活"

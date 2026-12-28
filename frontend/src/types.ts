@@ -53,7 +53,9 @@ export interface ChatMessage {
   notes?: string[]    // 系统提示条（SSE note 事件）
   tools?: ToolCall[]
   think?: string
-  conclusion?: string // 流式阶段分区：工具开始后的结论文字（text 仍为完整逻辑文本；仅流式中传，历史消息不存）
+  // 流式阶段分区：text 始终是完整逻辑文本；以下两段只负责按思考→工具前→工具→结论展示。
+  preToolText?: string
+  conclusion?: string
   ts?: string
   model?: { provider: string; id: string } // provenance：实际使用的模型（Auto 路由时前端可见）
   requestedModel?: { provider: string; id: string }

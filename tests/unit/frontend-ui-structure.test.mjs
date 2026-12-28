@@ -500,6 +500,27 @@ test('助手配图必须在正文后面，不能插在思考过程和工具卡�
   assert.ok(attachAt > mdAt, '配图跟在助手正文后面')
 })
 
+test('消息阶段顺序固定为思考、工具前正文、工具卡、正式回复', () => {
+  const message = read('components', 'chat', 'Message.tsx')
+  const assistant = message.slice(message.indexOf('const hasThinking'))
+  const thinkAt = assistant.lastIndexOf('{!streaming && <Thinking')
+  const toolAt = assistant.lastIndexOf('{msg.tools?.length')
+  const preToolAt = assistant.lastIndexOf('preToolText')
+  const conclusionAt = assistant.lastIndexOf('msg.conclusion')
+  assert.ok(preToolAt > thinkAt && preToolAt < toolAt, '工具前正文必须位于思考之后、工具卡之前')
+  assert.ok(conclusionAt > toolAt, '正式回复必须位于工具卡之后')
+})
+
+test('收尾与本地草稿都保留消息分区，刷新后不会把正文挤回工具卡后', () => {
+  const chat = read('components', 'chat', 'ChatArea.tsx')
+  const finalize = chat.slice(chat.indexOf('const finalize ='), chat.indexOf('const finalize =') + 7000)
+  assert.match(finalize, /preToolText:\s*s\.preToolText/, '收尾消息必须保存工具前正文分区')
+  assert.match(finalize, /conclusion:\s*s\.conclusion/, '收尾消息必须保存正式回复分区')
+  const draft = chat.slice(chat.indexOf('saveToLocal({'), chat.indexOf('saveToLocal({') + 1100)
+  assert.match(draft, /preToolText:\s*s\.preToolText/, '本地草稿必须保存工具前正文分区')
+  assert.match(draft, /conclusion:\s*s\.conclusion/, '本地草稿必须保存正式回复分区')
+})
+
 test('移动更多菜单当前项在主题底色上使用主文字色，避免同色吞字', () => {
   const moreMenu = read('components', 'shell', 'MobileMoreMenu.tsx')
   assert.match(moreMenu, /railOwner\(route\) === item\.route \? 'bg-pi-accent\/10 text-pi-text'/, '当前菜单项必须使用中性高对比文字色')

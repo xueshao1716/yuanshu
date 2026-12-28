@@ -370,7 +370,8 @@ export default function Message({ msg, onEdit, onRetry, onBranch, onNotice }: { 
   const hasTools = (msg.tools?.length || 0) > 0
   const hasText = !!msg.text
   const runningTools = msg.tools?.filter(t => t.status === 'running').length || 0
-  const answerText = [msg.text, msg.conclusion].filter(Boolean).join('\n\n').trim()
+  // text 是完整逻辑文本；分区字段只改变视觉顺序，不能在复制/朗读时重复结论。
+  const answerText = msg.text.trim()
   const copyAnswer = async () => {
     const ok = await copyText(answerText)
     setMessageAction(ok ? 'copied' : 'error')
@@ -423,6 +424,9 @@ export default function Message({ msg, onEdit, onRetry, onBranch, onNotice }: { 
   }
   // 图片可点：cursor-zoom-in 只落在 img 上（cursor 会继承，挂在容器上会连文字一起变放大镜）
   const bodyWrap = 'markdown-body-wrapper [&_img]:cursor-zoom-in' + (streaming ? ' streaming-caret' : '')
+  const preToolText = msg.conclusion != null
+    ? (msg.preToolText ?? msg.text.slice(0, Math.max(0, msg.text.length - msg.conclusion.length)))
+    : ''
   return (
     <div className="group/msg flex gap-2 py-2 msg-assistant">
       <AvatarPortrait
@@ -463,6 +467,11 @@ export default function Message({ msg, onEdit, onRetry, onBranch, onNotice }: { 
         })()}
         {!streaming && <Thinking text={msg.think} live={streaming} />}
         {streaming && msg.think && <Thinking text={msg.think} live={!msg.text} />}
+        {msg.conclusion != null && preToolText ? (
+          <div className={bodyWrap} onClick={openBodyImage}>
+            <LazyMarkdown text={preToolText} />
+          </div>
+        ) : null}
         {msg.tools?.length ? (
           <>
             <ProcessVisibilityToggle visible={showTools} onToggle={toggleTools} count={msg.tools.length} />
@@ -481,13 +490,7 @@ export default function Message({ msg, onEdit, onRetry, onBranch, onNotice }: { 
           const researchNotes = msg.notes?.filter(n => n.startsWith('研究员·')) ?? []
           return researchNotes.length > 0 ? <DispatchLog notes={researchNotes} streaming={!!streaming} /> : null
         })()}
-        {/* 阶段分区（stream-assembler）：conclusion 存在时，工具前文字在上、结论在工具卡之后；
-            历史消息无 conclusion 字段，保持原渲染不变 */}
-        {msg.conclusion != null && msg.text ? (
-          <div className={bodyWrap} onClick={openBodyImage}>
-            <LazyMarkdown text={msg.text} />
-          </div>
-        ) : null}
+        {/* 阶段分区：工具卡之后才显示正式回复；无分区的历史消息保持原正文。 */}
         {msg.conclusion != null
           ? (msg.conclusion ? (
             <div className={bodyWrap} onClick={openBodyImage}>

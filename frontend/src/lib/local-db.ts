@@ -16,6 +16,8 @@ export interface LocalMessage {
   sessionId: string             // 会话ID
   role: 'user' | 'assistant' | 'system'
   text: string
+  preToolText?: string
+  conclusion?: string
   think?: string
   tools?: any[]
   notes?: string[]

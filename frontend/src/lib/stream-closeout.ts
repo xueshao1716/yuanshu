@@ -73,8 +73,11 @@ export function shouldProbe({ reason, now, lastEventAt, lastProbeAt }: {
  */
 export function closeoutAction(state: RunStateLike | null | undefined, { cursor = 0 }: { cursor?: number } = {}): CloseoutAction {
   if (!state) return { action: 'resync', why: 'state_unavailable' }
-  if (state.done) return { action: 'finalize', status: String(state.status || 'completed') }
   const lastSeq = Number(state.lastSeq)
+  // 终态探针可能比手机上挂起/缓冲中的 Run SSE 更早到达。终态只说明服务端
+  // 已提交完，不代表客户端已消费完；必须先补齐同一 Run 的有序事件日志，避免
+  // finalize 把迟到的思考、工具结束或正式回复尾块丢在本地草稿之外。
   if (Number.isFinite(lastSeq) && lastSeq > cursor) return { action: 'resync', why: 'behind_cursor' }
+  if (state.done) return { action: 'finalize', status: String(state.status || 'completed') }
   return { action: 'wait' }
 }

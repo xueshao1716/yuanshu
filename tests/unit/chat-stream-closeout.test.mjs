@@ -59,6 +59,12 @@ test('服务端还在跑就不许提前收尾；发现落后才按游标重连',
   assert.deepEqual(closeoutAction(null, { cursor: 5 }), { action: 'resync', why: 'state_unavailable' })
 })
 
+test('服务端已完成但本地 Run SSE 游标落后：先重放尾部事件，不提前封口', () => {
+  // session-bus 的 turn_end 可先触发 state 探针；终态虽已提交，Run SSE 仍可能在手机缓冲区。
+  assert.deepEqual(closeoutAction({ done: true, status: 'completed', lastSeq: 12 }, { cursor: 9 }), { action: 'resync', why: 'behind_cursor' })
+  assert.deepEqual(closeoutAction({ done: true, status: 'completed', lastSeq: 12 }, { cursor: 12 }), { action: 'finalize', status: 'completed' })
+})
+
 // 接线检查：上面这些决策必须真的接在 ChatArea 的三条通道上，否则逻辑再对也不生效。
 test('ChatArea 把收尾兜底接在断流、看门狗、回到前台三条通道上', () => {
   const root = new URL('../../', import.meta.url)
@@ -132,6 +138,16 @@ test('组件路径：服务端还在跑就不收尾；落后游标才重连', as
   const behind = await runCloseout({ reason: 'tick', now: lastEventAt + 20_000, lastEventAt, state: { done: false, status: 'running', lastSeq: 9 } })
   assert.equal(behind.finalized, 0)
   assert.equal(behind.resynced, 1, '服务端有没收到的事件 → 按游标重连补发')
+})
+
+test('组件路径：会话总线先报结束但 Run SSE 有尾事件时，重连补齐再收尾', async () => {
+  const lastEventAt = 2_000_000
+  const behind = await runCloseout({
+    reason: 'turn_end', now: lastEventAt + 1, lastEventAt,
+    state: { done: true, status: 'completed', lastSeq: 8 },
+  })
+  assert.equal(behind.finalized, 0, '服务端终态不代表本地已收到完整的 Run 事件序列')
+  assert.equal(behind.resynced, 1, '本地游标落后时按 Run SSE 游标补尾')
 })
 
 test('组件路径：页面回到前台立刻收尾（不等到看门狗阈值）', async () => {
