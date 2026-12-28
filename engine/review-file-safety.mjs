@@ -44,11 +44,11 @@ export function reviewAudit(root, line) {
   fs.appendFileSync(file, JSON.stringify(line) + '\n', 'utf8');
 }
 
-export function reviewAtomicWrite(file, content) {
+export function reviewAtomicWrite(file, content, {flush=false}={}) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temp = path.join(path.dirname(file), `.yuanshu-review-${randomUUID()}.tmp`);
   try {
-    fs.writeFileSync(temp, content, { flag: 'wx' });
+    fs.writeFileSync(temp, content, { flag: 'wx', flush });
     fs.renameSync(temp, file);
   } finally {
     try { fs.unlinkSync(temp); } catch (e) { if (e.code !== 'ENOENT') throw e; }

@@ -16,7 +16,7 @@ export function knowledgeStorage(wsRoot) {
   };
   const write=(rel,value)=>{
     const text=JSON.stringify(value);if(Buffer.byteLength(text)>8*1024*1024)fail('knowledge_storage_full');
-    reviewAtomicWrite(file(rel),text);
+    reviewAtomicWrite(file(rel),text,{flush:rel==='background-admission.json'});
   };
   const readState=()=>{
     const data=read('state.json',{v:1,workspace,policy:defaultKnowledgePolicy(),jobs:{}});

@@ -138,13 +138,14 @@ test('input attachments without captured original bytes require separate review'
   assert.equal(f.service.get(f.run.id).reviewable, false);
 });
 
-test('reviewed older tasks remain accessible after forty newer runs', t => {
+test('reviewed older tasks remain accessible beyond the recent window', t => {
   const f = fixture(t); f.submit();
-  for (let i = 0; i < 41; i++) {
+  const limit=f.service.list().limit;
+  for (let i = 0; i <= limit; i++) {
     const run = f.store.create({ sessionId: 'new', clientRequestId: `new-${i}`, message: 'new task' });
     f.store.update(run.id, { createdAt: '2026-09-21T00:00:00Z' });
   }
-  assert.equal(f.service.list().items.length, 41);
+  assert.equal(f.service.list().items.length, limit+1);
   assert.ok(f.service.list().items.some(r => r.runId === f.run.id));
 });
 
@@ -206,6 +207,31 @@ test('accepted task counts and coverage are separate from skill eligibility', t 
   stats = f.service.list().summary;
   assert.equal(stats.pass, 0);
   assert.equal(stats.revoke, 1);
+});
+
+test('older tasks can still be selected for manual evidence review', t=>{
+  const {rootDir,run,service}=fixture(t);
+  for(let i=0;i<150;i++){
+    const id='recent-'+i;
+    fs.writeFileSync(path.join(rootDir,'runs',id+'.json'),JSON.stringify({...run,id,createdAt:'2026-12-01T00:00:00Z'}));
+  }
+  const list=service.list();
+  assert.equal(list.total,151);
+  assert.ok(list.items.some(x=>x.runId===run.id));
+});
+
+test('large complete event logs still need verified tool calls and human review', t => {
+  const {rootDir,service,run}=fixture(t);
+  const file=path.join(rootDir,'events',run.id+'.jsonl');
+  const extend=seq=>fs.appendFileSync(file,JSON.stringify({seq,runId:run.id,sessionId:run.sessionId,
+    type:'progress',data:{note:'x'.repeat(5*1024*1024)}})+'\n');
+  extend(4);
+  const row=service.get(run.id);
+  assert.ok(row.reviewable);
+  assert.deepEqual(row.skills,['image-generation']);
+  assert.equal(row.acceptance,'pending');
+  extend(5);
+  assert.equal(service.get(run.id).reviewable,false);
 });
 
 test('hardlinked and oversized artifacts cannot pass', t => {

@@ -177,6 +177,23 @@ test("cmd 红线：宪法 deny 优先，被拒的命令不执行、不唤醒", a
   assert.ok(readLog(ws).some((l) => l.event === "blocked"), "被策略拒绝要留证据");
 });
 
+test("一次值班：过期不补发，命中即停，免打扰补跑后再停", async t => {
+  const { duty, clock, calls } = setup(t,{t0:new Date(2026,10,7,8).getTime()});
+  const once=(date,at)=>duty.create({name:at,kind:"time",spec:{type:"once",date,at},prompt:"p"}).id;
+  const past=once("2026-11-06","08:00"), today=once("2026-11-07","09:00"), night=once("2026-11-08","01:30");
+  const tick=async(day,hour)=>{clock.t=new Date(2026,10,day,hour,30).getTime();await duty.tick({catchUp:true});};
+  await tick(7,9);
+  assert.equal(duty.get(past).state,"paused");
+  assert.equal(duty.get(today).state,"paused");
+  await tick(7,23);
+  assert.equal(duty.get(night).state,"active");
+  await tick(8,2);
+  assert.equal(duty.get(night).state,"active");
+  await tick(8,8);
+  assert.equal(duty.get(night).state,"paused");
+  assert.deepEqual(calls.wake.map(x=>x.id),[today,night]);
+});
+
 test("time：到点唤醒一次，同一天不再重复", async (t) => {
   const { duty, clock, calls } = setup(t, { t0: new Date(2026, 10, 7, 8, 0, 0).getTime() });
   duty.create({ name: "早报", kind: "time", spec: { type: "daily", at: "09:00" }, prompt: "p" });

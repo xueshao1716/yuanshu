@@ -79,6 +79,7 @@ export function createCultivationRuntime({wsRoot, identityAdapters, humanConfig,
       }
       return command.action==='overview'?this.overview():this.list(command.action,{limit:20});
     },
+    taskStatus:()=>tasks?.status()??null,
     async overview(){return {...projection.overview(),writeIdentityAvailable:writeIdentityAvailable(),sessionGrantAvailable:sessionGrants.available,
       motherIdentityAvailable:typeof adapters.resolveMother==='function',
       executorAvailable:!!tasks,humanGrantAvailable:!!grants?.available,

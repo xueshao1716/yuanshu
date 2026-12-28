@@ -1048,12 +1048,14 @@ export function createWatchDuty({
       const due = [];
       for (const w of [...watches]) {
         if (w.state !== "active") continue;
+        if (retireOnce(w,t)) continue;
         const last = Number(w.runtime.lastCheckAt) || 0;
         if (catchUp || !last || t - last >= w.intervalMs) due.push(w);
       }
       await mapWithConcurrency(due, concurrency, async (w) => {
         try {
           await runWatch(w, t, out, tickSignal);
+          retireOnce(w,t);
         } catch (e) {
           // 单条出错不拖累同轮其它 watch：记一笔，继续
           out.errors += 1;
@@ -1068,6 +1070,17 @@ export function createWatchDuty({
       if (dirty) persist();
     }
     return out;
+  }
+
+  function retireOnce(w,t) {
+    if (w.kind !== "time" || w.spec?.type !== "once" || w.runtime.deferred?.length) return false;
+    const fired = Number(w.runtime.lastFiredAt) > 0;
+    if (!fired && !(String(w.spec.date).replaceAll("-", "") < localDayKey(t))) return false;
+    w.state = "paused";
+    w.runtime.retiredReason = fired ? "once_triggered" : "once_expired";
+    dirty = true;
+    logEvent({event:"pause", watchId:w.id, reason:w.runtime.retiredReason});
+    return true;
   }
 
   function start() {

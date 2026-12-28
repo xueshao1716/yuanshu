@@ -36,6 +36,10 @@ export function createTaskDispatch({repo,assertRun,ownerId,active,admission,budg
       if(onRunFinished&&["completed","failed","stopped","interrupted"].includes(status)&&changes?.reason!=="cancelled")try{onRunFinished(next)}catch{}
       return next;};
     try{
+      // 空闲轮不争用名额。预检不是认领，拿到名额后仍在事务内重查。
+      let waiting=false;
+      for await(const row of repo.scan())if(row.status==='queued'){waiting=true;break;}
+      if(!waiting)return;
       slot=await admission.acquire('cultivation',{yieldForeground:false});if(!slot)return;
       await repo.transaction(async()=>{
         for await(const row of repo.scan())if(row.status==='queued'){run=row;break;}

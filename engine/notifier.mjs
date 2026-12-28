@@ -59,6 +59,7 @@ export function createNotifier({ file, center, workspace, wechat = null, now = D
     persist();
     for (const sub of subs) send(sub, ev);
     const result = { ok: true, id: ev.id, seq: ev.seq, clients: subs.size, wechat: "skipped" };
+    if (ev.historyFailed) result.historyFailed = true;
     if (internalOnly) return result;
     // ⓪ 退化自救的全局暂停闸：外发（微信 / PushPlus）只记不发；站内 SSE 与落盘不受影响。
     let gate = { on: false, reason: "" };

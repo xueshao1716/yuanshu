@@ -258,6 +258,9 @@ import { createCreativeQualityRoutes } from "./engine/creative-quality-api.mjs";
 import { createDeviceRelayStore, createHostRelayRunner } from "./engine/device-relay.mjs";
 import { createDeviceRelayRoutes } from "./engine/device-relay-api.mjs";
 import { createDataGuardRoutes } from "./engine/data-guard-api.mjs";
+import { listSnapshots } from "./engine/data-guard.mjs";
+import { knowledgeStorage } from "./engine/knowledge/storage.mjs";
+import { assessRuntime } from "./engine/runtime-health.mjs";
 import { createAutonomyStore, createAutonomyHostRunner } from "./engine/bounded-autonomy.mjs";
 import { createBoundedAutonomyRoutes } from "./engine/bounded-autonomy-api.mjs";
 import { routineInboxItems } from "./engine/task-center.mjs";
@@ -4597,6 +4600,41 @@ async function ensureMorningBriefSnapshot(now = new Date()) {
 
 const SCHEDULED_AUDIT_REL = path.join("记忆", "运行时", "定时任务审计.json");
 const VITALITY_AUDIT_REL = path.join("记忆", "运行时", "体检.json");
+const healthPath = path.join(WS_ROOT, "记忆", "运行时", "运行健康.json");
+const healthStart = Date.now();
+let runtimeHealth = readJsonFile(healthPath) || {}, sampling = false;
+let dreamHealth = runtimeHealth.dream?.at ? runtimeHealth.dream : null;
+let stalls = {count:0,maxMs:0};
+async function sampleRuntime() {
+  if (sampling) return;
+  sampling = true;
+  try {
+    const safe = async fn => { try { return await fn(); } catch { return null; } };
+    const backupRoot = process.env.YUANSHU_BACKUP_DIR || path.join(os.homedir(), ".yuanshu", "backups");
+    const backup = await safe(() => {
+      const snap = listSnapshots(backupRoot,{limit:1})[0];
+      return snap && {...snap, missing:!fs.existsSync(path.join(backupRoot,snap.manifest || `snapshots/${snap.id}.enc`))};
+    });
+    const next = assessRuntime({startedAt:healthStart, backup,
+      admission:await safe(()=>knowledgeRuntime.admission.status()),
+      knowledge:await safe(()=>knowledgeStorage(WS_ROOT).readState()),
+      cultivation:await safe(()=>cultivationRuntime.taskStatus()),
+      tasks:await safe(()=>timeEngine?.list()),duties:await safe(()=>watchDuty?.list()),dream:dreamHealth,stalls});
+    stalls = {count:0,maxMs:0};
+    next.alerted = {};
+    for (const {code,message} of next.issues) {
+      const previous = runtimeHealth.alerted?.[code];
+      if (previous) { next.alerted[code]=previous; continue; }
+      const key = 'runtime-health:'+code;
+      const receipt = await safe(()=>notifier.notify({kind:'task',internalOnly:true,key,incidentId:key,
+        title:'元枢 · 运行体检',body:message}));
+      if (receipt?.ok && receipt.id && !receipt.historyFailed) next.alerted[code]=receipt.id;
+    }
+    runtimeHealth=next;
+    if (!writeJsonFile(healthPath,next)) console.warn('[runtime-health] 运行健康记录无法写入');
+  } catch { console.warn('[runtime-health] 采样异常'); }
+  finally { sampling=false; }
+}
 const VITALITY_EVERY_MS = 6 * 60 * 60 * 1000; // 低频：6 小时一次（新鲜度阈值是天级，跑太勤只是浪费盘）
 let lastScheduledKinds = null; // 上一拍的分类；只在内存里，重启后从新的一拍重新起算
 let lastVitalityAt = 0;
@@ -4666,6 +4704,7 @@ function runVitalityAuditTick({ now = Date.now(), force = false } = {}) {
   const audit = auditVitality({ wsRoot: WS_ROOT, now });
   const verdict = summarizeVitality(audit);
   writeJsonFile(path.join(WS_ROOT, VITALITY_AUDIT_REL), {
+    runtimeHealth,
     at: now,
     line: verdict.line,
     counts: verdict.counts,
@@ -4867,11 +4906,14 @@ async function runDreamCycle(fresh = false) {
   const collection = await dreamCollector.collect();
   if (!collection.ok) console.warn(`[dream] 采集待重试：${collection.failed} 个文件，原因 ${collection.reason}`);
   const skills = loadSkillIndex();
-  return runEvolutionCycle({ wsRoot: WS_ROOT, taskEvidence, fresh: fresh === true,
+  const result = await runEvolutionCycle({ wsRoot: WS_ROOT, taskEvidence, fresh: fresh === true,
     candidates: [{ id: DREAM_POLICIES.incumbent, weights: null }, ...DREAM_POLICIES.candidates],
     matcherContext: JSON.stringify(skills.map(s => [s.name, s.desc])),
     rank: (ep, policy) => matchSkillsForTask(ep.input, skills, 3, policy.weights).map(s => s.name),
   });
+  dreamHealth={at:Date.now(),ok:!!result.ok && !!collection.ok,eligible:result.eligibleEpisodes};
+  void sampleRuntime();
+  return result;
 }
 
 import { createPendingApi } from "./engine/pending-api.mjs";
@@ -7527,6 +7569,7 @@ const API_ROUTES = [
         healthy: verdict.ok,
         needsAttention: verdict.needsAttention,
         issues: verdict.issues.slice(0, limit),   // 最多 20 条：红项点名，不堆全量
+        runtimeHealth,
         unknown: verdict.unknown.slice(0, limit),
         flags: verdict.flags.slice(0, limit),
         // 循环每 6 小时落一次盘；这里只读最近一次，用来看"体检到底还在不在跑"
@@ -9592,6 +9635,7 @@ ${rows.map((r) => `- [${r.status}${r.closed ? "/已结清" : ""}] ${r.text}\n  �
         rounds: internalRounds,
         onTaskDone: (info) => nudgeSkill(info),
         // 定时任务失败一定告诉用户；成功只在任务本身标了 notify 时才打扰（内部复盘/做梦天天跑，不该刷屏）
+        onScheduleGap: event => notifier.notify(event),
         onTaskFinished: (t) => {
           // 2026-11-07：任务名优先用 title（派活=任务文本、定时任务=label 推导），
           // 通知里先说「是哪件事」，而不是只有 label/id。
@@ -9868,13 +9912,19 @@ ${rows.map((r) => `- [${r.status}${r.closed ? "/已结清" : ""}] ${r.text}\n  �
       agentBeat.start();
     }
     await cultivationRuntime.start().catch(() => console.warn('[cultivation] 培养任务恢复失败，调度保持关闭'));
+    setTimeout(sampleRuntime,20000).unref();
+    setInterval(sampleRuntime,15*60_000).unref();
     // 做梦周期：自己跑，不等用户点接口（自决的意义就在这）。失败不影响服务。
     try {
       const DREAM_EVERY_MS = 6 * 60 * 60 * 1000;
       const kickDream = () => runWithInitiator("scheduler", () => runDreamCycle()).then((r) => {
         if (r?.ok) console.log(`[dream] 周期完成：回放 ${r.episodes} 条，赢家 ${r.winner || "无"}`);
         else console.log(`[dream] 周期跳过：${r?.reason || "无可用数据"}`);
-      }).catch((e) => console.log(`[dream] 周期异常: ${String(e?.message || e).slice(0, 120)}`));
+      }).catch((e) => {
+        dreamHealth={at:Date.now(),ok:false};
+        void sampleRuntime();
+        console.log(`[dream] 周期异常: ${String(e?.message || e).slice(0, 120)}`);
+      });
       setTimeout(kickDream, 120000).unref?.();
       setInterval(kickDream, DREAM_EVERY_MS).unref?.();
       console.log("  [dream] 做梦周期已挂上（启动 2 分钟后首跑，之后每 6 小时）");
@@ -9995,6 +10045,7 @@ try {
     // 2026-10-20：阈值 500ms 太敏感——实测一天写 29741 行 / 2.7MB，噪声盖住真问题。
     // 抬到 2000ms 才落盘；真正要看的 5s/10s 级停顿不会漏。
     if (maxMs > 2000) {
+      if(maxMs>5000) { stalls.count++; stalls.maxMs=Math.max(stalls.maxMs,maxMs); }
       const line = JSON.stringify({
         at: new Date().toISOString(), pid: process.pid, maxMs,
         // 2026-10-20：只记"窗口内最大值"定位不到肇事请求，补一个停顿起点，

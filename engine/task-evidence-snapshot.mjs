@@ -25,7 +25,7 @@ export function taskEvidenceSnapshot({ wsRoot, rootDir, id }) {
   const issues = [], references = [], calls = new Map(), skills = new Set(), finished = new Set();
   let events = [], text = '', raw = '';
   try {
-    raw = readReviewBounded(reviewStoragePath(rootDir, `events/${id}.jsonl`), 4 * 1024 * 1024).toString('utf8');
+    raw = readReviewBounded(reviewStoragePath(rootDir, `events/${id}.jsonl`), 8 * 1024 * 1024).toString('utf8');
     events = raw.split('\n').filter(Boolean).map(line => JSON.parse(line));
     if (!events.length || events.length > 10000 || events.some((e, i) => e.runId !== id || e.sessionId !== run.sessionId || e.seq !== i + 1))
       throw new Error('incomplete or foreign events');

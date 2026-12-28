@@ -209,7 +209,7 @@ export function createTimeEngine(runner, opts = {}) {
             const channels = [wechat, pushplus];
             historyRow.delivery = {
               status: channels.includes("sent") ? "sent" : channels.includes("failed") ? "failed"
-                : channels.includes("paused") ? "paused" : receipt.id ? "in-app" : "unconfirmed",
+                : channels.includes("paused") ? "paused" : receipt.id && !receipt.historyFailed && receipt.ok !== false ? "in-app" : "unconfirmed",
               wechat, pushplus, eventId: receipt.id || null,
             };
             save();
@@ -291,6 +291,36 @@ export function createTimeEngine(runner, opts = {}) {
     return false;
   }
 
+  // 中断不是完成。只报告站内异常，不走关单、授权回收或微信发送回调。
+  const reporting = new WeakSet();
+  const retryAfter = new WeakMap();
+  async function reportGap(t, row) {
+    if (!opts.onScheduleGap || row?.trigger !== "schedule" ||
+        !["missed","interrupted"].includes(row.status) || row.delivery?.status === "in-app" ||
+        reporting.has(row) || Date.now() < (retryAfter.get(row) || 0)) return;
+    const key = `schedule-gap:${t.id}:${row.queueId || row.startedAt}`;
+    const missed = row.status === "missed";
+    const when = row.queueId ? localStamp(row.startedAt).replace("T"," ") : `${t.date} ${t.at}`;
+    reporting.add(row);
+    try {
+      row.delivery = { status:"unconfirmed" };
+      if (!save()) return;
+      const receipt = await opts.onScheduleGap({
+        kind:"task", key, incidentId:key, pending:true, internalOnly:true,
+        title:`${t.title || t.label || t.id} · 定时任务${missed ? "错过" : "中断"}`,
+        body:`${when} · ${row.result}。请在任务中心核对执行记录和通知回执，避免重复执行。`,
+      });
+      if (receipt?.ok && receipt.id && !receipt.historyFailed) {
+        row.delivery = { status:"in-app", eventId:receipt.id };
+        save();
+      }
+    } catch { console.warn("[time-engine] 中断提醒待重试",t.id); }
+    finally {
+      reporting.delete(row);
+      if (row.delivery?.status === "unconfirmed") retryAfter.set(row,Date.now()+30*60_000);
+    }
+  }
+
   async function check() {
     for (const t of [...tasks]) {
       if (running.has(t.id) || find(t.id) !== t) continue;
@@ -300,7 +330,11 @@ export function createTimeEngine(runner, opts = {}) {
         recordRun(t, "", now.getTime(), legacyStart(t) ? "interrupted" : "missed",
           "已过一次性任务日期；未自动重跑", "", "schedule");
         save();
-      } else if (isDue(t, now)) {
+      }
+      for (const row of t.history) {
+        if (row.delivery?.status === "unconfirmed" || (t.state !== "paused" && row === t.history[0])) void reportGap(t,row);
+      }
+      if (isDue(t, now)) {
         const run = await execute(t, "schedule", localYmd(now));
         if (run.error) console.log(`[time-engine] 任务 ${t.id}：${run.error}`);
       }

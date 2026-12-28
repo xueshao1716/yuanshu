@@ -80,7 +80,7 @@ async function cycle({ wsRoot, candidates = [], rank, matcherContext = 'matcher-
     apply: p => promoteExplorePolicy(wsRoot, p.id, p, { now }) });
   ingestLatestTeamEvidence(wsRoot);
   const team = collectTeamEvidence(wsRoot);
-  return { ...result, ok: true, gate, explore: { ...ex, gate: exGate },
+  return { ...result, ok: true, eligibleEpisodes: skillRows.length, gate, explore: { ...ex, gate: exGate },
     team: { observed: team.length, accepted: team.filter(r => r.accepted).length, records: team.slice(-20) },
     note: '历史回放与后续观察均有覆盖边界，不保证未来任务不退步。' };
 }

@@ -86,7 +86,8 @@ export function createTaskEvidence({ wsRoot, rootDir, now = () => new Date().toI
         for (const kind of kinds) summary.coverage[kind]++;
       } catch { summary.invalid++; }
     }
-    const recent = new Set(runs.slice(0, 40).map(run => run.id));
+    const limit = 200;
+    const recent = new Set(runs.slice(0, limit).map(run => run.id));
     const retained = new Set(reviewIds().slice(0, MAX_REVIEWS));
     const items = runs.filter(run => recent.has(run.id) || retained.has(run.id)).map(run => {
       try {
@@ -95,7 +96,7 @@ export function createTaskEvidence({ wsRoot, rootDir, now = () => new Date().toI
           status: run.status, acceptance: r ? (reviewed.get(run.id) || get(run.id)).acceptance : 'pending', lane: run.request?.workflow === 'team-video' ? 'team' : 'task' };
       } catch { return { runId: run.id, input: '记录无法读取', at: run.createdAt, status: run.status, acceptance: 'invalid', lane: 'task' }; }
     });
-    return { items, total: runs.length, limit: 40, retainedReviews: reviewIds().length, reviewLimit: MAX_REVIEWS, summary };
+    return { items, total: runs.length, limit, retainedReviews: reviewIds().length, reviewLimit: MAX_REVIEWS, summary };
   }
   return { get, review, episodes, list, reviewedIds: reviewIds };
 }
