@@ -26,6 +26,7 @@ async function main() {
     if (f.startsWith('/api/')) {
 
       let json = { ok: true, batches: [], models: [], sessions: [], items: [], tasks: [], list: [], data: [], needsSetup: false }
+      if (f === '/api/run/overview') json = { active: [], recent: [] }
       if (f === '/api/dynamics/count') json = counts()
       if (f === '/api/dynamics') json = { ...counts(), items: rows.filter(x => (!q.get('source') || x.source === q.get('source')) && (q.get('unread') !== '1' || !x.read) && (q.get('pending') !== '1' || x.pending)).map(x => ({ ...x, unread: +!x.read, members: [x] })) }
       if (f === '/api/dynamics/detail') json = rows.find(x => x.id === q.get('id'))
@@ -63,7 +64,26 @@ async function main() {
     await loc('.mobile-tab-button').nth(1).click()
     await loc('.chat-topbar').waitFor()
     await p.waitForFunction(() => document.querySelector('.chat-topbar')?.getBoundingClientRect().top === 48)
+    // The scene must start behind the status bar, not restart below the safe inset.
+    const checkSurface = async (selector, header) => {
+      await loc(header).first().waitFor()
+      const surface = await loc(selector).evaluate(el => {
+        const shell = el.closest('.mobile-app-root'), page = getComputedStyle(el)
+        return [shell.getBoundingClientRect().top, getComputedStyle(shell).backgroundImage,
+          page.backgroundImage, page.backgroundColor]
+      })
+      assert.equal(surface[0], 0)
+      assert.notEqual(surface[1], 'none', selector + ': missing scene behind status bar')
+      assert.deepEqual(surface.slice(2), ['none', 'rgba(0, 0, 0, 0)'])
+      assert.ok((await loc(header).first().boundingBox()).y >= 48)
+    }
+    await checkSurface('[data-chat-content]', '.chat-topbar')
+    assert.equal(await loc('.chat-topbar').evaluate(el => getComputedStyle(el).backdropFilter), 'none')
     if (screenshots) await p.screenshot({ path: path.join(screenshots, 'chat.png') })
+    await loc('.mobile-tab-button').nth(2).click()
+    await checkSurface('[data-workspace=board]', '[data-workspace=board] .page-header h1')
+    await loc('.mobile-tab-button').nth(1).click()
+    await checkSurface('[data-chat-content]', '.chat-topbar')
     await click('.mobile-tab-button:last-child')
     await click('.dynamic-entry')
     await loc('.dynamic-row').first().waitFor()

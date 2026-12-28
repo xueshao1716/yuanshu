@@ -121,6 +121,8 @@
 }
 :root[data-scene] [data-chat-content] { container: scene-chat / inline-size }
 :root[data-scene=reading] { --scene-glow: #916445 }
+/* 手机由包含安全区的外壳画整幅场景，首页仍由封面接管。 */
+:root[data-scene] body .mobile-app-root:not(.mobile-home-root),
 :root[data-scene] body [data-workspace]:not([data-workspace=home]),
 :root[data-scene] body [data-chat-content] {
   background:
@@ -131,8 +133,16 @@
 :root[data-scene] .ys-intro h1 { white-space: pre-wrap; overflow-wrap: anywhere }
 :root[data-scene] :focus-visible { outline: 2px solid var(--pi-accent); outline-offset: 2px }
 :root[data-scene] ::selection { color: var(--pi-on-accent); background: var(--pi-accent) }
+:root[data-scene] body .mobile-chat-root:has(.scene-chat-actions),
 :root[data-scene] body [data-chat-content]:has(.scene-chat-actions) {
   background: radial-gradient(ellipse at 85% 30%, color-mix(in srgb, var(--scene-glow) 22%, transparent), transparent 74%), var(--pi-bg);
+}
+:root[data-scene] body .mobile-app-root:not(.mobile-home-root) :is([data-chat-content],[data-workspace]) {
+  background: transparent;
+}
+:root[data-scene] .mobile-chat-root .chat-topbar {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 .scene-chat-actions { display: flex; flex-wrap: wrap; gap: 4px }
 .scene-chat-actions button {
