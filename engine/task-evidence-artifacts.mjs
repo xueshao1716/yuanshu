@@ -23,7 +23,7 @@ export function canonicalArtifactPath(wsRoot, input) {
 }
 
 // Read-only delivery inspection. Never fetch URLs or interpret tool commands.
-export function inspectArtifacts(wsRoot, references, inspect = inspectArtifactBytes) {
+export function inspectArtifacts(wsRoot, references, inspect = inspectArtifactBytes, capture) {
   let bytes = 0;
   return [...new Set(references)].slice(0, 21).map(input => {
     let relative = String(input);
@@ -34,6 +34,7 @@ export function inspectArtifacts(wsRoot, references, inspect = inspectArtifactBy
       const file = reviewStoragePath(wsRoot, relative);
       const content = readReviewBounded(file, Math.min(8 * 1024 * 1024, 24 * 1024 * 1024 - bytes));
       bytes += content.length;
+      capture?.set(relative, content);
       return { path: relative, size: content.length, digest: evidenceHash(content), error: null, objective: inspect(relative, content) };
     } catch {
       return { path: relative.slice(0, 500), size: null, digest: null,

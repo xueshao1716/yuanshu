@@ -2,6 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 const source = name => { try { return fs.readFileSync(new URL(`../../frontend/src/${name}`, import.meta.url), 'utf8'); } catch { return ''; } };
+test('进化进度区分技术检查、技能回放和正式评分', () => {
+  const lines = source('components/panels/TaskEvidencePanel.tsx').split('\n');
+  for (const key of ['passed', 'failed', 'unverified', 'skipped', 'observed', 'top3Overlap', 'checkedAt', 'unavailable'])
+    assert.ok(lines.some(line => line.includes('technical.' + key)), key);
+  assert.ok(lines.some(line => line.includes('不计入正式评分')));
+});
 test('evolution page offers explicit review with unchecked skill labels and visible invalidation', () => {
   const panel = source('components/panels/TaskEvidencePanel.tsx');
   const editor = source('components/TaskEvidenceEditor.tsx');

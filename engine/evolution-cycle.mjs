@@ -45,10 +45,11 @@ export function runEvolutionCycle(options) {
   return promise;
 }
 async function cycle({ wsRoot, candidates = [], rank, matcherContext = 'matcher-v1', now = new Date(), taskEvidence }) {
-  const episodes = loadSkillEvidence(wsRoot, taskEvidence);
   const active = currentWeights(wsRoot);
   const context = group(matcherContext);
   const current = { id: active.id || 'matcher-current', weights: active.weights, context };
+  const technical = await taskEvidence?.technical?.refresh(rank, current);
+  const episodes = loadSkillEvidence(wsRoot, taskEvidence);
   const state = readEvolution(wsRoot, 'skill-match');
   const baseline = monitoring(state) ? state.baseline : current;
   const result = dream({ kind: 'skill-match', episodes: discovery(episodes.filter(verifiedSkillEpisode), e => e.input, now), incumbentId: baseline.id,
@@ -80,7 +81,7 @@ async function cycle({ wsRoot, candidates = [], rank, matcherContext = 'matcher-
     apply: p => promoteExplorePolicy(wsRoot, p.id, p, { now }) });
   ingestLatestTeamEvidence(wsRoot);
   const team = collectTeamEvidence(wsRoot);
-  return { ...result, ok: true, eligibleEpisodes: skillRows.length, gate, explore: { ...ex, gate: exGate },
+  return { ...result, ok: true, technical, eligibleEpisodes: skillRows.length, gate, explore: { ...ex, gate: exGate },
     team: { observed: team.length, accepted: team.filter(r => r.accepted).length, records: team.slice(-20) },
     note: '历史回放与后续观察均有覆盖边界，不保证未来任务不退步。' };
 }
@@ -88,7 +89,7 @@ async function cycle({ wsRoot, candidates = [], rank, matcherContext = 'matcher-
 export function evolutionStatus(wsRoot, { taskEvidence, now = new Date() } = {}) {
   const team = collectTeamEvidence(wsRoot);
   const skill = readEvolution(wsRoot, 'skill-match');
-  return { skill, progress: evolutionProgress(loadSkillEvidence(wsRoot, taskEvidence), skill, now),
+  return { skill, technical: taskEvidence?.technical?.status(), progress: evolutionProgress(loadSkillEvidence(wsRoot, taskEvidence), skill, now),
     explore: readEvolution(wsRoot, 'fix-attempt'), experiment: mechanismStatus(wsRoot),
     team: { observed: team.length, accepted: team.filter(r => r.accepted).length, records: team.slice(-10) } };
 }

@@ -20,7 +20,7 @@ export function readEvidenceRun(rootDir, id) {
   } catch { throw evidenceError('运行记录缺失或无法读取', 404); }
 }
 
-export function taskEvidenceSnapshot({ wsRoot, rootDir, id }) {
+export function taskEvidenceSnapshot({ wsRoot, rootDir, id, collect }) {
   const run = readEvidenceRun(rootDir, id);
   const issues = [], references = [], calls = new Map(), skills = new Set(), finished = new Set();
   let events = [], text = '', raw = '';
@@ -41,7 +41,8 @@ export function taskEvidenceSnapshot({ wsRoot, rootDir, id }) {
       if (finished.has(d.id)) issues.push('工具完成记录重复，无法确认技能来源');
       finished.add(d.id);
       const call = calls.get(d.id);
-      if (call?.name === 'activate_skill' && d.name === 'activate_skill' && d.isError === false && !d.uncertain) {
+      if (call?.name === 'activate_skill' && d.name === 'activate_skill' && d.isError === false &&
+          !call.reused && !call.uncertain && !d.reused && !d.uncertain) {
         let args = call.args;
         if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = null; } }
         const skill = args?.name || args?.skill;
@@ -59,7 +60,8 @@ export function taskEvidenceSnapshot({ wsRoot, rootDir, id }) {
     if (m[0].startsWith('!') || m[1].startsWith('/api/ws/file?') || !/^https?:/i.test(m[1])) references.push(m[1]);
   }
   const resolved = resolveDeliveryReferences(wsRoot, references, events);
-  const artifacts = inspectArtifacts(wsRoot, resolved);
+  const artifacts = inspectArtifacts(wsRoot, resolved, undefined, collect?.bytes);
+  if (collect) collect.events = events;
   if (resolved.length > 20) issues.push('交付超过 20 个文件，需单独核验');
   if (artifacts.some(a => a.error)) issues.push('部分交付文件无法核对');
   if (!text.trim() && !artifacts.length) issues.push('没有可核对的回复或交付');

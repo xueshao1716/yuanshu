@@ -4,10 +4,12 @@ import { reviewStoragePath, reviewAtomicWrite } from './review-file-safety.mjs';
 import { readReviewBounded } from './review-read.mjs';
 import { taskEvidenceSnapshot, readEvidenceRun, evidenceId, evidenceError } from './task-evidence-snapshot.mjs';
 import { summarizeObjective } from './task-evidence-objective.mjs';
+import { createObjectiveScan } from './task-objective-scan.mjs';
 
 const DIRECTORY = '记忆/做梦/任务验收';
 const MAX_REVIEWS = 200;
 export function createTaskEvidence({ wsRoot, rootDir, now = () => new Date().toISOString() }) {
+  const technical = createObjectiveScan({ wsRoot, rootDir });
   const fileFor = id => reviewStoragePath(wsRoot, `${DIRECTORY}/${evidenceId(id)}.json`);
   const reviewIds = () => {
     try { return fs.readdirSync(reviewStoragePath(wsRoot, DIRECTORY)).filter(n => /^[a-zA-Z0-9_-]+\.json$/.test(n)).map(n => n.slice(0, -5)); }
@@ -25,6 +27,7 @@ export function createTaskEvidence({ wsRoot, rootDir, now = () => new Date().toI
     const review = readReview(id);
     const acceptance = !review ? 'pending' : review.verdict === 'revoke' ? 'revoke' :
       review.digest !== snapshot.digest || (review.verdict === 'pass' && !snapshot.reviewable) ? 'stale' : review.verdict;
+    technical.apply(snapshot);
     const objective = summarizeObjective(snapshot.artifacts);
     return { ...snapshot, review, acceptance, objective,
       eligible: objective.status !== 'FAIL' && acceptance === 'pass' && review.skills.length > 0 && review.skills.every(s => snapshot.skills.includes(s)) };
@@ -46,6 +49,7 @@ export function createTaskEvidence({ wsRoot, rootDir, now = () => new Date().toI
     const record = { schema: 1, runId: id, revision: randomUUID(), digest, verdict, note: note.trim(),
       skills: verdict === 'pass' ? [...new Set(skills)] : [], at: now(), source: 'human', history };
     reviewAtomicWrite(fileFor(id), JSON.stringify(record));
+    technical.reviewed(id);
     return get(id);
   }
   function episodes() {
@@ -123,5 +127,5 @@ export function createTaskEvidence({ wsRoot, rootDir, now = () => new Date().toI
       } while (performance.now() < until);
     }
   }
-  return { get, review, episodes, list, listAsync, reviewedIds: reviewIds };
+  return { get, review, episodes, list, listAsync, reviewedIds: reviewIds, technical };
 }

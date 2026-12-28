@@ -16,6 +16,7 @@ export default function TaskEvidencePanel() {
   const status = useSWR('task-evidence-status', TaskEvidenceApi.status, { refreshInterval: 30000 })
   const detail = useSWR(selected ? ['task-evidence-detail', selected] : null, () => TaskEvidenceApi.get(selected), { revalidateOnFocus: false })
   const progress = status.data?.evolution.progress
+  const technical = status.data?.evolution.technical
   const team = status.data?.evolution.team
   const refresh = async () => { await Promise.all([list.mutate(), status.mutate(), detail.mutate()]) }
   const evaluate = async () => {
@@ -34,6 +35,20 @@ export default function TaskEvidencePanel() {
     {progress && <div className="space-y-2 text-[13px] text-pi-dim" aria-label="进化进度">
       <h4 className="font-medium text-pi-text">进化进度 · {phases[progress.phase] || progress.phase}</h4>
       <p>技能观察 {progress.observed} 条 · 可评分 {progress.qualified} 条 · 去重任务 {progress.groups} 组</p>
+      {!technical ? <p>暂无成果检查结果。可点击「复核进化证据」开始检查。</p>
+        : technical.unavailable === true ? <p role="alert">本次成果检查未完成。可稍后再次复核，人工验收仍可用。</p>
+        : <div className="space-y-1 tabular-nums leading-relaxed">
+          <p className="text-pi-text">成果技术检查 · {new Date(technical.checkedAt).toLocaleString()}</p>
+          <div className="flex flex-wrap gap-x-4">
+            <span>通过 {technical.passed}</span>
+            <span>发现问题 {technical.failed}</span>
+            <span>未验证 {technical.unverified}</span>
+            <span>未进入检查 {technical.skipped}</span>
+          </div>
+          <p>通过检查且有技能记录的待验收任务 {technical.observed} 条。
+            {technical.top3Overlap === null ? '尚未回放推荐。' : `其中 ${technical.top3Overlap} 条的实际技能出现在当前推荐前三名。`}</p>
+          <p>技术检查不代替人工验收，推荐重合不计入正式评分。</p>
+        </div>}
       {list.data && <>
         <p>任务验收：合格 {list.data.summary.pass} · 有问题 {list.data.summary.fail} · 已失效 {list.data.summary.stale} · 已撤销 {list.data.summary.revoke} · 异常 {list.data.summary.invalid}</p>
         <p>合格交付覆盖：{Object.entries({ text: '文字', image: '图片', document: '文档', code: '代码', media: '影音', other: '其他' })

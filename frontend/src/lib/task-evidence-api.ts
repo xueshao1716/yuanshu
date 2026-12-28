@@ -23,6 +23,8 @@ export interface EvolutionProgress {
 }
 export interface EvidenceStatus {
   evolution: { progress: EvolutionProgress; team: { observed: number; accepted: number }
+    technical?: { unavailable: true } | { unavailable?: false; checkedAt: string; passed: number; failed: number
+      skipped: number; unverified: number; observed: number; top3Overlap: number | null } | null
     explore: { phase: string; reason: string } | null }
 }
 export const acceptanceLabels: Record<Acceptance, string> = {
