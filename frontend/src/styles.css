@@ -17,6 +17,12 @@ html, body, #root { height: 100%; }
 html[data-zoom] body { zoom: var(--pi-ui-zoom, 1); }
 html[data-zoom] .mobile-app-root, html[data-zoom] .mobile-app-root > .utility-panel { height: calc(var(--pi-viewport-height) / var(--pi-ui-zoom, 1)); }
 html[data-zoom] .min-h-\[100dvh\] { min-height: calc(100dvh / var(--pi-ui-zoom, 1)); }
+.mobile-launch {
+  min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 12px;
+  color: white; font-size: 21px; letter-spacing: .2em; text-indent: .2em;
+  background: radial-gradient(ellipse at 50% 110%, #e3b78e, transparent 60%), linear-gradient(#10293e, #397887 74%, #244f5e);
+}
+.mobile-launch img { width: 68px; filter: brightness(0) invert(1) }
 .mobile-app-root {
   --pi-native-keyboard-inset: 0px;
   height: 100vh;

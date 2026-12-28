@@ -201,6 +201,10 @@ function PageBody({ route }: { route: Route }) {
   return null
 }
 
+function MobileLaunch() {
+  return <div role="status" className="mobile-launch"><img src="/branding/yuanshu-mark.svg" alt=""/>元枢</div>
+}
+
 export default function AppLayout() {
   const { authed, token, login, logout, selectSession, currentSessionId } = useApp()
   const themeReady = useThemePreferences(authed)
@@ -428,14 +432,14 @@ export default function AppLayout() {
     </Suspense>
   )
 
-  if (setupPhase === 'checking') return <ShellFrame><div className="flex-1 flex items-center justify-center bg-pi-bg text-pi-dim text-sm" role="status">正在连接...</div></ShellFrame>
+  if (setupPhase === 'checking') return isMobile ? <MobileLaunch/> : <ShellFrame><div className="flex-1 flex items-center justify-center bg-pi-bg text-pi-dim text-sm" role="status">正在连接...</div></ShellFrame>
   if (!authed) return <ShellFrame><Login /></ShellFrame>
   // 向导排在主题加载之前：新装时先走完 令牌 → 模型 → 灵魂
   if (needsSetup) return <ShellFrame><SetupWizard onDone={() => {
     setSetupPhase('none')
     try { if (location.search.includes('setup=1')) history.replaceState(null, '', location.pathname + location.hash) } catch {}
   }} /></ShellFrame>
-  if (!themeReady) return <ShellFrame><div className="flex-1 flex items-center justify-center bg-pi-bg text-pi-dim text-sm" role="status">正在加载工作区...</div></ShellFrame>
+  if (!themeReady) return isMobile ? <MobileLaunch/> : <ShellFrame><div className="flex-1 flex items-center justify-center bg-pi-bg text-pi-dim text-sm" role="status">正在加载工作区...</div></ShellFrame>
 
   /* ── 页面容器（非 chat 路由共用）── */
   // min-w-0：flex 子项默认 min-width:auto，内部宽表格会把整页撑出横向滚动（M3 手机审计修复）
