@@ -251,6 +251,34 @@ export function getSessionListAsync() {
 }
 export function invalidateSessionCache() { sessionListCache = null; scanning = null; }
 
+// A reconnect can race the list worker. Never build a second, synchronous
+// index for GET messages. Match a unique SDK filename and verify the header;
+// use the shared worker for large, ambiguous or legacy filenames.
+export async function findSessionAsync(id) {
+  if (!id) return null;
+  const cached = sessionListCache?.find(s => s.id === id);
+  if (cached) return cached;
+  const candidates = scanSessionFiles().filter(file => {
+    const stem = path.basename(file, ".jsonl");
+    return stem === id || stem.endsWith("_" + id);
+  });
+  if (candidates.length === 1) {
+    const file = candidates[0];
+    try {
+      const st = await fs.promises.stat(file);
+      if (st.size <= 4 * 1024 * 1024) {
+        const info = parseSessionFileCached(file);
+        if (info.id === id) {
+          if (sessionListCache && !sessionListCache.some(s => s.id === id)) invalidateSessionCache();
+          return formatSessions([{ ...info, fileMtimeMs: st.mtimeMs }])[0];
+        }
+      }
+    } catch { /* deleted or moved while locating the session */ }
+  }
+  if (sessionListCache) invalidateSessionCache();
+  return (await getSessionListAsync()).find(s => s.id === id) || null;
+}
+
 // 按 id 查会话：缓存里没有就强制重扫一次再查。
 // 为什么必须自愈（2026-09-18 真机 bug）：新建会话的 JSONL 是**懒落盘**的（SDK 在出现 assistant
 // 消息前不写文件）。缓存可能在这之前就建好了，于是文件已经在盘上、列表里却没有它 →

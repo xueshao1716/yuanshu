@@ -5,6 +5,7 @@ import { readReviewBounded } from './review-read.mjs';
 import { taskEvidenceSnapshot, readEvidenceRun, evidenceId, evidenceError } from './task-evidence-snapshot.mjs';
 import { summarizeObjective } from './task-evidence-objective.mjs';
 import { createObjectiveScan } from './task-objective-scan.mjs';
+import { prepareEvents } from './task-evidence-reader.mjs';
 
 const DIRECTORY = '记忆/做梦/任务验收';
 const MAX_REVIEWS = 200;
@@ -22,8 +23,12 @@ export function createTaskEvidence({ wsRoot, rootDir, now = () => new Date().toI
       return r;
     } catch (e) { if (e.code === 'ENOENT') return null; throw evidenceError('验收记录损坏，无法安全覆盖', 409); }
   }
-  function get(id) {
-    const snapshot = taskEvidenceSnapshot({ wsRoot, rootDir, id });
+  async function getAsync(id) {
+    const prepared = await prepareEvents(rootDir, readEvidenceRun(rootDir, id));
+    return get(id, prepared);
+  }
+  function get(id, prepared) {
+    const snapshot = taskEvidenceSnapshot({ wsRoot, rootDir, id, prepared });
     const review = readReview(id);
     const acceptance = !review ? 'pending' : review.verdict === 'revoke' ? 'revoke' :
       review.digest !== snapshot.digest || (review.verdict === 'pass' && !snapshot.reviewable) ? 'stale' : review.verdict;
@@ -32,8 +37,7 @@ export function createTaskEvidence({ wsRoot, rootDir, now = () => new Date().toI
     return { ...snapshot, review, acceptance, objective,
       eligible: objective.status !== 'FAIL' && acceptance === 'pass' && review.skills.length > 0 && review.skills.every(s => snapshot.skills.includes(s)) };
   }
-  function review(id, body = {}) {
-    const current = get(id);
+  function save(id, current, body = {}) {
     const { verdict, digest, revision, skills, note } = body;
     if (current.lane === 'team') throw evidenceError('天团交付请使用原有送审流程');
     if (digest !== current.digest || revision !== (current.review?.revision || null)) throw evidenceError('记录已经变化，请刷新并重新核对', 409);
@@ -50,7 +54,16 @@ export function createTaskEvidence({ wsRoot, rootDir, now = () => new Date().toI
       skills: verdict === 'pass' ? [...new Set(skills)] : [], at: now(), source: 'human', history };
     reviewAtomicWrite(fileFor(id), JSON.stringify(record));
     technical.reviewed(id);
+  }
+  function review(id, body) {
+    save(id, get(id), body);
     return get(id);
+  }
+  async function reviewAsync(id, body) {
+    const prepared = await prepareEvents(rootDir, readEvidenceRun(rootDir, id));
+    // Recheck identity, current artifacts and revision in the same turn as the write.
+    save(id, get(id, prepared), body);
+    return get(id, prepared);
   }
   function episodes() {
     const result = [];
@@ -80,7 +93,7 @@ export function createTaskEvidence({ wsRoot, rootDir, now = () => new Date().toI
     for (const id of reviewIds().slice(0, MAX_REVIEWS)) {
       yield;
       try {
-        const row = get(id); reviewed.set(id, row);
+        const row = get(id, yield id); reviewed.set(id, row);
         if (row.acceptance in summary) summary[row.acceptance]++;
         if (row.eligible) summary.eligible++;
         if (row.acceptance !== 'pass') continue;
@@ -104,7 +117,7 @@ export function createTaskEvidence({ wsRoot, rootDir, now = () => new Date().toI
       try {
         const r = readReview(run.id);
         items.push({ runId: run.id, input: String(run.request?.message || run.input?.messagePreview || '').slice(0, 160), at: run.createdAt,
-          status: run.status, acceptance: r ? (reviewed.get(run.id) || get(run.id)).acceptance : 'pending', lane: run.request?.workflow === 'team-video' ? 'team' : 'task' });
+          status: run.status, acceptance: r ? (reviewed.get(run.id) || get(run.id, yield run.id)).acceptance : 'pending', lane: run.request?.workflow === 'team-video' ? 'team' : 'task' });
       } catch { items.push({ runId: run.id, input: '记录无法读取', at: run.createdAt, status: run.status, acceptance: 'invalid', lane: 'task' }); }
       yield;
     }
@@ -118,14 +131,20 @@ export function createTaskEvidence({ wsRoot, rootDir, now = () => new Date().toI
   }
   async function listAsync() {
     const steps = listSteps();
+    let prepared;
     for (;;) {
       await new Promise(resolve => setImmediate(resolve));
       const until = performance.now() + 8;
       do {
-        const step = steps.next();
+        const step = steps.next(prepared);
+        prepared = undefined;
         if (step.done) return step.value;
+        if (step.value) {
+          try { prepared = await prepareEvents(rootDir, readEvidenceRun(rootDir, step.value)); }
+          catch { prepared = null; }
+        }
       } while (performance.now() < until);
     }
   }
-  return { get, review, episodes, list, listAsync, reviewedIds: reviewIds, technical };
+  return { get: id => get(id), getAsync, review, reviewAsync, episodes, list, listAsync, reviewedIds: reviewIds, technical };
 }

@@ -33,6 +33,26 @@ function captureJson() {
   };
 }
 
+test("冷启动读取单个会话不在主线程解析无关文件，文件名不匹配时仍能自愈", async t => {
+  const api = await import("../../engine/session/files.mjs");
+  const lookup = api.findSessionAsync || api.findSession;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "yuanshu-cold-"));
+  t.after(() => { invalidateSessionCache(); fs.rmSync(root, { recursive: true, force: true }); });
+  const dir = path.join(root, "sessions");
+  fs.mkdirSync(dir);
+  initSessionFiles({ sessionsDir: dir });
+  const other = sessionFile(dir, "other", 100);
+  const target = sessionFile(dir, "target", 200);
+  const read = t.mock.method(fs, "readFileSync");
+  assert.equal((await lookup("target")).file, target);
+  assert.ok(!read.mock.calls.some(c => c.arguments[0] === other));
+  await api.getSessionListAsync();
+  const older = path.join(dir, "legacy.jsonl");
+  fs.renameSync(sessionFile(dir, "late", 300), older);
+  assert.equal((await lookup("late")).file, older);
+  assert.equal(await lookup("missing"), null);
+});
+
 test("冷启动会话列表让出主线程、共享扫描且失效后不回填旧结果", async t => {
   const api = await import("../../engine/session/files.mjs");
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "yuanshu-list-"));

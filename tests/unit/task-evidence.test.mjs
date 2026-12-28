@@ -232,7 +232,7 @@ test('older tasks can still be selected for manual evidence review', t=>{
   assert.ok(list.items.some(x=>x.runId===run.id));
 });
 
-test('large complete event logs still need verified tool calls and human review', t => {
+test('large complete event logs still need verified tool calls and human review', async t => {
   const {rootDir,service,run}=fixture(t);
   const file=path.join(rootDir,'events',run.id+'.jsonl');
   const extend=seq=>fs.appendFileSync(file,JSON.stringify({seq,runId:run.id,sessionId:run.sessionId,
@@ -243,7 +243,44 @@ test('large complete event logs still need verified tool calls and human review'
   assert.deepEqual(row.skills,['image-generation']);
   assert.equal(row.acceptance,'pending');
   extend(5);
-  assert.equal(service.get(run.id).reviewable,false);
+  const large = service.get(run.id);
+  assert.ok(large.reviewable);
+  assert.notEqual(large.digest, row.digest);
+  assert.equal(large.eligible, false);
+  const { createTaskEvidenceApi } = await import('../../engine/task-evidence-api.mjs');
+  const api = createTaskEvidenceApi({ service, json: (_, code, body) => body });
+  let yielded = false;
+  setImmediate(() => { yielded = true; });
+  assert.deepEqual(await api.get({}, run.id), large);
+  assert.ok(yielded);
+  const body = { digest: large.digest, revision: null, verdict: 'pass', skills: large.skills, note: '人工确认' };
+  assert.equal((await api.review({}, run.id, body)).eligible, true);
+  assert.equal((await service.listAsync()).summary.pass, 1);
+  const replacement = file + '.new';
+  fs.writeFileSync(replacement, fs.readFileSync(file,'utf8').replace('xxxxx','yxxxx'));
+  fs.renameSync(replacement, file);
+  assert.equal((await api.get({}, run.id)).acceptance, 'stale');
+  await assert.rejects(api.review({}, run.id, body), { statusCode: 409 });
+  fs.appendFileSync(file,'{broken');
+  const broken = await api.get({}, run.id);
+  assert.equal(broken.reviewable, false);
+  assert.deepEqual(broken.skills, []);
+  assert.equal(broken.text, '');
+});
+
+test('old digests remain stable and every event after 10000 is checked', async t => {
+  const {rootDir, service, run, store} = fixture(t);
+  const file = path.join(rootDir, 'events', run.id+'.jsonl');
+  const original = service.get(run.id);
+  const { evidenceHash } = await import('../../engine/task-evidence-artifacts.mjs');
+  assert.equal(original.digest, evidenceHash(JSON.stringify({ id: run.id, status: 'completed',
+    request: store.get(run.id).request, input: original.input, raw: fs.readFileSync(file,'utf8'), artifacts: [] })));
+  const line = (seq, sessionId = run.sessionId) => JSON.stringify({seq, sessionId, runId:run.id,
+    type:'checkpoint', data:{note:'中文'}}) + '\r\n';
+  fs.appendFileSync(file, Array.from({length:10000}, (_, i) => line(i+4)).join(''));
+  assert.ok(service.get(run.id).reviewable);
+  fs.appendFileSync(file, line(10004, 'foreign'));
+  assert.equal(service.get(run.id).reviewable, false);
 });
 
 test('hardlinked and oversized artifacts cannot pass', t => {

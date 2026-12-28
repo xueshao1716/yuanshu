@@ -27,7 +27,15 @@ export function initStatsApi({ getAgentDir = null, cwd = "", DefaultResourceLoad
 const __usageCache = new Map(); // file -> { mtimeMs, size, entries }
 // 2026-10-24：大文件走流式解析，避免一次读 37MB 把事件循环按住
 const BIG_FILE_BYTES = 4 * 1024 * 1024;
+const pendingUsage = new Map();
 async function sessionUsageEntriesAsync(file) {
+  if (pendingUsage.has(file)) return pendingUsage.get(file);
+  const reading = readSessionUsage(file);
+  pendingUsage.set(file, reading);
+  try { return await reading; }
+  finally { pendingUsage.delete(file); }
+}
+async function readSessionUsage(file) {
   let st; try { st = await fs.promises.stat(file); } catch { return null }
   if (st.size <= BIG_FILE_BYTES) return sessionUsageEntries(file);
   const hit = __usageCache.get(file);
@@ -47,6 +55,7 @@ async function sessionUsageEntriesAsync(file) {
       let c = u.cost;
       if (c && typeof c === "object") c = c.total || c.input || 0;
       entries.push({
+        day: String(e.timestamp || "").slice(0, 10), entryId: e.id,
         provider: e.message.provider || "unknown",
         model: e.message.model || "unknown",
         input: u.input || 0, output: u.output || 0,
@@ -74,6 +83,7 @@ function sessionUsageEntries(file) {
       let c = u.cost;
       if (c && typeof c === "object") c = c.total || c.input || 0;
       entries.push({
+        day: String(e.timestamp || "").slice(0, 10), entryId: e.id,
         provider: e.message.provider || "unknown",
         model: e.message.model || "unknown",
         input: u.input || 0, output: u.output || 0,
@@ -174,24 +184,18 @@ export async function handleDailyStats(res) {
     });
   }
   const byKey = new Map(days.map(d => [d.key, d]));
-  for (const file of scanSessionFiles()) {
-    try {
-      for (const line of fs.readFileSync(file, "utf8").split("\n")) {
-        if (!line) continue;
-        let e; try { e = JSON.parse(line); } catch { continue; }
-        if (!e || e.type !== "message" || e.message?.role !== "assistant" || !e.message?.usage) continue;
-        const key = String(e.timestamp || "").slice(0, 10);
-        const d = byKey.get(key);
-        if (!d) continue;
-        const u = e.message.usage;
-        let c = u.cost;
-        if (c && typeof c === "object") c = c.total || c.input || 0;
-        d.input += u.input || 0; d.output += u.output || 0;
-        d.cost += typeof c === "number" ? c : 0; d.messages++;
-        if (e.id && typeof e.id === "string") d.sessions.add(e.id);
-      }
-    } catch {}
+  const files = scanSessionFiles();
+  for (let i = 0; i < files.length; i++) {
+    if (i % 20 === 0) await new Promise(resolve => setImmediate(resolve));
+    for (const e of await sessionUsageEntriesAsync(files[i]) || []) {
+      const d = byKey.get(e.day);
+      if (!d) continue;
+      d.input += e.input; d.output += e.output;
+      d.cost += e.cost; d.messages++;
+      if (e.entryId && typeof e.entryId === "string") d.sessions.add(e.entryId);
+    }
   }
+  pruneUsageCache(files);
   const out = {
     days: days.map(d => ({ day: d.key, label: d.label, input: d.input, output: d.output, cost: Math.round(d.cost * 10000) / 10000, messages: d.messages, sessions: d.sessions.size })),
     updatedAt: new Date().toISOString(),

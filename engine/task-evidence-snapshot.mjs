@@ -3,6 +3,7 @@ import { readReviewBounded } from './review-read.mjs';
 import { evidenceHash, inspectArtifacts } from './task-evidence-artifacts.mjs';
 import { resolveDeliveryReferences } from './task-evidence-deliveries.mjs';
 import { evidenceSubagents } from './task-evidence-subagents.mjs';
+import { eventStamp, readEvidenceEvents } from './task-evidence-events.mjs';
 
 export function evidenceError(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
@@ -20,15 +21,15 @@ export function readEvidenceRun(rootDir, id) {
   } catch { throw evidenceError('运行记录缺失或无法读取', 404); }
 }
 
-export function taskEvidenceSnapshot({ wsRoot, rootDir, id, collect }) {
+export function taskEvidenceSnapshot({ wsRoot, rootDir, id, collect, prepared }) {
   const run = readEvidenceRun(rootDir, id);
   const issues = [], references = [], calls = new Map(), skills = new Set(), finished = new Set();
   let events = [], text = '', raw = '';
   try {
-    raw = readReviewBounded(reviewStoragePath(rootDir, `events/${id}.jsonl`), 8 * 1024 * 1024).toString('utf8');
-    events = raw.split('\n').filter(Boolean).map(line => JSON.parse(line));
-    if (!events.length || events.length > 10000 || events.some((e, i) => e.runId !== id || e.sessionId !== run.sessionId || e.seq !== i + 1))
-      throw new Error('incomplete or foreign events');
+    const result = prepared === undefined ? readEvidenceEvents(rootDir, id, run.sessionId) : prepared;
+    if (!result || result.sessionId !== run.sessionId || result.stamp !== eventStamp(rootDir, id))
+      throw new Error('changed events');
+    ({ events, raw } = result);
   } catch { issues.push('运行事件不完整、过大或不属于这次任务'); events = []; }
   for (const e of events) {
     const d = e.data || {};

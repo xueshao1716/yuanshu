@@ -12,6 +12,7 @@ import { createTeamChat, isTeamRequest } from "./engine/team-chat.mjs";
 import { createTeamApi } from "./engine/team-api.mjs";
 import { createTeamRunRead } from "./engine/team-run-read.mjs";
 import { monitorEventLoopDelay } from "node:perf_hooks";
+import { createStallSampler } from "./engine/loop-stall.mjs";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { fileURLToPath } from "node:url";
@@ -122,7 +123,7 @@ import { auditCanvas, formatAudit } from "./engine/canvas-audit.mjs";
 import { createSoilReader } from "./engine/aibody-soil.mjs";
 // ── 会话解析纯函数（拆模块）：消息/文本/图片/文件提取 ──
 import { extractMessages, extractText, extractImages, extractFiles, resolveLeafId, windowMessages } from "./engine/session/utils.mjs";
-import { initSessionFiles, scanSessionFiles, parseSessionFile, parseSessionFileCached, readEntriesFromFile, getSessionList, getSessionListAsync, findSession, invalidateSessionCache, extractMessageFiles, extractMessageImages } from "./engine/session/files.mjs";
+import { initSessionFiles, scanSessionFiles, parseSessionFile, parseSessionFileCached, readEntriesFromFile, getSessionList, getSessionListAsync, findSession, findSessionAsync, invalidateSessionCache, extractMessageFiles, extractMessageImages } from "./engine/session/files.mjs";
 // ── 统一 HTTP 客户端（拆模块）：原生 fetch + 自动系统代理（env → Windows 注册表），替代 python 子进程 ──
 import { httpJsonFetch, httpBufferFetch } from "./engine/http.mjs";
 import { createReplyTts } from './engine/reply-tts.mjs';
@@ -4015,9 +4016,8 @@ function latestSessionId() {
 
 // GET /api/sessions/:id/messages
 async function handleMessages(res, id, req, url) {
-  // findSession 而不是 getSessionList().find：新建会话的文件是懒落盘的，列表缓存可能比它早，
-  // 直接查缓存会 404"会话不存在"——前端上传后刷新消息就卡在这里（真机 bug：卡片不显示）。
-  const found = findSession(id);
+  // 新会话懒落盘时仍可自愈；冷启动不在主线程同步扫描所有会话。
+  const found = await findSessionAsync(id);
   if (!found || !found.file || !fs.existsSync(found.file)) return json(res, 404, { error: "会话不存在" });
   const entries = readEntriesFromFile(found.file);
   const leafId = resolveLeafId(entries, url?.searchParams?.get("leafId") || null);
@@ -10039,27 +10039,23 @@ function recordSlowRequest(entry) {
 try {
   const lag = monitorEventLoopDelay({ resolution: 20 });
   lag.enable();
+  const sampler = createStallSampler();
+  const sampleLag = () => sampler.sample(performance.now(), Date.now(), globalThis.__inflight);
+  setInterval(sampleLag, 50).unref?.();
   const lagFile = path.join(WS_ROOT, "记忆", "运行时", "事件循环停顿.jsonl");
-  try { fs.appendFileSync(lagFile, JSON.stringify({ at: new Date().toISOString(), pid: process.pid, mounted: true, note: "loop-lag 监测已挂上（>500ms 记一条）" }) + "\n"); } catch {}
+  try { fs.appendFileSync(lagFile, JSON.stringify({ at: new Date().toISOString(), pid: process.pid, mounted: true, note: "loop-lag 监测已挂上（>2000ms 记一条）" }) + "\n"); } catch {}
   setInterval(() => {
+    sampleLag();
+    const peak = sampler.take();
     const maxMs = Math.round(lag.max / 1e6);
+    const matched = peak && Math.abs(peak.sampleMs - maxMs) <= 100 ? peak : null;
     // 2026-10-20：阈值 500ms 太敏感——实测一天写 29741 行 / 2.7MB，噪声盖住真问题。
     // 抬到 2000ms 才落盘；真正要看的 5s/10s 级停顿不会漏。
     if (maxMs > 2000) {
       if(maxMs>5000) { stalls.count++; stalls.maxMs=Math.max(stalls.maxMs,maxMs); }
       const line = JSON.stringify({
         at: new Date().toISOString(), pid: process.pid, maxMs,
-        // 2026-10-20：只记"窗口内最大值"定位不到肇事请求，补一个停顿起点，
-        // 事后能拿它去对服务日志里那个时间点之前最后几条请求。
-        stallFrom: new Date(Date.now() - maxMs).toISOString(),
-        // 停顿期间在途的请求（最老的 3 条）：区分"某个请求卡死"还是"整机被拖住/GC"
-        inflightTop: (() => {
-          try {
-            const now = Date.now();
-            return [...(globalThis.__inflight || new Map())].map(([id, v]) => ({ id, path: v.path, ms: now - v.at }))
-              .sort((a, b) => b.ms - a.ms).slice(0, 3);
-          } catch { return []; }
-        })(),
+        ...(matched || { stallFrom: null, stallUntil: null, inflightTop: [], sampledGap: peak }),
         meanMs: Math.round(lag.mean / 1e6), p99Ms: Math.round(lag.percentile(99) / 1e6),
         rssMB: Math.round(process.memoryUsage().rss / 1048576),
       });
@@ -10069,7 +10065,7 @@ try {
         fs.appendFileSync(lagFile, line + "\n");
       } catch {}
       console.log("[loop-lag]", line);
-      if (maxMs > 5000) console.log(`[loop-stall] 事件循环停了 ${maxMs}ms（起点 ${new Date(Date.now() - maxMs).toISOString()}，rss ${Math.round(process.memoryUsage().rss / 1048576)}MB）`);
+      if (maxMs > 5000) console.log(`[loop-stall] 事件循环停了 ${maxMs}ms（采样起点 ${matched?.stallFrom || "未匹配"}，rss ${Math.round(process.memoryUsage().rss / 1048576)}MB）`);
       // 2026-10-22：卡顿 >30s 可能触发 watchdog 强杀，事后没人知道。
       // 卡顿当口用系统通知留一条（一小时内只提醒一次，避免刷屏）。
       // 2026-10-25：文案里原来写死"180 秒"——阈值早在 10-23 就调到 300 了，用户照着一个不存在的
@@ -10099,7 +10095,7 @@ try {
     }
     lag.reset();
   }, 30000).unref?.();
-  console.log("  [loop-lag] 事件循环停顿监测已挂上（>500ms 记一条：记忆/运行时/事件循环停顿.jsonl）");
+  console.log("  [loop-lag] 事件循环停顿监测已挂上（>2000ms 记一条：记忆/运行时/事件循环停顿.jsonl）");
 } catch (e) { console.log("[loop-lag] 挂载失败:", String(e?.message || e).slice(0, 100)); }
 
 // ── 守护心跳（2026-10-25）────────────────────────────────────────────
