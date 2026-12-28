@@ -4,7 +4,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
-import { createNotifier, execNotifyUser } from '../../engine/notifier.mjs'
+import { createNotifier as makeNotifier, execNotifyUser } from '../../engine/notifier.mjs'
+
+const wsRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'notifier-ws-'))
+const createNotifier = options => makeNotifier({ wsRoot, ...options })
 
 const quiet = { warn() {} }
 const fakeRes = () => { const out = []; return { out, writableEnded: false, writeHead() {}, write: (s) => out.push(s) } }
@@ -64,6 +67,18 @@ test('微信：开了就发；没开或失败如实告诉智能体，不假装�
   const tool = await execNotifyUser(off, { title: 'T', body: 'B' }, { sessionId: 's' })
   assert.match(tool.text, /微信没发出去/)
   assert.equal((await execNotifyUser(off, { title: '' }, {})).isError, true)
+})
+
+test('长通知在客户端完整保留，微信整篇交给桥接层统一编号', async () => {
+  const sent = []
+  const n = createNotifier({ log: quiet, wechat: { notifyOwner: async (text) => { sent.push(text) } } })
+  const body = Array.from({ length: 100 }, (_, i) => `第${i + 1}段：这里是可读的完整工作进展和结果说明。`).join('\n\n')
+  const result = await n.notify({ title: '晚报', body, kind: 'night', toWechat: true })
+  assert.equal(n.list()[0].body, body)
+  assert.equal(result.wechat, 'sent')
+  assert.equal(sent.length, 1)
+  assert.ok(sent[0].includes(body))
+  assert.ok(sent.join('\n').includes('第30段：这里是可读的完整工作进展和结果说明。'))
 })
 
 test('接线：server 注册 notify_user / 通知流 / run 与定时任务终态钩子；Capacitor 安卓壳带下载桥', () => {

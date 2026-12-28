@@ -9,6 +9,45 @@ test('动态在手机和电脑导航常驻，补发不弹，网页通知绑定�
   has('frontend/src/lib/notify.ts','notice.onclick')
   has('frontend/src/lib/notify.ts','notifyDynamic')
 })
+test('网页、桌面和安卓显示同一条动态正文，点击仍定位到本次事件',async t=>{
+  const {notifyTaskDone}=await import('../../frontend/src/lib/notify.ts')
+  const target={workspace:'a'.repeat(24),id:'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'}
+  const body='核查完毕。\n下一步：明早确认。'
+  let notice,clicked,desktop,mobile
+  t.after(()=>{ delete globalThis.window; delete globalThis.Notification })
+  globalThis.window={focus(){},dispatchEvent:e=>{clicked=e.detail}}
+  globalThis.Notification=class {
+    static permission='granted'
+    constructor(title,options){notice=this;this.options=options}
+    close(){}
+  }
+  await notifyTaskDone('晚报',body,undefined,target)
+  assert.deepEqual(notice.options,{body,tag:target.id})
+  notice.onclick()
+  assert.deepEqual(clicked,target)
+  await notifyTaskDone('晚报','',undefined,target)
+  assert.match(notice.options.body,/查看本次详情/)
+  window.__TAURI__={core:{invoke:async(cmd,args)=>{
+    if(cmd==='notify_dynamic') desktop=args
+    return true
+  }}}
+  await notifyTaskDone('晚报',body,undefined,target)
+  assert.deepEqual(desktop,{...target,title:'晚报',body})
+  window.YuanshuBridge={notifyDynamic:(...args)=>{mobile=args}}
+  await notifyTaskDone('晚报',body,undefined,target)
+  assert.deepEqual(mobile,['晚报',body,target.workspace,target.id])
+})
+test('汇报弹窗展示多行正文并提示查看详情，列表仍用短预览',()=>{
+  const f='frontend/src/components/DynamicCenter.tsx'
+  const css='frontend/src/components/dynamic-center.css'
+  has(f,"['task','morning','night'].includes(notice.kind)")
+  has(f,'data-report={isReport}')
+  has(f,'查看汇报详情')
+  has(f,'direct({workspace:notice.workspace!,id:notice.id})')
+  has(f,'detail.original?.result || detail.body')
+  has(css,'.dynamic-toast[data-report=true] span { -webkit-line-clamp:5; white-space:pre-line')
+  assert.ok(source(css).split('\n').some(line=>line.includes('.dynamic-list span') && line.includes('line-clamp:2')))
+})
 test('工作台校验、只读详情与分析草稿',()=>{
   const f='frontend/src/components/DynamicCenter.tsx'
   has(f,'/api/dynamics/detail?')

@@ -137,6 +137,7 @@ export default function DynamicCenter({ mobile, studio, analyze, openRef, onUnre
   const chat=(id?:string)=>id && sessions.some(s=>s.id===id) &&
     <button onClick={()=>{show(false);selectSession(id);location.hash='#/chat'}}>回到原对话</button>
   const trigger=studio?'':'desktop-rail-item flex items-center gap-2'
+  const isReport=notice && ['task','morning','night'].includes(notice.kind)
   const toggleRead = detail && target && <button disabled={saving} onClick={()=>void mark({...target,read:!detail.read})}>{detail.read?'标为未读':'标为已读'}</button>
   return <>
     <ImageStrip/>
@@ -146,8 +147,10 @@ export default function DynamicCenter({ mobile, studio, analyze, openRef, onUnre
       {!!counts?.unread && <b>{counts.unread>99?'99+':counts.unread}</b>}
     </button>}
     {!open && notice?.workspace && notice.workspace===counts?.workspace && createPortal(
-      <button className="dynamic-toast" onClick={()=>direct({workspace:notice.workspace!,id:notice.id})}>
-        <strong>{notice.title}</strong><span>{notice.body}</span></button>,document.body)}
+      <button className="dynamic-toast" data-report={isReport} onClick={()=>direct({workspace:notice.workspace!,id:notice.id})}>
+        <strong>{notice.title}</strong><span>{notice.body}</span>
+        {isReport && <small>查看汇报详情</small>}
+      </button>,document.body)}
     <Dialog.Root open={open} onOpenChange={value=>value ? show(true) : back()}><Dialog.Portal>
       <Dialog.Overlay className="dynamic-mask"/>
       <Dialog.Content className="dynamic-center" data-mobile={mobile} aria-describedby={undefined}>
@@ -185,11 +188,11 @@ export default function DynamicCenter({ mobile, studio, analyze, openRef, onUnre
               <small>{sources[detail.source]} · {new Date(detail.ts).toLocaleString()} · {detail.status}</small>
               <h2>{detail.title}</h2>
               {detail.durationMs!=null && <small>用时 {Math.round(detail.durationMs/1000)} 秒</small>}
-              <p>{detail.body}</p>
+              <p>{detail.original?.result || detail.body}</p>
               {detail.batchId && <ImageBatch id={detail.batchId} workspace={target.workspace}/>}
               {detail.issues?.map((i,k)=><section key={k}><strong>{i.title}</strong><p>{i.detail} {i.evidence}</p>{chat(i.sessionId)}</section>)}
               {!detail.original && !detail.batchId && <small>仅保存摘要{['watchdog','task'].includes(detail.source)?' · 原记录已不可用':''}</small>}
-              {detail.original?.result && <details><summary>查看本次结果{detail.original.truncated?'（仅保存摘要）':''}</summary><p>{detail.original.result}</p></details>}
+              {detail.original?.truncated && <small>任务记录已达到保存上限，可能未显示全文。</small>}
               <footer>
                 {!mobile && toggleRead}
                 {chat(detail.sessionId)}

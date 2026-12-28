@@ -17,6 +17,8 @@ import { loadPromises, recordPromises } from "./promises.mjs";
 import { normalizeActionKind } from "./reflection-exec.mjs";
 import { recentLessonTopics } from "./lesson-promotion.mjs";
 
+import { buildAuditDigest } from "./audit-digest.mjs";
+
 const READ_TOOLS = new Set(["read", "web_search", "search_files"]);
 const CLIP_CAP = 6000;
 const BODY_SESSIONS = 6;          // 最多读几个会话的正文
@@ -225,14 +227,27 @@ export function timeTaskKind(task) {
   return "general";
 }
 
+// 直接读当日统计，不开放会写日报文件的工具，也不传原始命令和参数。
+export async function briefAuditFacts(wsRoot, now) {
+  try {
+    const { summary } = await buildAuditDigest(wsRoot, { day: ymdOf(now), write: false });
+    if (summary?.actions > 0) return `当天审计：工具动作 ${summary.actions} 次（成功 ${summary.ok}，失败 ${summary.failed}）。动作次数不代表完成任务数，失败次数也不代表未解决问题数。`;
+  } catch { /* 缺失或读取失败均不能当成零条 */ }
+  return "当天审计数据无法核实，不得写成零条。";
+}
+
 export function composeTimeTaskMessages(task, ctx) {
   const kind = timeTaskKind(task);
   if (kind === "reflection") {
     return [{ role: "user", content: buildTimeTaskPrompt(task, collectTimeTaskBrief(ctx)) }];
   }
   const prompt = String(task?.prompt || "");
+  const now = ctx?.now instanceof Date ? ctx.now : new Date();
   const rule = kind === "brief"
-    ? "只输出正文，不要调用发送工具或修改文件。通知由任务中心统一发送；材料不足时如实注明。"
+    ? `当前本地日期与时间：${ymdOf(now)} ${pad2(now.getHours())}:${pad2(now.getMinutes())}。
+${ctx?.auditFacts || "当天审计数据无法核实。"}
+禁止照抄示例日期，旧记录不得冒充今天的进展。根据可核实的事实写，信息不足时说清缺少什么，不猜任务、数量或审批事项。
+只输出正文，不调用发送工具或修改文件。正式正文首句写清最重要的结论，再按事项分段说明做了什么、结果如何、还需处理什么。不要写素材核查过程、工具调用说明或发送安排。`
     : "按任务要求直接执行，并记录实际结果。";
   return [{ role: "user", content: `${prompt}\n\n【任务执行规则】${rule}` }];
 }

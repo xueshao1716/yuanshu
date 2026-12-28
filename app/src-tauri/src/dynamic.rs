@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 use tauri::WebviewWindow;
 
-// Only an opaque pair crosses the notification boundary. The server still checks
+// Only an opaque pair is retained for activation. The server still checks
 // identity and workspace when the authenticated page requests the snapshot.
 static PENDING: Mutex<Option<String>> = Mutex::new(None);
 
@@ -32,12 +32,26 @@ fn valid(workspace: &str, id: &str) -> bool {
         })
 }
 
+fn preview(body: Option<&str>) -> String {
+    let text = body
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("点击查看本次详情");
+    let mut chars = text.chars();
+    let mut result: String = chars.by_ref().take(600).collect();
+    if chars.next().is_some() {
+        result.push('…');
+    }
+    result
+}
+
 #[tauri::command]
 pub async fn notify_dynamic(
     window: WebviewWindow,
     workspace: String,
     id: String,
     title: String,
+    body: Option<String>,
 ) -> Result<(), String> {
     if window.label() != "main" || !valid(&workspace, &id) || title.len() > 512 {
         return Err("invalid dynamic notification".into());
@@ -63,7 +77,7 @@ pub async fn notify_dynamic(
         let mut notice = Notification::new();
         notice
             .summary(&title)
-            .body("点击查看本次详情")
+            .body(&preview(body.as_deref()))
             .action("default", "查看详情");
         #[cfg(windows)]
         notice.app_id("com.yuanshu.app");
@@ -94,6 +108,14 @@ pub async fn notify_dynamic(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shows_a_bounded_preview_and_accepts_old_clients() {
+        assert_eq!(preview(None), "点击查看本次详情");
+        assert_eq!(preview(Some("  ")), preview(None));
+        assert_eq!(preview(Some("完成。\n明早确认。")), "完成。\n明早确认。");
+        assert_eq!(preview(Some(&"晚".repeat(601))), "晚".repeat(600) + "…");
+    }
+
     #[test]
     fn only_ids_and_matching_ack() {
         let ws = "a".repeat(24);

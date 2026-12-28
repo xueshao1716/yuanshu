@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import { describeFailure } from "../failure-note.mjs";
 import path from "node:path";
-import { createIlinkClient, normalizeMessage, splitForWechat, stripMarkdownForWechat, updatesOk, RATE_LIMITED, ILINK_BASE } from "./ilink.mjs";
+import { createIlinkClient, normalizeMessage, splitForWechat, stripMarkdownForWechat, updatesOk, RATE_LIMITED, ILINK_BASE, MAX_TEXT } from "./ilink.mjs";
 // 2026-10-27：文字 → SILK 语音条（系统语音 + pilk 编码）
 import { textToMp3 } from "./voice.mjs";
 // 2026-10-27：微信图片收发
@@ -303,8 +303,7 @@ export function createWechatBridge({
   const saveInbox = () => writeJson(file("inbox.json"), inbox);
   // 处理中又来的消息：以前回「稍等」后直接丢掉，伙伴第二句永远没人回。现在排着，上一条做完接着处理。
   const pending = new Map();
-  const queue = [];
-  let flushing = false;
+  let sendTail = null;
 
   // 小语自己搭的独立桥（工程/ilink-weixin-*.json）：首次启动把凭证、游标、会话映射接过来。
   function importLegacy() {
@@ -321,38 +320,63 @@ export function createWechatBridge({
     return true;
   }
 
-  async function flush(acc) {
-    if (flushing) return;
-    flushing = true;
-    let sent = 0, failed = 0, failedText = 0, error = null;
-    try {
-      while (queue.length) {
-        // 2026-10-28：熔断期间不发（任务留在队列里，等闸门关了继续）
-        if (sendCircuit.isOpen()) {
-          const wait = Math.ceil(sendCircuit.remainingMs() / 1000);
-          log(`[微信] 熔断中，${wait} 秒后再发（队列还有 ${queue.length} 条）`);
-          stats.lastError = `熔断中（还剩 ${wait}s）`;
-          break;
-        }
-        const job = queue.shift();
-        // 图片任务（2026-10-08 补）：走 sendImage 加密上 CDN；文字任务照旧 sendText。
-        const send = () => (job.image
-          ? client.sendImage(acc.token, job.image, job.to, job.contextToken, acc.base_url || ILINK_BASE)
-          : job.file ? (client.sendFile
-            ? client.sendFile(acc.token, job.file, job.to, job.contextToken, acc.base_url || ILINK_BASE)
-            : Promise.reject(new Error("当前客户端不支持 sendFile")))
-          : client.sendText(acc.token, job.to, job.text, job.contextToken, acc.base_url || ILINK_BASE));
-        let r = null, err = null;
-        try { r = await send(); } catch (e) { err = e; }
-        if (r?.ret === RATE_LIMITED) { await sleep(3000); try { r = await send(); err = null; } catch (e) { err = e; } }
-        if (err) { stats.failed++; failed++; if (!job.image) failedText++; error = `发送异常 ${String(err?.message || err).slice(0, 120)}`; stats.lastError = error; if (sendCircuit.recordFailure()) log(`[微信] 连续失败，熔断 ${Math.round(sendCircuit.remainingMs() / 1000)} 秒`); }
-        else if (r?.ret && r.ret !== 0) { stats.failed++; failed++; if (!job.image) failedText++; if (sendCircuit.recordFailure()) log(`[微信] 连续失败，熔断 ${Math.round(sendCircuit.remainingMs() / 1000)} 秒`); error = `发送失败 ret=${r.ret} ${r.errmsg || ""}`.trim(); stats.lastError = error; }
-        else { stats.replied++; sent++; sendCircuit.recordSuccess(); note("out", job.to, job.image ? `[图片 ${job.image.split(/[\\/]/).pop()}]` : job.file ? `[文件 ${job.file.split(/[\\/]/).pop()}]` : job.text); }
-        if ((err || (r?.ret && r.ret !== 0)) && job.file) log(`[微信] 文件发送失败：${job.file.split(/[\\/]/).pop()} ${String(error || "").slice(0, 100)}`);
-        if (queue.length) await sleep(REPLY_GAP_MS);
+  // 按批串行：一份汇报的所有分段共享同一个回执，不与其他调用混算。
+  async function enqueue(acc, jobs, ownerNotice) {
+    const previous = sendTail;
+    const batch = (async () => {
+      if (previous) {
+        await previous.catch(() => {}); // 上一批的异常只交给它的调用方
+        await sleep(REPLY_GAP_MS);
       }
-    } finally { flushing = false; }
-    // 2026-10-12 诚实化：把本次结果返回给调用方；只有文字失败才算整体失败（图片是可选附件，挂了不抛）
+      return flush(acc, jobs, ownerNotice);
+    })();
+    sendTail = batch;
+    try { return await batch; }
+    finally { if (sendTail === batch) sendTail = null; }
+  }
+
+  async function flush(acc, jobs, ownerNotice) {
+    let sent = 0, failed = 0, failedText = 0, error = null;
+    let canReconnect = ownerNotice;
+    for (const [index, job] of jobs.entries()) {
+      if (index) await sleep(REPLY_GAP_MS);
+      // 普通会话排队等冷却；主动通知及时返回未送达，避免日后重复补发。
+      if (!ownerNotice && sendCircuit.isOpen()) await sleep(sendCircuit.remainingMs());
+      if (sendCircuit.isOpen() || loadAccount()?.token !== acc.token) {
+        error = sendCircuit.isOpen() ? '熔断中，暂未发送' : '微信登录状态已改变';
+        stats.lastError = error;
+        failed += jobs.length - index;
+        failedText += jobs.slice(index).filter(item => !item.image).length;
+        break;
+      }
+      // 图片任务（2026-10-08 补）：走 sendImage 加密上 CDN；文字任务照旧 sendText。
+      const send = () => (job.image
+        ? client.sendImage(acc.token, job.image, job.to, job.contextToken, acc.base_url || ILINK_BASE)
+        : job.file ? (client.sendFile
+          ? client.sendFile(acc.token, job.file, job.to, job.contextToken, acc.base_url || ILINK_BASE)
+          : Promise.reject(new Error("当前客户端不支持 sendFile")))
+        : client.sendText(acc.token, job.to, job.text, job.contextToken, acc.base_url || ILINK_BASE));
+      let r = null, err = null;
+      try { r = await send(); } catch (e) { err = e; }
+      if (r?.ret === RATE_LIMITED) { await sleep(3000); try { r = await send(); err = null; } catch (e) { err = e; } }
+      // 主动通知遇到掉线只重试当前段一次，避免整篇重发或后半篇先到。
+      if (canReconnect && !job.image && (r?.ret || err) &&
+          (r?.ret === RATE_LIMITED || /prepare failed|掉线|not login|session/i.test(err?.message || r?.errmsg || ''))) {
+        canReconnect = false;
+        try {
+          await stop({ keepEnabled: true });
+          start();
+          await sleep(1200);
+          if (loadAccount()?.token !== acc.token) throw new Error('微信登录状态已改变');
+          r = await send();
+          err = null;
+        } catch (e) { err = e; }
+      }
+      if (err) { stats.failed++; failed++; if (!job.image) failedText++; error = `发送异常 ${String(err?.message || err).slice(0, 120)}`; stats.lastError = error; if (sendCircuit.recordFailure()) log(`[微信] 连续失败，熔断 ${Math.round(sendCircuit.remainingMs() / 1000)} 秒`); }
+      else if (r?.ret && r.ret !== 0) { stats.failed++; failed++; if (!job.image) failedText++; if (sendCircuit.recordFailure()) log(`[微信] 连续失败，熔断 ${Math.round(sendCircuit.remainingMs() / 1000)} 秒`); error = `发送失败 ret=${r.ret} ${r.errmsg || ""}`.trim(); stats.lastError = error; }
+      else { stats.replied++; sent++; sendCircuit.recordSuccess(); note("out", job.to, job.image ? `[图片 ${job.image.split(/[\\/]/).pop()}]` : job.file ? `[文件 ${job.file.split(/[\\/]/).pop()}]` : job.text); }
+      if ((err || (r?.ret && r.ret !== 0)) && job.file) log(`[微信] 文件发送失败：${job.file.split(/[\\/]/).pop()} ${String(error || "").slice(0, 100)}`);
+    }
     return { sent, failed, failedText, error };
   }
   // image 可选：带上时文字切分发完后，再排一张本地图片（sendImage 通路，2026-10-08）。
@@ -379,7 +403,8 @@ export function createWechatBridge({
   try { seedFormatConfig(wsRootOfDir()); } catch {}
   try { seedSttConfig(wsRootOfDir()); } catch {}
   const sentImages = new Map();
-  const reply = (acc, to, text, contextToken, image, file) => {
+  const reply = (acc, to, text, contextToken, image, file, ownerNotice = false) => {
+    const queue = [];
     // 2026-10-28：对方要图、模型却没给路径 → 日志留痕（否则只能靠猜）
     try {
       const wantsImage = /发.{0,4}图|画.{0,2}张|生成.{0,2}图|截图/.test(String(text || ""));
@@ -411,7 +436,10 @@ export function createWechatBridge({
     // 2026-10-24：长回答被切成多条时标出 (i/n)，否则微信里看起来像刷屏
     // 2026-10-28：排版可配置（默认 keep，跟 Hermes 一致：保留 Markdown）
     const fmtMode = readFormatMode(wsRootOfDir());
-    const parts = splitForWechat(formatForWechat(text, fmtMode));
+    const formatted = formatForWechat(text, fmtMode);
+    // 序号也占单条额度；分段数量最多不超过字符串长度。
+    const reserve = formatted.length > MAX_TEXT ? 4 + 2 * String(formatted.length).length : 0;
+    const parts = splitForWechat(formatted, MAX_TEXT - reserve);
     parts.forEach((part, i) => {
       const label = parts.length > 1 ? `（${i + 1}/${parts.length}）\n` : "";
       queue.push({ to, text: label + part, contextToken });
@@ -430,7 +458,7 @@ export function createWechatBridge({
       sentImages.set(key, now());
       queue.push({ to, file: f, contextToken });
     }
-    return flush(acc);
+    return enqueue(acc, queue, ownerNotice);
   };
 
   // 聊得正热时不换（换了就丢掉眼前的上下文）；隔了几小时再来，前情靠每日摘要/记忆接上
@@ -787,22 +815,8 @@ export function createWechatBridge({
       const acc = loadAccount();
       if (!acc?.token || !acc.userId) throw Object.assign(new Error("微信没登录"), { status: 409 });
       if (!settings().notify) throw Object.assign(new Error("没打开「通知发到微信」"), { status: 409 });
-      const send = (file) => reply(acc, acc.userId, text || "", contexts[acc.userId] || "", imagePath || "", file || "");
-      let result = await send(filePath);
-      let detail = result && result.failedText > 0 ? String(result.error || "未送达") : "";
-      // 2026-10-22：iLink 掉线时发送会回 ret=-2 prepare failed；这时先重连一次再重试，
-      // 比直接把失败抛给调用方有用（以前失败率统计也看不到这类失败）。
-      if (detail && /ret=-2|prepare failed|掉线|not login|session/i.test(detail)) {
-        try {
-          await stop({ keepEnabled: true });
-          await start();
-          await sleep(1200);
-          result = await send(filePath);
-          detail = result && result.failedText > 0 ? String(result.error || "未送达") : "";
-        } catch (e) {
-          detail = detail || String(e?.message || e);
-        }
-      }
+      const result = await reply(acc, acc.userId, text || "", contexts[acc.userId] || "", imagePath || "", filePath || "", true);
+      const detail = result.failedText > 0 ? String(result.error || "未送达") : "";
       stats.lastNotifyAt = now();
       if (detail) {
         stats.notifyFailed++;
@@ -813,6 +827,6 @@ export function createWechatBridge({
       stats.lastNotifyError = "";
       return { ok: true };
     },
-    _waitIdle: async () => { while (loop || flushing) await sleep(10); },
+    _waitIdle: async () => { while (loop || sendTail) await sleep(10); },
   };
 }

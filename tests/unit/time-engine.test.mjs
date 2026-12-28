@@ -13,6 +13,18 @@ function tmpEngine(runner) {
   return { te, file, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
+test('晚报完成回调和历史保留 600 字后的结论', async t => {
+  const { file, cleanup } = tmpEngine(null);
+  t.after(cleanup);
+  const report = '具体进展。'.repeat(180) + '\n待办：明早确认发货。';
+  let event;
+  const te = createTimeEngine(async()=>report, { file, onTaskFinished: e => { event=e; } });
+  const { id } = te.register({prompt:'生成晚报', label:'晚报', notify:true});
+  await te.runNow(id);
+  assert.equal(event.result, report);
+  assert.equal(te.find(id).history[0].result, report);
+});
+
 test('independent time engines never overwrite each other storage', t => {
   const first = tmpEngine(null), second = tmpEngine(null)
   t.after(first.cleanup); t.after(second.cleanup)

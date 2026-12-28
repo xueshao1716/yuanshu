@@ -1,13 +1,15 @@
+import { createHash } from 'node:crypto'
+
 // Only structured local references are resolved. Never interpret notification text as a URL or command.
 const ref = v => typeof v === 'string' && /^[a-z0-9_-]{1,128}$/i.test(v) ? v : ''
-export function safeText(value, limit=600) {
+export function safeText(value, limit=600, preserveWhitespace=false) {
   return String(value ?? '').slice(0,32000)
     .replace(/```[\s\S]*?(?:```|$)|`[^\n`]+`/g,'[已隐藏]')
     .replace(/(?:^|\s)(?:[$>]\s+|(?:cmd(?:\.exe)?|powershell|pwsh|bash|sh|curl|git|npm|node|python3?|rm|sudo|wget|ssh|ffmpeg|adb)\s+)[^\n]*/gim,' [命令已隐藏]')
     .replace(/(?:https?:\/\/|[a-z]:[\\/]|\\\\|\/(?:api\/|[\w.-]+\/))\S*/gi,'[地址已隐藏]')
     .replace(/(?:authorization|bearer|cookie|password|passwd|token|secret|api[_-]?key|密码|令牌|密钥)["'\s:=：]+[^\n]*/gi,'[凭据已隐藏]')
     .replace(/\b(?:sk-|ghp_|github_pat_|eyJ)[\w.-]{8,}/g,'[凭据已隐藏]')
-    .replace(/\s+/g,' ').trim().slice(0,limit)
+    .replace(preserveWhitespace ? /[ \t]+/g : /\s+/g,' ').trim().slice(0,limit)
 }
 function references(e) {
   const batch=e.kind==='image' && /^image:([a-f0-9-]{36})$/.exec(e.key)
@@ -49,7 +51,7 @@ export function resolveOriginal(r,ctx) {
     if(task?.id===r.taskId && rows?.length===1) {
       const h=rows[0]
       return {name:safeText(task.title || task.label,50) || '定时任务 '+r.taskId.slice(-6),
-        status:h.status, result:safeText(h.result,16000), truncated:String(h.result||'').length>=16000,
+        status:h.status, result:safeText(h.result,16000,true), truncated:String(h.result||'').length>=16000,
         durationMs:h.durationMs,runId:ref(h.runId)}
     }
   }
@@ -58,7 +60,7 @@ export function resolveOriginal(r,ctx) {
 export function snapshot(e,ctx) {
   const refs=references(e)
   const original=resolveOriginal(refs,ctx)
-  const row={...refs,id:e.id,ts:e.ts,title:safeText(e.title,80)||'元枢',body:safeText(e.body),
+  const row={...refs,id:e.id,ts:e.ts,title:safeText(e.title,80)||'元枢',body:safeText(e.body,16000,true),
     sessionId:ref(e.sessionId),pending:e.pending===true,status:safeText(e.status,30)||'已通知',summaryOnly:!original}
   if (original?.issues) {
     const [i,...rest]=original.issues
@@ -73,11 +75,12 @@ export function snapshot(e,ctx) {
   } else if (original?.status) {
     row.status=({ok:'已完成',error:'失败',stopped:'已停止'})[original.status] || '已结束'
     row.pending ||= original.status==='error'
-    row.body=original.result.slice(0,600) || (row.pending?'暂无原因记录':'暂无结果记录')
+    row.body=original.result || row.body || (row.pending?'暂无原因记录':'暂无结果记录')
     row.title=original.name+' · '+row.status+(row.pending?'：'+row.body.slice(0,40):'')
     row.durationMs=original.durationMs
     row.runId=original.runId
-    row.group=JSON.stringify(['task',row.taskId,row.queueId,row.status,row.body,row.pending])
+    const digest=createHash('sha256').update(row.body).digest('hex')
+    row.group=JSON.stringify(['task',row.taskId,row.queueId,row.status,digest,row.pending])
   } else if(refs.source==='task' && row.title.includes('失败')) {
     row.pending=true
     row.status='失败'

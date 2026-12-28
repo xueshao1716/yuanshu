@@ -22,6 +22,8 @@
 .dynamic-center em { float:right; font-style:normal; color:var(--pi-accent) }
 .dynamic-list strong,.dynamic-toast strong,.dynamic-list span,.dynamic-toast span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
 .dynamic-list span,.dynamic-toast span { font-size:13px; color:var(--pi-dim); margin-top:4px }
+.dynamic-toast[data-report=true] span { -webkit-line-clamp:5; white-space:pre-line; color:var(--pi-text) }
+.dynamic-toast small { display:block; margin-top:8px; color:var(--pi-accent); font-size:13px }
 .dynamic-center article { padding:20px clamp(18px,3vw,40px) }
 .dynamic-center article h2 { font-size:21px; font-weight:650; line-height:1.42; margin:16px 0 }
 .dynamic-center p { margin:18px 0; white-space:pre-wrap }

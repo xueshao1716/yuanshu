@@ -37,7 +37,9 @@ export function createNotifier({ file, center, workspace, wechat = null, now = D
 
   async function notify({ kind = "agent", title = "", body = "", sessionId = "", key = "", incidentId, pending, status, toWechat = false, internalOnly = false, sender = "", summary = "", facts = [] } = {}) {
     let t = String(title || "").trim().slice(0, 80) || "元枢";
-    let b = String(body || "").trim().slice(0, 600);
+    const report = ['task', 'morning', 'night'].includes(kind);
+    let b = String(body || "").trim().slice(0, report ? 16000 : 600);
+    if (report && !center) b = safeText(b, 16000, true);
     if (!b && !title) return { ok: false, error: "通知内容为空" };
     const ev = { id: randomUUID(), seq: ++seq, ts: now(), kind, title: t, body: b, sessionId: String(sessionId || ""), key: String(key || "") };
     if (center) {
@@ -49,7 +51,7 @@ export function createNotifier({ file, center, workspace, wechat = null, now = D
       } catch {
         ev.historyFailed = true
         t = safeText(t,80)
-        b = "历史保存异常 · " + safeText(b)
+        b = "历史保存异常 · " + safeText(b,16000,true)
         log.warn?.("[动态] 保存失败，将从通知缓存补写")
       }
       Object.assign(ev,{title:t,body:b})
@@ -74,7 +76,12 @@ export function createNotifier({ file, center, workspace, wechat = null, now = D
       return result;
     }
     if (toWechat && wechat?.notifyOwner) {
-      try { await wechat.notifyOwner(formatWechatPush({ title: t, body: b, kind, sender, summary, facts })); result.wechat = "sent"; log.info?.(`[notifier] 微信已发：${kind}`); }
+      try {
+        // 桥接层完成排版后再统一分段、编号，并汇总整次发送结果。
+        const receipt = await wechat.notifyOwner(formatWechatPush({ title: t, body: b, kind, sender, summary, facts }));
+        if (receipt?.ok === false) throw new Error(receipt.detail || '未送达');
+        result.wechat = "sent"; log.info?.(`[notifier] 微信已发：${kind}`);
+      }
       catch (e) { result.wechat = `failed: ${String(e?.message || e).slice(0, 80)}`; log.warn?.(`[notifier] 微信通知失败: ${result.wechat}`); }
     }
     // PushPlus 支路（独立并行，不影响微信通道）
@@ -82,7 +89,7 @@ export function createNotifier({ file, center, workspace, wechat = null, now = D
       const ppToken = ppReadToken(wsRoot);
       if (ppToken) {
         try {
-          await ppSend(ppToken, t, b.length > 1000 ? b.slice(0, 1000) : b);
+          await ppSend(ppToken, t, b.slice(0, 600));
           result.pushplus = "sent";
         } catch {
           result.pushplus = "failed";
@@ -96,7 +103,7 @@ export function createNotifier({ file, center, workspace, wechat = null, now = D
       try {
         if (qqReadConfig(wsRoot)) {
           try {
-            await sendQq(wsRoot, `${t}${b ? `\n${b}` : ""}`);
+            await sendQq(wsRoot, `${t}${b ? `\n${b.slice(0, 600)}` : ""}`);
             result.qq = "sent";
             log.info?.(`[notifier] QQ 已发：${kind}`);
           } catch (e) {

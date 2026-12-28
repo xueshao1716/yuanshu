@@ -511,7 +511,7 @@ import { triageReport } from "./engine/crash-triage.mjs";
 import { readReportLedger } from "./engine/telemetry.mjs";
 import { setEnvWorkspace } from "./engine/runtime-env.mjs";
 import { loadSelfPolicy, selfTools, recordSelfAction, withinDailyLimit } from "./engine/self-agency.mjs";
-import { composeTimeTaskMessages, timeTaskKind, timeTaskReadTools, recordReflectionActions, parseReflectionActions, yesterdayYmd } from "./engine/time-task-run.mjs";
+import { briefAuditFacts, composeTimeTaskMessages, timeTaskKind, timeTaskReadTools, recordReflectionActions, parseReflectionActions, yesterdayYmd } from "./engine/time-task-run.mjs";
 import { promoteReflectionLessons, buildLessonProposal, loadLessonLedger } from "./engine/lesson-promotion.mjs";
 import { buildLastNight } from "./engine/last-night.mjs";
 import { planReflectionExecution, recordActionAttempt, summarizeExecution, runOnTheSpotFix, executeReflectionAction, REFLECTION_EXEC_BUDGET_MS } from "./engine/reflection-exec.mjs";
@@ -9451,10 +9451,12 @@ setInterval(() => heartbeat(WS_ROOT, { pid: process.pid, version: String(APP_VER
           const taskKind = timeTaskKind(task);
           const isReflection = taskKind === "reflection";
           if (isReflection) try { invalidateSessionCache(); } catch {}
+          const taskNow = new Date();
           const messages = composeTimeTaskMessages(task, {
             wsRoot: CONFIG.cwd,
             sessions: isReflection ? getSessionList() : [],
-            now: new Date(),
+            now: taskNow,
+            auditFacts: taskKind === "brief" ? await briefAuditFacts(CONFIG.cwd, taskNow) : "",
           });
           // 2026-11-07：派活任务先开一棵独立 worktree（有授权 = 派活），
           // 让它在自己的树里改，主工作区一根手指都不碰。
@@ -9667,7 +9669,8 @@ ${rows.map((r) => `- [${r.status}${r.closed ? "/已结清" : ""}] ${r.text}\n  �
           // 回不去（微信没登录/熔断/通道没接）就转给主人，宁可多打扰一次，不要已读不回。
           try {
             const tk = threadKeyOfLabel(t.label);
-            const body = String(t.result || "").trim();
+            // 同话题转发可能面向其他收件人，维持原有摘要范围。
+            const body = String(t.result || "").slice(0, 400).trim();
             if (tk && t.status === "ok" && body) {
               void (async () => {
                 const sent = await relayToThread({

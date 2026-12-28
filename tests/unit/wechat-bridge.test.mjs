@@ -118,6 +118,75 @@ test("同一好友复用会话；会话失效换新会话重试一次", async ()
   await b.stop(); await b._waitIdle();
 });
 
+function reportBridge(t, sendText) {
+  const dir=tmp(), w=fakeWorld();
+  fs.writeFileSync(path.join(dir,'account.json'),JSON.stringify({token:'T',botId:'bot@im.bot',userId:'owner@im.wechat'}));
+  w.client.sendText=sendText;
+  const b=createWechatBridge({dir,wsRoot:dir,client:w.client,chat:w.chat,sleep:()=>tick()});
+  b.setNotify(true);
+  t.after(async()=>{ await b.stop(); await b._waitIdle(); fs.rmSync(dir,{recursive:true,force:true}); });
+  return b;
+}
+
+test('并发汇报各自确认，后一个分段失败不影响前一个', async t=>{
+  const sent=[];
+  let release;
+  const gate=new Promise(resolve=>{ release=resolve; });
+  const b=reportBridge(t,async (_token,_to,text)=>{
+    sent.push(text);
+    if(sent.length===1) await gate;
+    return {ret:text.startsWith('（2/2）')?123:0};
+  });
+  const first=b.notifyOwner('早报');
+  await until(()=>sent.length===1);
+  const second=b.notifyOwner('晚'.repeat(2500));
+  release();
+  const results=await Promise.allSettled([first,second]);
+  assert.deepEqual(results.map(r=>r.status),['fulfilled','rejected']);
+  assert.match(results[1].reason.message,/ret=123/);
+  assert.equal(sent.length,3);
+});
+
+test('熔断期间未发送的汇报不能记为送达',async t=>{
+  let calls=0;
+  const b=reportBridge(t,async()=>{calls++;return {ret:123}});
+  for(let i=0;i<3;i++) await assert.rejects(b.notifyOwner('测试'),/ret=123/);
+  await assert.rejects(b.notifyOwner('晚报'),/熔断/);
+  assert.equal(calls,3);
+});
+
+test('晚报中途重连只重试失败段，已送达的开头不重发', async t=>{
+  const parts=[];
+  const b=reportBridge(t,async (_token,_to,text)=>{
+    parts.push(text.slice(0,5));
+    return {ret:parts.length===2?123:0,errmsg:'not login'};
+  });
+  await b.notifyOwner('晚'.repeat(4200));
+  assert.deepEqual(parts,['（1/3）','（2/3）','（2/3）','（3/3）']);
+});
+
+test('微信长汇报含序号不超限、表情完整、末段可还原，发送失败不报成功',async()=>{
+  const dir=tmp(), legacy=tmp(), w=fakeWorld();
+  fs.writeFileSync(path.join(legacy,'ilink-weixin-account.json'),JSON.stringify({token:'T',botId:'bot@im.bot',userId:'owner@im.wechat'}));
+  const b=createWechatBridge({dir,wsRoot:dir,client:w.client,chat:w.chat,legacyDir:legacy,sleep:()=>tick()});
+  b.boot();
+  b.setNotify(true);
+  const report='晚'+'🌱'.repeat(2400)+'结论：明早确认。';
+  await b.notifyOwner(report);
+  assert.equal(w.sent.length,3);
+  const parts=w.sent.map(({text},i)=>{
+    const label='（'+(i+1)+'/3）\n';
+    assert.ok(text.startsWith(label));
+    assert.ok(text.length<=2000);
+    assert.equal(Buffer.from(text).toString(),text);
+    return text.slice(label.length);
+  });
+  assert.equal(parts.join(''),report);
+  let count=0;
+  w.client.sendText=async()=>({ret:++count===2?123:0});
+  await assert.rejects(b.notifyOwner(report),/微信发送失败/);
+});
+
 test("首次启动接管独立桥凭证（默认不自动开），notifyOwner 带上最近的 context", async () => {
   const dir = tmp(), legacy = tmp(), w = fakeWorld();
   fs.writeFileSync(path.join(legacy, "ilink-weixin-account.json"), JSON.stringify({ token: "T", botId: "bot@im.bot", userId: "owner@im.wechat" }));

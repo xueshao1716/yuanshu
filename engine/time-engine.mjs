@@ -202,7 +202,7 @@ export function createTimeEngine(runner, opts = {}) {
       if (onTaskFinished && saved) {
         const finish = async () => {
           try {
-            const receipt = await onTaskFinished({ id: t.id, queueId, label: t.label || String(t.prompt || "").slice(0, 60), title: t.title || "", status, result: String(result || "").slice(0, 400), notify, trigger });
+            const receipt = await onTaskFinished({ id: t.id, queueId, label: t.label || String(t.prompt || "").slice(0, 60), title: t.title || "", status, result: String(result || "").slice(0, RESULT_CAP), notify, trigger });
             if (!expectsNotice || !receipt) return;
             const channel = value => String(value || "skipped").split(":")[0];
             const wechat = channel(receipt.wechat), pushplus = channel(receipt.pushplus);

@@ -309,6 +309,7 @@ export function stripMarkdownForWechat(text) {
 
 // 微信单条上限 2000 字：长回复按段落切开，尽量不从句子中间断。
 export function splitForWechat(text, limit = MAX_TEXT) {
+  if (!Number.isSafeInteger(limit) || limit < 2) throw new RangeError('微信分段上限至少为 2');
   const out = [];
   let rest = String(text || "").trim();
   while (rest.length > limit) {
@@ -316,6 +317,7 @@ export function splitForWechat(text, limit = MAX_TEXT) {
     let cut = Math.max(slice.lastIndexOf("\n\n"), slice.lastIndexOf("\n"));
     if (cut < limit * 0.5) cut = Math.max(slice.lastIndexOf("。"), slice.lastIndexOf("！"), slice.lastIndexOf("？"));
     if (cut < limit * 0.5) cut = limit - 1;
+    if (/[\uD800-\uDBFF]/.test(rest[cut]) && /[\uDC00-\uDFFF]/.test(rest[cut + 1])) cut--;
     out.push(rest.slice(0, cut + 1).trim());
     rest = rest.slice(cut + 1).trim();
   }

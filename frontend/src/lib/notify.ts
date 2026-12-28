@@ -2,7 +2,7 @@
  * 跨端"任务完成"系统通知统一封装
  * - Android（Capacitor/Tauri 移动壳）：走 window.YuanshuBridge.notify()（原生桥，已实现）
  * - Windows（Tauri 桌面壳）：走 window.__TAURI__.core.invoke('plugin:notification|...')（tauri-plugin-notification）
- * - 纯浏览器网页版：两者都没有，静默跳过（不报错，不影响其他逻辑）
+ * - 纯浏览器网页版：已授权时使用系统通知
  */
 
 let permissionChecked = false
@@ -72,6 +72,7 @@ export function openDynamic(target: DynamicTarget) {
 }
 export async function notifyTaskDone(title: string, body: string, dedupeKey?: string, target?: DynamicTarget) {
   if (seenRecently(dedupeKey)) return
+  if (target && !body?.trim()) body = '点击查看本次详情'
   // Android 原生桥（已有实现，触发条件由调用方控制）
   try {
     const bridge = (window as any).YuanshuBridge
@@ -86,10 +87,10 @@ export async function notifyTaskDone(title: string, body: string, dedupeKey?: st
       const ok = await ensureTauriPermission()
       if (ok) {
         if (target) {
-          try { await invoke('notify_dynamic', { ...target, title }); return }
+          try { await invoke('notify_dynamic', { ...target, title, body }); return }
           catch { /* Old shell or notification backend without activation support. */ }
         }
-        await invoke('plugin:notification|notify', { options: { title, body: target ? '打开元枢「动态」查看本次详情' : body } })
+        await invoke('plugin:notification|notify', { options: { title, body } })
       }
     } catch (e) {
       console.warn('[notify] Windows 系统通知发送失败:', e)
@@ -99,7 +100,7 @@ export async function notifyTaskDone(title: string, body: string, dedupeKey?: st
   // 纯浏览器：已授权就弹系统通知，没授权则依赖页面内提示音 + toast
   try {
     if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-      const notice = new Notification(title, { body: target ? '点击查看本次详情' : body, tag: target?.id })
+      const notice = new Notification(title, { body, tag: target?.id })
       if (target) notice.onclick = () => { window.focus(); openDynamic(target); notice.close() }
     }
   } catch {}

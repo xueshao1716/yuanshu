@@ -38,6 +38,49 @@ test('旧通知按明确编号幂等导入，原件过期不串到下一次，�
   assert.doesNotMatch(JSON.stringify(d),/新结果/)
   reopened.close()
 })
+test('动态任务详情保留完整结果，列表仍只显示短摘要',()=>{
+  const {c,task}=fixture()
+  const result=Array.from({length:24},(_,i)=>`第${i+1}段：已完成具体核查并记录结果，后续安排也已说明。`).join('\n\n')
+  task.history=[{queueId:'long',status:'ok',result}]
+  c.append(event('long-task',{key:'task:abc:long',body:'短通知摘要'}))
+  const detail=c.detail('host','long-task')
+  assert.ok(detail.body.includes('第24段：已完成具体核查并记录结果，后续安排也已说明。'))
+  assert.equal(detail.original.result,result)
+  assert.equal(detail.body,result)
+  assert.ok(c.list('host').items[0].body.length<=160)
+  c.close()
+})
+test('晚报按 task 发送：动态与微信保留段落、列表前后说明和末段，只记一条动态',async t=>{
+  const {c,task,config}=fixture()
+  t.after(()=>c.close())
+  task.label='晚报'
+  const sent=[]
+  const n=createNotifier({center:c,workspace,wsRoot:config.file,now:()=>ts,log:{},wechat:{notifyOwner:async text=>sent.push(text)}})
+  const body=['今天完成了素材核查。','- 核查通过。', ...Array.from({length:100},(_,i)=>`第${i+1}项：已核对今日记录，具体数量和结果以原件为准。`),'待处理：明早确认发版。'].join('\n\n')
+  task.history=[{queueId:'long',status:'ok',result:body}]
+  const receipt=await n.notify({...event('ignored',{key:'task:abc:long',body}),toWechat:true})
+  assert.equal(c.list('host').items.length,1)
+  assert.equal(c.detail('host',receipt.id).body===body,true)
+  assert.equal(sent.length,1)
+  assert.ok(sent.join('\n').includes('今天完成了素材核查。\n\n• 核查通过。'))
+  assert.match(sent.at(-1),/第100项：[\s\S]*待处理：明早确认发版。/)
+})
+test('晚报后半段也要脱敏，原记录过期仍能回看结论，不重复保存大段分组键',async t=>{
+  const {c,task,config}=fixture()
+  t.after(()=>c.close())
+  const sent=[]
+  const n=createNotifier({center:c,workspace,wsRoot:config.file,now:()=>ts,log:{},wechat:{notifyOwner:async text=>sent.push(text)}})
+  const body='核对完毕。'.repeat(200)+'\n密码：测试占位\n明早确认。'
+  task.history=[{queueId:'long',status:'ok',result:body}]
+  const receipt=await n.notify({...event('report',{key:'task:abc:long',body}),toWechat:true})
+  task.history=[]
+  const detail=c.detail('host',receipt.id)
+  for(const text of [detail.body,n.list()[0].body,sent[0]]) {
+    assert.doesNotMatch(text,/测试占位/)
+    assert.match(text,/明早确认。/)
+  }
+  assert.ok(detail.group.length<200)
+})
 test('电子狗保留实际 bash 失败次数与退出码，不暴露命令或凭据',()=>{
   const {c,issue}=fixture()
   Object.assign(issue,{code:'failing',tool:'bash',n:3,detail:'bash 连续失败 3 次',

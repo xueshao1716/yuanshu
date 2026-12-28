@@ -57,9 +57,42 @@ test("定时任务只给只读工具", () => {
     { type: "function", function: { name: "bash" } },
     { type: "function", function: { name: "write" } },
     { type: "function", function: { name: "web_search" } },
+    { type: "function", function: { name: "audit_digest" } },
   ]);
   assert.deepEqual(tools.map((t) => t.function.name).sort(), ["read", "web_search"]);
 });
+
+test('早晚报只读注入当天审计统计，不传命令参数或把动作数当任务数', async t=>{
+  const { briefAuditFacts } = await import('../../engine/time-task-run.mjs')
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'brief-'))
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
+  const dir=path.join(root,'记忆','运行时')
+  const now=new Date(2026,11,28,21,30)
+  assert.match(await briefAuditFacts(root,now),/无法核实/)
+  fs.mkdirSync(dir,{recursive:true})
+  fs.writeFileSync(path.join(dir,'动作审计.jsonl'),'invalid')
+  assert.match(await briefAuditFacts(root,now),/无法核实/)
+  const entries=[27,28,28].map((day,i)=>JSON.stringify({at:+new Date(2026,11,day,10),phase:'after',tool:'read',ok:i!==2,argsPreview:'private-args'}))
+  fs.writeFileSync(path.join(dir,'动作审计.jsonl'),entries.join('\n'))
+  const facts=await briefAuditFacts(root,now)
+  assert.match(facts,/动作 2 次.*成功 1.*失败 1/)
+  assert.doesNotMatch(facts,/private-args/)
+  assert.deepEqual(fs.readdirSync(dir),['动作审计.jsonl'])
+  const src=fs.readFileSync(new URL('../../server.mjs',import.meta.url),'utf8')
+  assert.ok(src.includes('taskKind === "brief" ? await briefAuditFacts('))
+})
+
+test('早晚报 prompt 注入真实日期并禁止旧示例和内部执行说明', async () => {
+  const { composeTimeTaskMessages } = await import('../../engine/time-task-run.mjs')
+  const [message] = composeTimeTaskMessages(
+    { label: '晚报', prompt: '写今天晚报，示例日期 12-10' },
+    { now: new Date(2026, 11, 28, 21, 30) },
+  )
+  assert.match(message.content, /2026-12-28/)
+  assert.match(message.content, /禁止照抄|不得照抄/)
+  assert.match(message.content, /只能输出.*正式正文|正式正文/)
+  assert.match(message.content, /audit_digest|当天.*审计/)
+})
 
 test("server 定时任务注入材料并只挂只读工具", () => {
   const src = fs.readFileSync(new URL("../../server.mjs", import.meta.url), "utf8");
