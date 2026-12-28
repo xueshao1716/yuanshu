@@ -32,8 +32,7 @@ const hourOf = (ms) => new Date(ms).getHours();
 
 /** 按时间段挑一句人话；深夜不吵，只报"我在"。 */
 export function nudgeText({ now = Date.now(), idleMinutes = 0 } = {}) {
-  // 2026-10-30：这一段原来查表拼「元枢 · 下午 / 离开 49 分钟」，伙伴说生硬。
-  // 现在只给"事实"，话交给 notice-voice（她自己写 + 校验）。
+  // 只知道多久没互动，不据此推断工作状态。
   const away = idleMinutes >= 120 ? `${Math.floor(idleMinutes / 60)} 小时` : `${Math.max(1, Math.round(idleMinutes))} 分钟`;
   const h = hourOf(now);
   const slot = h < 6 ? '夜里' : h < 12 ? '早上' : h < 14 ? '中午' : h < 19 ? '下午' : '晚上';
@@ -49,7 +48,7 @@ export function nudgeText({ now = Date.now(), idleMinutes = 0 } = {}) {
  * @returns {{ok:boolean, reason?:string, event?:object}}
  */
 export async function runCompanionNudge({
-  store, notifier, now = Date.now, force = false, compose = null, persona = "小语",
+  store, notifier, now = Date.now, force = false, persona = "小语",
   wsRoot = "", budgetRemaining = null, rand = Math.random,
 } = {}) {
   if (!store?.seen || !store?.preferences || !notifier?.notify) return { ok: false, reason: 'unavailable' };
@@ -81,8 +80,7 @@ export async function runCompanionNudge({
   if (!bypass && decision.action !== "send") {
     return { ok: false, reason: decision.reason, policy: decision.action, trigger: NUDGE_TRIGGER };
   }
-  // 2026-10-30：话由她自己写（校验长度/禁用词/有没有说清事）；
-  // 2026-11-09：写不出来就用策略层的变体句兜底（原来这里是空字符串，force 时会推一条空的）。
+  // 只从已审核的陪伴短句选取；强制触发也不允许注入工作进展。
   let body = decision.text || fact.body;
   let textId = decision.textId || "";
   if (!body) {
@@ -90,16 +88,10 @@ export async function runCompanionNudge({
     body = fb.text;
     if (!textId) textId = fb.id;
   }
-  let source = textId ? "policy_template" : "template";
-  if (typeof compose === "function") {
-    try {
-      const made = await compose({ kind: "away", facts: { away: fact.away } });
-      if (made?.text) { body = made.text; source = made.source || "model"; textId = "model"; }
-    } catch { /* 写作失败用兜底 */ }
-  }
+  const source = textId ? "policy_template" : "template";
   const event = await notifier.notify({
     kind: 'companion', title: fact.title, body, sender: persona,
-    summary: `你离开 ${fact.away}，活还留着`,
+    summary: `已 ${fact.away} 没互动`,
     key: `companion:nudge:${new Date(t).toISOString().slice(0, 10)}`, toWechat: true,
   });
   store.markNudge(t);

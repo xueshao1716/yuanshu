@@ -6,6 +6,23 @@ import { shouldNudge, nudgeText, NUDGE_IDLE_MS, NUDGE_COOLDOWN_MS } from '../../
 
 const now = new Date(2026, 9, 18, 15, 0, 0).getTime()
 
+test('离开六小时不经自由写作，正文和摘要都不暗示有工作', async () => {
+  const { runCompanionNudge } = await import('../../engine/companion-nudge.mjs')
+  let calls = 0
+  const sent = []
+  const result = await runCompanionNudge({
+    now: () => now, rand: () => 0,
+    store: { seen: () => ({ seenAt: now - 21600000 }), preferences: () => ({}), markNudge() {} },
+    compose: async () => { calls++; return { text: '任务3项已结，卡在B模块审批。有1处需你定夺。' } },
+    notifier: { notify: async event => sent.push(event) },
+  })
+  assert.equal(result.ok, true)
+  assert.equal(sent.length, 1)
+  assert.doesNotMatch(sent[0].body + sent[0].summary, /任务|审批|B模块|活还留着|定夺|没新动静/)
+  assert.match(sent[0].summary, /6 小时/)
+  assert.equal(calls, 0)
+})
+
 test('免打扰 / 从没出现过 / 刚来过 / 冷却中 都不推', () => {
   assert.equal(shouldNudge({ now, seenAt: now - NUDGE_IDLE_MS - 1, dnd: true }).ok, false)
   assert.equal(shouldNudge({ now, seenAt: 0 }).reason, 'never_seen')

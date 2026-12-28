@@ -135,14 +135,14 @@ test("planJob：deterministic 却会调模型 → violation（Hermes 烧 6000 �
 
 // ───────────── 三、真实名单审计 ─────────────
 
-test("审计：32 条真实定时任务，23 条其实不需要模型，0 条违规", () => {
+test("审计：32 条真实定时任务，24 条不需要模型，0 条违规", () => {
   const audit = auditJobs();
   assert.equal(audit.total, JOB_INVENTORY.length);
   assert.equal(audit.total, 32);
   assert.equal(audit.ok, true);
   assert.deepEqual(audit.violations, []);
-  assert.equal(audit.deterministicCount, 23);
-  assert.equal(audit.needsJudgementCount, 9);
+  assert.equal(audit.deterministicCount, 24);
+  assert.equal(audit.needsJudgementCount, 8);
 
   // 名单去重、每条都有出处
   const ids = JOB_INVENTORY.map((j) => j.id);
@@ -167,7 +167,8 @@ test("审计：32 条真实定时任务，23 条其实不需要模型，0 条违
     assert.ok(audit.noModelNeeded.includes(id), `${id} 不该烧 token`);
   }
   // 真要模型的也要老实列出来
-  for (const id of ["scheduler-briefs", "companion-nudge", "time-engine-task", "promise-sweep"]) {
+  assert.ok(audit.noModelNeeded.includes("companion-nudge"));
+  for (const id of ["scheduler-briefs", "time-engine-task", "promise-sweep"]) {
     assert.ok(audit.needsJudgement.includes(id), `${id} 确实要判断`);
   }
   // 三分之二以上是脚本活——这就是 Hermes 教训的价值

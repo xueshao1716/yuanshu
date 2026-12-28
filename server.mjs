@@ -68,7 +68,7 @@ import { createRequest, settleRequest, findRequest } from "./engine/cultivation/
 import { createApprovalFlow } from "./engine/cultivation/approval-flow.mjs";
 import { runCompanionNudge } from "./engine/companion-nudge.mjs";
 // 2026-10-30：主动推送的话由她自己写（人设名 + 说清什么事）
-import { composeNotice, personaName, noticeEnvelope } from "./engine/notice-voice.mjs";
+import { composeNotice, personaName, noticeEnvelope, coldWakeFacts, morningFacts } from "./engine/notice-voice.mjs";
 import { COMMISSION_TOOL_SCHEMA, commissionExtraExecutors, createCommission, dueCommissions, listCommissions, removeCommission, runCommission as runDesignCommission, setStatus as setCommissionStatus, pickDirection } from "./engine/design-commission.mjs";
 import { RESEARCH_TOOL_SCHEMA, listResearch, readResearch, researchExtraExecutors, runResearch } from "./engine/design-research.mjs";
 import { modelSearchRows } from "./engine/model/research.mjs";
@@ -2231,25 +2231,15 @@ const maybeColdWake = async (now = new Date()) => {
     if (!hit) return { ok: false, reason: "nothing_cold" };
     const hours = Math.max(1, Math.min(12, Math.round(hit.idleMs / 3600000)));
     // 这段时间到底发生了什么：完成的定时任务 / 卡住的交付 / 等拍板的事
-    const since = now.getTime() - hours * 3600000;
-    const doneList = (timeEngine ? timeEngine.list() : [])
-      .filter((t) => Date.parse(String(t.lastRun || t.lastStart || "")) >= since)
-      .map((t) => String(t.label || "任务").slice(0, 12));
-    const blockedList = (() => {
-      try {
-        return readDeliveryLedger()
-          .filter((x) => Date.parse(String(x.at || "")) >= since && String(x.verdict || "").toUpperCase() === "RED")
-          .map((x) => String(x.runId || "一次交付").slice(0, 10));
-      } catch { return [] }
-    })();
-    const asks = (() => { try { return listAsks().length } catch { return 0 } })();
-    if (!doneList.length && !blockedList.length && asks === 0) {
-      return { ok: false, reason: "nothing_to_report" };
-    }
+    const facts = coldWakeFacts({
+      now: now.getTime(), hours, tasks: timeEngine?.list() || [], ledger: readDeliveryLedger(),
+      pending: listAsks(WS_ROOT, { state: "pending", now: now.getTime() }),
+    });
+    if (!facts) return { ok: false, reason: "nothing_to_report" };
     const what = `「${String(hit.session.name || "那个会话").slice(0, 18)}」停了 ${hours} 小时`;
-    const made = await composeNoticeFor("away", { away: `${hours} 小时`, done: doneList, blocked: blockedList, asks, what, source: "定时任务 + 交付台账" });
+    const made = await composeNoticeFor("away", facts);
     if (!made?.text) return { ok: false, reason: "empty_text" };
-    const env = noticeEnvelope({ kind: "away", facts: { done: doneList, blocked: blockedList, asks }, text: made.text });
+    const env = noticeEnvelope({ kind: "away", facts, text: made.text });
     // 2026-11-03：预判闸门——期望损失不够就不打扰
     try {
       const hist = buildHistory(readEvoEvents(WS_ROOT, { limit: 800 }), { now: Date.now() });
@@ -4483,7 +4473,7 @@ async function maybeNightBrief(now = new Date(), { force = false } = {}) {
   const day = now.toISOString().slice(0, 10);
   const st = readBriefState();
   if (!force && st.night === day) return { ok: false, reason: "already" };
-  let facts = { events: 0, learned: 0 };
+  const facts = { events: null, learned: null };
   try {
     // 2026-10-30：口径改成"今天真正动过的会话数"。
     // 数 run 会把探针/重试/并行全算进去（真机报出「102 件事」，没人信）；一个会话 = 一件事。
@@ -4493,7 +4483,7 @@ async function maybeNightBrief(now = new Date(), { force = false } = {}) {
       const name = String(x?.name || "").trim();
       if (!name || NOISE.test(name)) return false;
       const t = String(x.updatedAt || x.createdAt || "");
-      return t.startsWith(day) || (Number.isFinite(Date.parse(t)) && new Date(t).toDateString() === new Date().toDateString());
+      return Number.isFinite(Date.parse(t)) && new Date(t).toDateString() === now.toDateString();
     });
     facts.events = today.length;
     // 2026-10-31：条目是 "### 2026-10-30 标题"，原来用 startsWith(day) 数，永远 0。
@@ -4510,8 +4500,7 @@ async function maybeNightBrief(now = new Date(), { force = false } = {}) {
   }
   const made = await composeNoticeFor("night", facts);
   const env = noticeEnvelope({ kind: "night", facts, text: made.text });
-  const nightFacts = [`今天 ${facts.events} 件事`, `沉淀 ${facts.learned} 条`];
-  await notifier.notify({ kind: "night", title: env.head, body: made.text, sender: personaName(WS_ROOT), summary: env.summary, facts: nightFacts, toWechat: true, key: `night:${day}` });
+  await notifier.notify({ kind: "night", title: env.head, body: made.text, sender: personaName(WS_ROOT), summary: env.summary, toWechat: true, key: `night:${day}` });
   writeBriefState({ ...st, night: day });
   return { ok: true, text: made.text, source: made.source };
 }
@@ -4538,17 +4527,16 @@ async function maybeReflectionBrief(now = new Date(), { force = false } = {}) {
     console.log(`[brief] 没有可用的复盘报告（${got.reason || "未知"}），回退自己跑一次回放`);
     try {
       const r = await runDreamCycle(true);
-      facts.events = Number(r?.episodes || r?.traces || 0);
-      facts.winner = String(r?.winner || r?.gate?.chosen?.id || "").slice(0, 24);
+      if (r?.ok) {
+        facts.events = Number(r.episodes || r.traces || 0);
+        facts.winner = String(r.winner || r.gate?.chosen?.id || "").slice(0, 24);
+      }
       if (!r?.ok) console.log(`[brief] 反思回放没有结果：${r?.reason || "无数据"}`);
     } catch (e) { console.log(`[brief] 反思回放异常：${String(e?.message || e).slice(0, 120)}`) }
   }
 
-  // 报告里能数出昨天动过几个会话；数不出就退回 0，不编
-  try {
-    const sessions = (getSessionList() || []).filter((x) => String(x.updatedAt || x.createdAt || "").startsWith(day));
-    facts.events = Math.max(facts.events, sessions.length);
-  } catch {}
+  // 会话数不是回放轨迹数，读到报告也不推断回放次数。
+  facts.report = Boolean(report);
 
   // 蒸馏经验：优先从她自己的复盘报告里提炼
   try {
@@ -4565,10 +4553,9 @@ async function maybeReflectionBrief(now = new Date(), { force = false } = {}) {
     writeBriefState({ ...st, reflection: day });
     return { ok: false, reason: "nothing" };
   }
-  const made = await composeNoticeFor("reflection", { ...facts, report: report ? 1 : 0 });
+  const made = await composeNoticeFor("reflection", facts);
   const env = noticeEnvelope({ kind: "reflection", facts, text: made.text });
-  const lines = [report ? "读了你 0 点的复盘" : `回放 ${facts.events} 条`, facts.learned ? `沉淀 ${facts.learned} 条` : ""].filter(Boolean);
-  await notifier.notify({ kind: "reflection", title: env.head, body: made.text, sender: personaName(WS_ROOT), summary: env.summary, facts: lines, toWechat: true, key: `reflection:${day}` });
+  await notifier.notify({ kind: "reflection", title: env.head, body: made.text, sender: personaName(WS_ROOT), summary: env.summary, toWechat: true, key: `reflection:${day}` });
   writeBriefState({ ...st, reflection: day });
   return { ok: true, text: made.text, source: made.source };
 }
@@ -4579,17 +4566,11 @@ async function maybeMorningBrief(now = new Date(), { force = false } = {}) {
   const day = now.toISOString().slice(0, 10);
   const st = readBriefState();
   if (!force && st.morning === day) return { ok: false, reason: "already" };
-  let facts = { pending: 0, first: "", learned: 0 };
-  try {
-    const items = readJsonFile(path.join(WS_ROOT, "记忆", "运行时", "待办.json"))?.items || [];
-    const open = items.filter((x) => !x.done);
-    facts.pending = open.length;
-    facts.first = String(open[0]?.text || open[0]?.title || "").slice(0, 30);
-  } catch {}
+  const items = readJsonFile(path.join(WS_ROOT, "记忆", "运行时", "待办.json"))?.items;
+  const facts = morningFacts(items, listAsks(WS_ROOT, { state: "pending", now: now.getTime() }), now.getTime());
   const made = await composeNoticeFor("morning", facts);
   const env = noticeEnvelope({ kind: "morning", facts, text: made.text });
-  const morningFacts = [`待办 ${facts.pending} 件`, facts.learned ? `昨天沉淀 ${facts.learned} 条` : ""].filter(Boolean);
-  await notifier.notify({ kind: "morning", title: env.head, body: made.text, sender: personaName(WS_ROOT), summary: env.summary, facts: morningFacts, toWechat: true, key: `morning:${day}` });
+  await notifier.notify({ kind: "morning", title: env.head, body: made.text, sender: personaName(WS_ROOT), summary: env.summary, toWechat: true, key: `morning:${day}` });
   writeBriefState({ ...st, morning: day });
   return { ok: true, text: made.text, source: made.source };
 }
@@ -4807,7 +4788,7 @@ setInterval(() => {
   try { runScheduledAuditTick(); } catch (e) { console.log(`[scheduled] 只读审计失败（不阻塞循环）：${String(e?.message || e).slice(0, 120)}`); }
   try { runVitalityAuditTick(); } catch (e) { console.log(`[vitality] 体检失败（不阻塞循环）：${String(e?.message || e).slice(0, 120)}`); }
 }, withJitter(10 * 60 * 1000, { ratio: 0.08 })).unref?.();
-setInterval(() => { runWithInitiator("scheduler", () => runCompanionNudge({ store: companionStore, notifier, compose: composeNoticeFor, persona: personaName(WS_ROOT), cooldownMs: nudgeCooldownMs(brainWeights()), wsRoot: WS_ROOT, budgetRemaining: readBudget(WS_ROOT, new Date().toISOString().slice(0, 10), { cap: 3 }).remaining }).catch(() => {})) }, 5 * 60 * 1000).unref?.();
+setInterval(() => { runWithInitiator("scheduler", () => runCompanionNudge({ store: companionStore, notifier, persona: personaName(WS_ROOT), cooldownMs: nudgeCooldownMs(brainWeights()), wsRoot: WS_ROOT, budgetRemaining: readBudget(WS_ROOT, new Date().toISOString().slice(0, 10), { cap: 3 }).remaining }).catch(() => {})) }, 5 * 60 * 1000).unref?.();
 } catch {}
 
 // 设计委托：每 60 秒看一眼到期的周期委托（一次只跑一单，出错不影响后面的）
@@ -8845,7 +8826,7 @@ const boardApi = createBoardApi({
 API_ROUTES.push(...createCompanionRoutes({ exists: id => activeSessions.has(id) || !!findSession(id),
   facts: companionFacts, store: companionStore, decisions: companionDecisions, json, readBody, withCache,
   // 久不互动把人叫回来：notifier 自带应用内事件，toWechat 时同时推微信
-  nudge: { run: (opts = {}) => runCompanionNudge({ store: companionStore, notifier, force: opts?.force === true, compose: composeNoticeFor, persona: personaName(WS_ROOT), wsRoot: WS_ROOT, budgetRemaining: readBudget(WS_ROOT, new Date().toISOString().slice(0, 10), { cap: 3 }).remaining }) } }));
+  nudge: { run: (opts = {}) => runCompanionNudge({ store: companionStore, notifier, force: opts?.force === true, persona: personaName(WS_ROOT), wsRoot: WS_ROOT, budgetRemaining: readBudget(WS_ROOT, new Date().toISOString().slice(0, 10), { cap: 3 }).remaining }) } }));
 
 // 设计三组路由（巡检 / 委托 / 调研）在 engine/design-api.mjs；这里只负责注入依赖
 API_ROUTES.push(...createDesignRoutes({

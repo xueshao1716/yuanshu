@@ -33,9 +33,7 @@ export function latestReflectionReport({ tasksFile, now = Date.now(), maxAgeMs =
   try {
     const doc = JSON.parse(fs.readFileSync(String(tasksFile), "utf8"));
     const tasks = Array.isArray(doc?.tasks) ? doc.tasks : [];
-    // 优先认 label，其次认任何带历史的 daily 任务
-    const hit = tasks.find((t) => labels.some((l) => String(t?.label || "").includes(l)))
-      || tasks.find((t) => t?.type === "daily" && Array.isArray(t?.history) && t.history.length);
+    const hit = tasks.find((t) => labels.some((l) => String(t?.label || "").includes(l)));
     if (!hit) return { ok: false, reason: "没有反思任务" };
     const runs = (hit.history || []).filter((h) => h?.status === "ok" && String(h?.result || "").trim());
     if (!runs.length) return { ok: false, reason: "任务还没有成功结果" };

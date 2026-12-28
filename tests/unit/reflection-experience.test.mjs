@@ -146,6 +146,11 @@ test('没有反思任务时明确说没有', () => {
   assert.match(r.reason, /没有反思任务/);
 });
 
+test('普通每日任务的结果不能当成复盘报告', () => {
+  const f = tasksFile(ws(), [{ id:'x',type:'daily',label:'天气',history:[{status:'ok',startedAt:1000,result:'晴'}] }]);
+  assert.equal(latestReflectionReport({tasksFile:f,now:2000}).ok,false);
+});
+
 test('任务文件不存在也不炸', () => {
   const r = latestReflectionReport({ tasksFile: 'D:/definitely/not/here.json', now: 1 });
   assert.equal(r.ok, false);
