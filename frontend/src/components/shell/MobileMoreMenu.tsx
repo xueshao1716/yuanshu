@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  Images, ListTodo, Activity, Bot, Film, BrainCircuit, ClipboardCheck, Cpu, Factory, FolderKanban,
+  Inbox, ChevronRight, Images, ListTodo, Activity, Bot, Film, BrainCircuit, ClipboardCheck, Cpu, Factory, FolderKanban,
   LayoutDashboard, LayoutGrid, UserRound, MonitorCog, PackageCheck, Layers, Palette, PanelRight, ShieldCheck, Sparkles, Workflow,
   TerminalSquare, X, Download, Target, RefreshCw, Database,
 } from 'lucide-react'
@@ -54,8 +54,10 @@ const PANEL_ACTIONS: { panel: UtilityPanelKey; icon: typeof Sparkles; label: str
 
 const FOCUSABLE_SELECTOR = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
-export default function MobileMoreMenu({ open, onClose, route, nav, onOpenPanel, onOpenTheme, onLogout, shortcuts }: {
+export default function MobileMoreMenu({ dynamicUnread, onOpenDynamics, open, onClose, route, nav, onOpenPanel, onOpenTheme, onLogout, shortcuts }: {
   shortcuts?: StudioNav
+  dynamicUnread: number
+  onOpenDynamics: () => void
   open: boolean
   onClose: () => void
   route: Route
@@ -143,6 +145,12 @@ export default function MobileMoreMenu({ open, onClose, route, nav, onOpenPanel,
         </header>
 
         <div className="max-h-[min(68vh,560px)] overflow-y-auto px-4 py-3">
+          <button className="dynamic-entry" onClick={onOpenDynamics}>
+            <Inbox size={22} aria-hidden/>
+            <span>动态<small>电子狗、定时任务、出图和小语消息</small></span>
+            {dynamicUnread > 0 && <b className="dynamic-badge">{dynamicUnread > 99 ? '99+' : dynamicUnread}</b>}
+            <ChevronRight size={17} aria-hidden/>
+          </button>
           <div className="grid grid-cols-2 gap-2 mb-3">
             <button className="mobile-more-action gap-2 rounded-pi-md bg-pi-bg2 text-sm" onClick={() => setAccountsOpen(true)}>
               <UserRound size={17} />登录管理

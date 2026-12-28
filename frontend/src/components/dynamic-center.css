@@ -33,10 +33,60 @@
 .dynamic-center summary { color:var(--pi-accent) }
 .dynamic-list details { padding:0 10px }
 .dynamic-center [role=alert],.dynamic-list>p { padding:4px 20px; color:var(--pi-dim) }
-@media(max-width:720px) {
-  .dynamic-center { width:100%; height:100dvh; padding:var(--pi-safe-top,0px) 0 var(--pi-safe-bottom,0px); border:0; border-radius:0 }
-  .dynamic-center header { padding:4px 10px; gap:3px }
-  .dynamic-body { grid-template-columns:100%; grid-template-rows:minmax(0,1fr) }
-  .dynamic-body>section,.dynamic-body>article { grid-area:1/1 }
-  .dynamic-body[data-selected=true]>section,.dynamic-body[data-selected=false]>article { visibility:hidden; pointer-events:none }
+.mobile-tab-icon:has(.dynamic-badge) { position:relative }
+.dynamic-badge {
+  min-width:18px; padding:0 5px; border-radius:12px; font-size:11px; line-height:18px;
+  font-weight:650; background:var(--pi-accent); color:var(--pi-on-accent);
 }
+.mobile-tab-icon .dynamic-badge { position:absolute; left:62%; top:-2px }
+.dynamic-entry {
+  display:flex; width:100%; gap:10px; padding:14px 12px; margin-bottom:14px;
+  align-items:center; text-align:left; border-radius:16px; background:var(--pi-bg2);
+}
+.dynamic-entry svg { flex:none; color:var(--pi-accent) }
+.dynamic-entry span { font-weight:600; font-size:16px; flex:1 }
+.dynamic-entry small { display:block; margin-top:3px; font-weight:400; font-size:12px; color:var(--pi-dim) }
+
+.dynamic-center[data-mobile=true] {
+  width:100%; height:100dvh; border:0; border-radius:0; background:var(--pi-bg);
+  padding:var(--pi-safe-top,0px) var(--pi-safe-right,0px) var(--pi-safe-bottom,0px) var(--pi-safe-left,0px);
+}
+.dynamic-center[data-mobile=true] header { flex:none; min-height:54px; padding:4px 6px; gap:6px; border:0 }
+.dynamic-center .dynamic-back { width:44px; height:44px; flex:none; padding:0 }
+.dynamic-center[data-mobile=true] header h2 { font-size:19px }
+.dynamic-center[data-mobile=true] header button:not(.dynamic-back) { margin-left:auto; color:var(--pi-accent) }
+.dynamic-center[data-mobile=true] .dynamic-body { grid-template-columns:100%; grid-template-rows:minmax(0,1fr) }
+.dynamic-center[data-mobile=true] .dynamic-body > :is(section,article) { grid-area:1/1; border:0 }
+.dynamic-center[data-mobile=true] :is(.dynamic-body[data-selected=true]>section,.dynamic-body[data-selected=false]>article) {
+  visibility:hidden; pointer-events:none;
+}
+.dynamic-center[data-mobile=true] .dynamic-filters { padding:0 12px 6px; border-bottom-color:var(--pi-border-soft) }
+.dynamic-center[data-mobile=true] .dynamic-filters button { min-width:44px; padding:0 8px; white-space:nowrap; color:var(--pi-dim) }
+.dynamic-center[data-mobile=true] .dynamic-filters button[aria-pressed=true] { color:var(--pi-accent); font-weight:600 }
+.dynamic-center[data-mobile=true] .dynamic-filters select {
+  order:1; margin:0 0 0 auto; min-width:0; max-width:38%; background:transparent; font-size:13px; color:var(--pi-dim);
+}
+.dynamic-center[data-mobile=true] .dynamic-list { padding:0 14px 20px }
+.dynamic-day h3 { padding:16px 4px 8px; color:var(--pi-dim); font-size:13px; font-weight:550 }
+.dynamic-day > div { border-radius:18px; background:var(--pi-bg1); overflow:hidden }
+.dynamic-day .dynamic-row + .dynamic-row { border-top:1px solid var(--pi-border-soft) }
+.dynamic-day .dynamic-row > button {
+  padding:16px 14px; text-align:left; width:100%; display:grid; grid-template-columns:34px minmax(0,1fr);
+  gap:3px 11px; align-items:start; line-height:1.55;
+}
+.dynamic-day i {
+  display:grid; place-items:center; grid-row:1/4; height:34px; border-radius:12px;
+  color:var(--pi-accent); background:color-mix(in srgb,currentColor 10%,transparent);
+}
+.dynamic-day i[data-source=watchdog],.dynamic-day small b,.dynamic-pending { color:var(--pi-warning) }
+.dynamic-day i[data-source=image] { color:var(--pi-success) }
+.dynamic-day small { display:flex; gap:7px; align-items:center; margin:0 }
+.dynamic-day time { margin-left:auto }
+.dynamic-day em { width:7px; height:7px; border-radius:50%; background:currentColor }
+.dynamic-day strong { font-size:15px; font-weight:600 }
+.dynamic-day span { margin:0; line-height:1.65 }
+.dynamic-center[data-mobile=true] article { padding:18px 20px; background:var(--pi-bg1); border-radius:20px 20px 0 0 }
+.dynamic-center[data-mobile=true] article p { font-size:15px; line-height:1.8 }
+.dynamic-center[data-mobile=true] article > section { background:var(--pi-bg); border:0; padding:16px; border-radius:14px }
+.dynamic-center[data-mobile=true] footer button { flex:1 0 auto; min-height:46px }
+.dynamic-pending { float:right; font-size:12px }

@@ -356,6 +356,10 @@ export default function AppLayout() {
   const [sessionsOpen, setSessionsOpen] = useState(false)
   const closeSessions = useCallback(() => setSessionsOpen(false), [])
   useEffect(closeSessions, [closeSessions, isMobile, route, voiceViewOpen, rightPanel, token])
+  const openDynamics = useRef<(() => void) | null>(null)
+  const [badge, setBadge] = useState({ identity: '', unread: 0 })
+  const dynamicUnread = badge.identity === dynamicIdentity ? badge.unread : 0
+  const updateBadge = useCallback((unread: number) => setBadge({identity: dynamicIdentity, unread}), [dynamicIdentity])
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false)
   const mobilePanelOpen = !voiceViewOpen && isMobile && route === 'chat' && rightPanel !== 'chat'
   const mobileMoreTriggerRef = useRef<HTMLButtonElement>(null)
@@ -443,7 +447,8 @@ export default function AppLayout() {
 
   /* ── 页面容器（非 chat 路由共用）── */
   // min-w-0：flex 子项默认 min-width:auto，内部宽表格会把整页撑出横向滚动（M3 手机审计修复）
-  const dynamics = <DynamicCenter key={dynamicIdentity} mobile={isMobile} studio={studio} analyze={text=>{
+  const dynamics = <DynamicCenter key={dynamicIdentity} mobile={isMobile} studio={studio}
+    openRef={openDynamics} onUnread={updateBadge} setMenu={setMobileMoreOpen} analyze={text=>{
     draft.text = [draft.text, text].filter(Boolean).join('\n\n')
     if (route === 'home') window.dispatchEvent(new Event('yuanshu-draft-changed'))
     else nav('home')
@@ -551,7 +556,7 @@ export default function AppLayout() {
             <button
               key={item.key}
               ref={item.key === 'more' ? mobileMoreTriggerRef : undefined}
-              aria-label={item.label}
+              aria-label={item.key === 'more' && dynamicUnread ? '更多，' + dynamicUnread + ' 条未读动态' : item.label}
               aria-current={item.active ? 'page' : undefined}
               aria-expanded={item.key === 'more' ? mobileMoreOpen : undefined}
               className={`mobile-tab-button flex-1 flex flex-col items-center justify-center gap-0.5 transition-colors ${item.active ? 'text-pi-accent' : 'text-pi-dim2'}`}
@@ -559,12 +564,13 @@ export default function AppLayout() {
             >
               <span className="mobile-tab-icon" aria-hidden="true">
                 <item.icon size={21} strokeWidth={item.active ? 2.25 : 1.8} />
+                {item.key === 'more' && dynamicUnread > 0 && <b className="dynamic-badge">{dynamicUnread > 99 ? '99+' : dynamicUnread}</b>}
               </span>
               <span className="mobile-tab-label">{item.label}</span>
             </button>
           ))}
-          {dynamics}
         </nav>
+        {dynamics}
 
         {mobilePanelOpen && (
           <UtilityPanel
@@ -580,6 +586,7 @@ export default function AppLayout() {
         )}
 
         <MobileMoreMenu shortcuts={studio ? shortcuts : undefined}
+          dynamicUnread={dynamicUnread} onOpenDynamics={() => openDynamics.current?.()}
           open={mobileMoreOpen}
           onClose={closeMobileMore}
           route={route}

@@ -33,7 +33,7 @@
 .ys-directory [role=menuitem] { cursor: pointer; border-radius: 8px }
 .ys-directory [data-highlighted] { outline: none; background: var(--pi-bg3); color: var(--pi-accent) }
 .mobile-chat-root .ys-chat-tool, .mobile-chat-root [aria-label="打开工作区"] {
-  flex: none; display: grid; place-items: center; min-width: 42px; min-height: 44px;
+  flex: none; display: grid; place-items: center; min-width: 44px; min-height: 44px;
   padding: 0; background: transparent; border: none; color: var(--pi-text);
 }
 :root[data-scene] .mobile-chat-root .chat-topbar { gap: 2px; padding-inline: 8px; min-height: 48px }

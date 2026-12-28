@@ -96,9 +96,9 @@ function installViewportController() {
   const refreshInsets = () => bridge?.requestInsets?.()
   const root = document.documentElement
   const syncStatusIcons = () => bridge?.setDarkStatusIcons?.(
-    !root.hasAttribute('data-scene') && getComputedStyle(root).colorScheme !== 'dark')
+    getComputedStyle(root).colorScheme === 'light')
   const themes = bridge?.setDarkStatusIcons ? new MutationObserver(syncStatusIcons) : null
-  themes?.observe(root, { attributes: true, attributeFilter: ['data-theme', 'data-scene'] })
+  themes?.observe(root, { attributes: true, attributeFilter: ['data-theme', 'data-scene', 'data-scene-tone'] })
   refreshInsets()
   syncStatusIcons()
   window.addEventListener('pageshow', refreshInsets)

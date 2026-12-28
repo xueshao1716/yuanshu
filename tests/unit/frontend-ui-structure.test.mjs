@@ -61,7 +61,7 @@ test('壁纸模式下主画布与新建对话首页保持透明', () => {
   const layout = read('AppLayout.tsx')
   const styles = read('styles.css')
   assert.ok(chat.includes('className="chat-welcome chat-workstart"'), '欢迎页必须使用工作入口布局')
-  assert.match(layout, /route === 'chat' \? 'mobile-chat-root' : ''/, '移动端仅聊天壳需要透出壁纸')
+  assert.match(layout, /route === 'chat' \? 'mobile-chat-root' : route === 'home' \? 'mobile-home-root' : ''/, '仅聊天壳透出壁纸，首页单独绘制场景')
   assert.match(layout, /route === 'chat' \? 'chat-canvas' : ''/, '桌面端仅聊天画布需要透出壁纸')
   assert.match(styles, /body\.has-wallpaper \.chat-canvas,\s*body\.has-wallpaper \.mobile-chat-root\s*\{\s*background:\s*transparent;/s, '壁纸开启时聊天画布与移动聊天壳必须透明')
   assert.match(styles, /body\.has-wallpaper \.chat-welcome\s*\{\s*background:\s*transparent;/s, '壁纸开启时新建对话欢迎页必须透明')
