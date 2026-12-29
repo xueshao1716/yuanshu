@@ -37,7 +37,7 @@ export function createNotifier({ file, center, workspace, wechat = null, now = D
 
   async function notify({ kind = "agent", title = "", body = "", sessionId = "", key = "", incidentId, pending, status, toWechat = false, internalOnly = false, sender = "", summary = "", facts = [] } = {}) {
     let t = String(title || "").trim().slice(0, 80) || "元枢";
-    const report = ['task', 'morning', 'night'].includes(kind);
+    const report = ['task', 'morning', 'night', 'run', 'watchdog'].includes(kind);
     let b = String(body || "").trim().slice(0, report ? 16000 : 600);
     if (report && !center) b = safeText(b, 16000, true);
     if (!b && !title) return { ok: false, error: "通知内容为空" };
@@ -48,6 +48,10 @@ export function createNotifier({ file, center, workspace, wechat = null, now = D
         const row = center.append(ev)
         t = row.title
         b = row.body
+        if (kind === "run" && !row.summaryOnly) {
+          summary = row.status
+          facts = row.durationMs == null ? [] : [`用时 ${Math.round(row.durationMs/1000)} 秒`]
+        }
       } catch {
         ev.historyFailed = true
         t = safeText(t,80)
@@ -122,7 +126,9 @@ export function createNotifier({ file, center, workspace, wechat = null, now = D
   // 2026-11-05：不该通知的分支必须**同步**返回 null。原来是 async 函数，
   // 连"短问答不打扰"这种情况也返回 Promise，调用方拿到的既不是 null 也不好判断。
   function runFinished(run, { minMs = LONG_RUN_MS, toWechat = false, compose = null } = {}) {
-    if (!run || !["completed", "failed"].includes(run.status)) return null;
+    if (!run || run.kind === "internal") return null;
+    try { center?.refreshRun?.(run) } catch { log.warn?.("[动态] 未能更新关联告警") }
+    if (!["completed", "failed"].includes(run.status)) return null;
     const _start = Date.parse(run.startedAt || run.createdAt || "");
     const _end = Date.parse(run.completedAt || run.failedAt || "") || now();
     if (!Number.isFinite(_start) || _end - _start < minMs) return null;
@@ -140,11 +146,22 @@ export function createNotifier({ file, center, workspace, wechat = null, now = D
     let body = failed ? `${String(run.error || "未知原因").slice(0, 160)}（已运行 ${secs} 秒）` : `已运行 ${secs} 秒，回到元枢查看结果`;
     let sender = "", summary = "", facts = [];
     // 2026-10-31：她说要把结果推到手机/微信（之前只发应用内，微信收不到）
+    let silent = false
     if (typeof compose === "function") {
       try {
         const c = await compose({ run, secs, failed });
+        silent = c === null
         if (c) { title = c.title || title; body = c.body || body; sender = c.sender || ""; summary = c.summary || ""; facts = Array.isArray(c.facts) ? c.facts : [] }
       } catch { /* 写作失败用默认文案 */ }
+    }
+    if (silent) {
+      if (!center) return null
+      const id = randomUUID()
+      try {
+        const row = center.append({ workspace, id, ts: now(), kind: "run", title, body,
+          sessionId: run.sessionId, key: `run:${run.id}` })
+        return { ok: !!row, id, clients: 0, wechat: "skipped" }
+      } catch { log.warn?.("[动态] 静默记录保存失败"); return { ok: false } }
     }
     return notify({
       kind: "run", sessionId: run.sessionId, key: `run:${run.id || run.sessionId}`,

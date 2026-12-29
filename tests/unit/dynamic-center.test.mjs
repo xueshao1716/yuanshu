@@ -47,7 +47,8 @@ test('动态任务详情保留完整结果，列表仍只显示短摘要',()=>{
   assert.ok(detail.body.includes('第24段：已完成具体核查并记录结果，后续安排也已说明。'))
   assert.equal(detail.original.result,result)
   assert.equal(detail.body,result)
-  assert.ok(c.list('host').items[0].body.length<=160)
+  const preview=c.list('host').items[0].body
+  assert.ok(preview.length>160 && preview.length<=420 && preview.endsWith('…'))
   c.close()
 })
 test('晚报按 task 发送：动态与微信保留段落、列表前后说明和末段，只记一条动态',async t=>{

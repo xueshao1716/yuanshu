@@ -457,7 +457,8 @@ import { channelStatus as qqStatus, saveConfig as qqSave, clearConfig as qqClear
 import { sendOut, recentDeliveries, outboundLine } from "./engine/outbound.mjs";
 // 2026-11-09：退化自评 + 自救阶梯 + 全局暂停闸（外发/主动触达/媒体入口都会读它写的闸）
 // applyLowRiskOnly：只自动执行 low 档动作（10 分钟循环里跑，每轮最多一个）
-import { degradationSnapshot, assessAndApply, setPauseGate, readPauseGate, applyLowRiskOnly } from "./engine/degradation.mjs";
+import { degradationSnapshot, assessAndApply, setPauseGate, readPauseGate, applyLowRiskOnly, readTailLines } from "./engine/degradation.mjs";
+import { scopeKey } from "./engine/run-recovery.mjs";
 // 2026-11-09：定时任务双模式 + 静默失败告警（连续 3 次没产出 → 定时任务告警.jsonl + /api/degradation）
 // 规范与审计名单在 engine/scheduled-policy.mjs（纯函数）。
 // 2026-11-10：auditJobs/planJob 也接上了——10 分钟循环里只读审计一次（不执行任何作业），
@@ -1330,6 +1331,12 @@ const dynamicWorkspace = crypto.createHash("sha256").update(JSON.stringify([AGEN
 const dynamicCenter = createCenter({
   workspace: dynamicWorkspace, file: path.join(AGENT_DIR, "dynamics", dynamicWorkspace + ".sqlite"),
   incident: id => getDriftIncident(WS_ROOT, id),
+  findRun: id => {
+    const run = runStore.get(id)
+    return run?.backgroundRecovery?.scope === scopeKey(WS_ROOT) ? run : null
+  },
+  readEvents: id => readTailLines(path.join(RUNS_DIR, "events", id + ".jsonl"), {maxBytes: 1024 * 1024, maxLines: 6000}),
+  delivery: id => readDeliveryLedger().find(item => item.runId === id),
   findTask: id => {
     const hits = timeEngine?.list().filter(t => t.id === id)
     return hits?.length === 1 ? hits[0] : null

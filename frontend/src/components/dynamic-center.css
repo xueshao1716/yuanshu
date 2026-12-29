@@ -22,13 +22,29 @@
 .dynamic-center em { float:right; font-style:normal; color:var(--pi-accent) }
 .dynamic-list strong,.dynamic-toast strong,.dynamic-list span,.dynamic-toast span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
 .dynamic-list span,.dynamic-toast span { font-size:13px; color:var(--pi-dim); margin-top:4px }
+.dynamic-list span { -webkit-line-clamp:5; color:var(--pi-text) }
 .dynamic-toast[data-report=true] span { -webkit-line-clamp:5; white-space:pre-line; color:var(--pi-text) }
 .dynamic-toast small { display:block; margin-top:8px; color:var(--pi-accent); font-size:13px }
 .dynamic-center article { padding:20px clamp(18px,3vw,40px) }
 .dynamic-center article h2 { font-size:21px; font-weight:650; line-height:1.42; margin:16px 0 }
 .dynamic-center p { margin:18px 0; white-space:pre-wrap }
 .dynamic-center article>button { margin:0 0 18px -10px; color:var(--pi-accent) }
-.dynamic-center article section { border-left:3px solid var(--pi-accent); padding-left:14px; margin:16px 0 }
+.dynamic-center article section { padding-top:16px; border-top:1px solid var(--pi-border); margin:16px 0 }
+.dynamic-images { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,144px),1fr)); gap:16px }
+.dynamic-images figure { min-width:0; margin:0 }
+.dynamic-images figure button { width:100%; padding:0; background:var(--pi-bg2); overflow:hidden }
+.dynamic-images img { width:100%; max-height:256px; object-fit:contain; cursor:zoom-in }
+.dynamic-images figcaption { font-size:13px; margin-top:4px }
+.dynamic-photo-mask { z-index:182; background:rgb(8 16 26 / .9) }
+.dynamic-photo {
+  position:fixed; inset:var(--pi-safe-top,0px) var(--pi-safe-right,0px) var(--pi-safe-bottom,0px) var(--pi-safe-left,0px);
+  z-index:183; color:white; padding:8px 16px 16px; display:grid;
+  grid-template-rows:auto minmax(0,1fr) auto; justify-items:center; align-items:center; gap:8px;
+}
+.dynamic-photo button { min-width:44px; min-height:44px; cursor:pointer }
+.dynamic-photo button:first-child { justify-self:end; display:grid; place-items:center }
+.dynamic-photo img { max-width:100%; max-height:100%; object-fit:contain }
+.dynamic-photo h2 { font-size:14px; overflow-wrap:anywhere; text-align:center }
 .dynamic-center footer { flex-wrap:wrap; padding:16px 0; margin-top:24px; border:0; border-top:1px solid var(--pi-border) }
 .dynamic-center footer button { border:1px solid var(--pi-border) }
 .dynamic-center footer button:last-child { color:var(--pi-on-accent); background:var(--pi-accent) }

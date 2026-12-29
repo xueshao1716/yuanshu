@@ -10,6 +10,7 @@
 // 通知与 watchdog_read 才能说清「是哪件事」，而不只是 run id。
 import fs from "node:fs";
 import path from "node:path";
+import { failureCause } from "./dynamic-text.mjs";
 
 const text = (v) => (v == null ? "" : String(v).trim());
 
@@ -200,6 +201,7 @@ function buildIssueContext(issue, related, win, { titleOf = null } = {}) {
     lastAt,
     startedAt,
     samples,
+    ...(issue.code === "failing" ? {causes: [...new Set(pool.slice(-8).map(row => failureCause(outputOf(row))).filter(Boolean))]} : {}),
     evidence,
   };
 }

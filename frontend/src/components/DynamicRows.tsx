@@ -1,7 +1,7 @@
-import { AlarmClock, Bell, Image, MessageCircle, ShieldCheck } from 'lucide-react'
+import { AlarmClock, Bell, Image, MessageCircle, MessagesSquare, ShieldCheck } from 'lucide-react'
 
-export const sources = { watchdog:'电子狗', task:'定时任务', image:'后台出图', companion:'小语主动消息', system:'系统动态' }
-const icons = { watchdog:ShieldCheck, task:AlarmClock, image:Image, companion:MessageCircle, system:Bell }
+export const sources = { watchdog:'电子狗', run:'对话任务', task:'定时任务', image:'后台出图', companion:'小语主动消息', system:'系统动态' }
+const icons = { watchdog:ShieldCheck, run:MessagesSquare, task:AlarmClock, image:Image, companion:MessageCircle, system:Bell }
 export type Row = {id:string; ts:number; title:string; body:string; source:keyof typeof sources; pending:boolean}
 export type Group = Row & {unread:number; members:{id:string; ts:number; read:boolean}[]}
 const when = (ts:number) => new Date(ts).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false})

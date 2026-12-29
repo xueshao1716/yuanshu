@@ -1,17 +1,13 @@
 import { createHash } from 'node:crypto'
+import { runReport, driftReport } from './dynamic-run.mjs'
+import { safeText } from './dynamic-text.mjs'
+export { safeText }
 
 // Only structured local references are resolved. Never interpret notification text as a URL or command.
 const ref = v => typeof v === 'string' && /^[a-z0-9_-]{1,128}$/i.test(v) ? v : ''
-export function safeText(value, limit=600, preserveWhitespace=false) {
-  return String(value ?? '').slice(0,32000)
-    .replace(/```[\s\S]*?(?:```|$)|`[^\n`]+`/g,'[已隐藏]')
-    .replace(/(?:^|\s)(?:[$>]\s+|(?:cmd(?:\.exe)?|powershell|pwsh|bash|sh|curl|git|npm|node|python3?|rm|sudo|wget|ssh|ffmpeg|adb)\s+)[^\n]*/gim,' [命令已隐藏]')
-    .replace(/(?:https?:\/\/|[a-z]:[\\/]|\\\\|\/(?:api\/|[\w.-]+\/))\S*/gi,'[地址已隐藏]')
-    .replace(/(?:authorization|bearer|cookie|password|passwd|token|secret|api[_-]?key|密码|令牌|密钥)["'\s:=：]+[^\n]*/gi,'[凭据已隐藏]')
-    .replace(/\b(?:sk-|ghp_|github_pat_|eyJ)[\w.-]{8,}/g,'[凭据已隐藏]')
-    .replace(preserveWhitespace ? /[ \t]+/g : /\s+/g,' ').trim().slice(0,limit)
-}
 function references(e) {
+  const run=e.kind==='run' && /^run:([\w-]{1,128})$/.exec(e.key)
+  if(run) return {source:'run',runId:run[1]}
   const batch=e.kind==='image' && /^image:([a-f0-9-]{36})$/.exec(e.key)
   if(batch) return {source:'image',batchId:batch[1]}
   const task=e.kind==='task' && /^task:([\w-]{1,128}):([\w-]{1,128})$/.exec(e.key)
@@ -35,7 +31,9 @@ function issuesOf(record) {
   return record.issues.map(i=>({
     title:safeText(i.title || i.tool,50) || '运行 '+ref(i.runId || record.id).slice(-6),
     detail:issueDetail(i),
-    evidence:safeText(i.samples?.[0],160),
+    evidence:(i.samples||[]).slice(0,3).map(s=>safeText(s,160)).join('\n'),
+    causes:(i.causes||[]).slice(0,8).map(s=>safeText(s,160)),
+    lastAt:Number.isFinite(i.lastAt)?i.lastAt:undefined,
     sessionId:i.runIds?.length>1 ? '' : ref(i.sessionId),
     runId:i.runIds?.length>1 ? '' : ref(i.runId), code:ref(i.code), tool:ref(i.tool)
   }))
@@ -62,16 +60,20 @@ export function snapshot(e,ctx) {
   const original=resolveOriginal(refs,ctx)
   const row={...refs,id:e.id,ts:e.ts,title:safeText(e.title,80)||'元枢',body:safeText(e.body,16000,true),
     sessionId:ref(e.sessionId),pending:e.pending===true,status:safeText(e.status,30)||'已通知',summaryOnly:!original}
-  if (original?.issues) {
+  if(refs.source==='run' && e.workspace===ctx.workspace) {
+    Object.assign(row,runReport(row,ctx))
+  } else if (original?.issues) {
     const [i,...rest]=original.issues
     row.title=i.title+' · '+i.detail.slice(0,48)+(rest.length?' 等 '+original.issues.length+' 项':'')
     row.status='可能跑偏'
-    row.body=(i.evidence || i.detail)+' · 提醒时未干预'
+    row.body=original.issues.map(issue=>issue.causes.join('\n') || issue.evidence || issue.detail).join('\n')
     row.issues=original.issues
     row.pending=true
     row.sessionId=''
-    if(!rest.length && i.runId && i.code)
+    if(!rest.length && i.runId && i.code) {
+      if(e.workspace===ctx.workspace) Object.assign(row,driftReport(i,ctx))
       row.group=JSON.stringify(['watchdog',i.runId,i.sessionId,i.code,i.tool,i.detail,row.status,row.pending])
+    }
   } else if (original?.status) {
     row.status=({ok:'已完成',error:'失败',stopped:'已停止'})[original.status] || '已结束'
     row.pending ||= original.status==='error'

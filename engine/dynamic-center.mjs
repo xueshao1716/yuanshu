@@ -18,6 +18,7 @@ export function createCenter(ctx) {
           seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE, ts INTEGER,
           historical INTEGER, data TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS by_time ON events(ts);
+        CREATE INDEX IF NOT EXISTS by_alert_run ON events(json_extract(data,'$.issues[0].runId'));
         CREATE TABLE IF NOT EXISTS seen (
           actor TEXT, id TEXT REFERENCES events(id) ON DELETE CASCADE,
           flag INTEGER, PRIMARY KEY(actor,id));`)
@@ -40,13 +41,40 @@ export function createCenter(ctx) {
     trim()
     return row
   }
+  // Replace the snapshot only: keep seq, historical and every actor's read flag.
+  function enrich(e,old) {
+    if(e.workspace!==workspace || e.ts!==old.ts || old.finalReport) return
+    if(e.kind==='run') {
+      if(!old.summaryOnly || old.sessionId!==e.sessionId || !['companion','run'].includes(old.source)) return
+      if(old.runId && e.key!=='run:'+old.runId) return
+    } else if(e.kind!=='watchdog' || !old.incidentId || old.incidentId!==e.incidentId) return
+    const next=snapshot(e,ctx)
+    if(old.issues?.length && (old.issues[0].runId!==next.issues?.[0]?.runId ||
+       old.issues[0].sessionId!==next.issues[0].sessionId)) return
+    if(next.summaryOnly || (e.kind==='watchdog' && (!next.images || old.images && next.status==='暂无恢复证据'))) return
+    if(JSON.stringify(next)!==JSON.stringify(old))
+      db.prepare('UPDATE events SET data=? WHERE id=?').run(JSON.stringify(next),old.id)
+  }
+  function refreshRun(run) {
+    if(!run.id || !run.sessionId || run.kind==='internal') return
+    const hits=open().prepare("SELECT data FROM events WHERE json_extract(data,'$.issues[0].runId')=? AND ts>=?").all(run.id,now()-age)
+    for(const hit of hits) {
+      const old=JSON.parse(hit.data)
+      if(old.issues[0].sessionId!==run.sessionId || old.issues.length!==1) continue
+      enrich({workspace,id:old.id,ts:old.ts,kind:'watchdog',incidentId:old.incidentId},old)
+    }
+  }
   function importEvents(events) {
     const stats={imported:0,exists:0,summary:0,skipped:0}
     for(const e of events) {
       if(!valid(e) || (e.workspace && e.workspace!==workspace)) { stats.skipped++; continue }
       const row=append(e,!(e.workspace===workspace && e.historyFailed))
       if(!row) stats.skipped++
-      else if(row.exists) stats.exists++
+      else if(row.exists) {
+        stats.exists++
+        const {exists,...old}=row
+        enrich(e,old)
+      }
       else { stats.imported++; if(row.summaryOnly) stats.summary++ }
     }
     return stats
@@ -76,7 +104,9 @@ export function createCenter(ctx) {
         items.push(group)
         if(r.group) groups.set(r.group,group)
       }
-      Object.assign(group,{id:r.id,seq:r.seq,ts:r.ts,source:r.source,title:r.title,body:r.body.slice(0,160),pending:r.pending})
+      const body=r.body.replace(/\s+/g,' ').trim()
+      Object.assign(group,{id:r.id,seq:r.seq,ts:r.ts,source:r.source,title:r.title,
+        body:body.length>420?body.slice(0,419)+'…':body,pending:r.pending})
       group.members.unshift({id:r.id,ts:r.ts,read:r.read})
       if(!r.read) group.unread++
     }
@@ -94,5 +124,5 @@ export function createCenter(ctx) {
     } else return null
     return count(actor)
   }
-  return {workspace,append,importEvents,detail,count,list,mark,close:()=>db?.close()}
+  return {workspace,append,importEvents,refreshRun,detail,count,list,mark,close:()=>db?.close()}
 }

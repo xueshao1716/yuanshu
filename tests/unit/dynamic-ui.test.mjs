@@ -40,13 +40,16 @@ test('网页、桌面和安卓显示同一条动态正文，点击仍定位到�
 test('汇报弹窗展示多行正文并提示查看详情，列表仍用短预览',()=>{
   const f='frontend/src/components/DynamicCenter.tsx'
   const css='frontend/src/components/dynamic-center.css'
-  has(f,"['task','morning','night'].includes(notice.kind)")
+  has(f,"['task','morning','night','run','watchdog'].includes(notice.kind)")
   has(f,'data-report={isReport}')
   has(f,'查看汇报详情')
   has(f,'direct({workspace:notice.workspace!,id:notice.id})')
   has(f,'detail.original?.result || detail.body')
   has(css,'.dynamic-toast[data-report=true] span { -webkit-line-clamp:5; white-space:pre-line')
-  assert.ok(source(css).split('\n').some(line=>line.includes('.dynamic-list span') && line.includes('line-clamp:2')))
+  has(css,'.dynamic-list span { -webkit-line-clamp:5')
+  has('frontend/src/components/DynamicRows.tsx',"run:'对话任务'")
+  has(f,'<DynamicImages')
+  has('frontend/src/components/DynamicImages.tsx',"getMediaTicket('file:')")
 })
 test('工作台校验、只读详情与分析草稿',()=>{
   const f='frontend/src/components/DynamicCenter.tsx'

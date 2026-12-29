@@ -15,6 +15,10 @@ async function main() {
   const workspace = 'b'.repeat(24), id = i => 'aaaaaaaa-aaaa-aaaa-aaaa-' + String(i).padStart(12, '0')
   const now = new Date().setHours(14, 0, 0, 0)
   const rows = Array.from({ length: 102 }, (_, i) => ({ id: id(i), ts: now - i * 3600000, seq: 102 - i, read: false, source: ['watchdog', 'task', 'image', 'companion'][i % 4], pending: !(i % 3), title: '消息' + i + '：后台任务没有按计划完成，请查看记录并核对原因'.repeat(2), body: '这是专用测试数据，无实际任务。'.repeat(5), status: '已记录' }))
+  const photo = { path:'生成物/图片/2026-12-29/【示例】.png', caption:'演示模型 · 实际 832×1248 · 目标 1024×1536', exact:false }
+  Object.assign(rows[1], { source:'run', status:'已结束', title:'检查图片通道 · 已结束', durationMs:72688,
+    body:'已出图：演示模型 · 实际 832×1248 · 目标 1024×1536\n另一个模型：HTTP 403，没有访问权限。\n\n已切换模型，图片尺寸仍需调整。',
+    images:[photo], summaryOnly:false })
   const counts = () => ({ workspace, through: rows[0].seq, unread: rows.filter(r => !r.read).length })
   const origin = 'https://test.invalid'
   let shell = false
@@ -27,6 +31,10 @@ async function main() {
 
       let json = { ok: true, batches: [], models: [], sessions: [], items: [], tasks: [], list: [], data: [], needsSetup: false }
       if (f === '/api/run/overview') json = { active: [], recent: [] }
+      if (f === '/api/ticket') json = { ticket:'mock-media', exp:Date.now()+60000 }
+      if (f === '/api/ws/file' && q.get('path') === photo.path && q.get('ticket') === 'mock-media' && !q.has('token')) {
+        return r.fulfill({ contentType:'image/png', body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64') })
+      }
       if (f === '/api/dynamics/count') json = counts()
       if (f === '/api/dynamics') json = { ...counts(), items: rows.filter(x => (!q.get('source') || x.source === q.get('source')) && (q.get('unread') !== '1' || !x.read) && (q.get('pending') !== '1' || x.pending)).map(x => ({ ...x, unread: +!x.read, members: [x] })) }
       if (f === '/api/dynamics/detail') json = rows.find(x => x.id === q.get('id'))
@@ -107,6 +115,18 @@ async function main() {
     }
     for (const [w, t, d] of [[390, 48, true], [320, 24, false], [430, 0, false], [360, 48, false]]) await check(w, t, d)
 
+    await loc('.dynamic-filters select').selectOption('run')
+    await loc('.dynamic-row > button').filter({hasText:'检查图片通道'}).click()
+    await loc('.dynamic-center article small').filter({hasText:'用时 73 秒'}).waitFor()
+    assert.doesNotMatch(await loc('.dynamic-center article').innerText(), /仅保存摘要/)
+    await click('.dynamic-images button[aria-label^="放大查看"]')
+    await p.waitForFunction(()=>document.querySelector('.dynamic-photo img')?.naturalWidth>0)
+    assert.ok((await loc('[aria-label="关闭大图"]').boundingBox()).y>=48)
+    await click('[aria-label="关闭大图"]')
+    await loc('.dynamic-center article h2').waitFor()
+    assert.equal(await loc('.dynamic-center article').evaluate(el=>el.scrollWidth-el.clientWidth),0)
+    if (screenshots) await p.screenshot({ path:path.join(screenshots,'report.png') })
+    await back()
     await txt('待处理')
     await loc('.dynamic-filters select').selectOption('task')
     await loc('.dynamic-row').first().waitFor()
