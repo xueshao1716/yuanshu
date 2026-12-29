@@ -125,7 +125,7 @@ test('修复事项可单独查，普通聊天不注入系统修复', t => {
   assert.equal(pendingPromises(root).length,1);
 });
 
-test('晚报自动兜底只在当天正报已送达时静默，手动重跑始终可用', async t => {
+test('正报暂停后自动兜底静默，手动重跑始终可用', async t => {
   const root = workspace(t);
   for (const [status,day,trigger,skip] of [['sent',0,'schedule',true],['failed',0,'schedule',false],
     ['unconfirmed',0,'schedule',false],['sent',1,'schedule',false],['sent',0,'manual',false]]) {
@@ -143,8 +143,8 @@ test('晚报自动兜底只在当天正报已送达时静默，手动重跑始�
     engine.find(backup).created = '2020-01-01';
     await engine.check();
     await engine.check();
-    assert.equal(calls.length,skip ? 0 : 1);
-    assert.deepEqual(notices.map(n=>n.notify),[!skip]);
+    assert.equal(calls.length,0);
+    assert.deepEqual(notices.map(n=>n.notify),[false]);
     const row = engine.find(backup).history[0];
     if (skip) {
       assert.match(row.result,/已送达/);
@@ -152,6 +152,6 @@ test('晚报自动兜底只在当天正报已送达时静默，手动重跑始�
     }
     await engine.runNow(backup);
     assert.equal(notices.at(-1).notify,true);
-    assert.equal(calls.length,skip ? 1 : 2);
+    assert.equal(calls.length,1);
   }
 });

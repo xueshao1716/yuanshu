@@ -26,12 +26,13 @@ export function probeLogPath(wsRoot) { return path.join(wsRoot, PROBE_LOG_FILE);
 export function traceMetrics(rows = []) {
   const list = (Array.isArray(rows) ? rows : []).filter(r => r && Number.isFinite(Number(r.durationMs)));
   const runs = list.length;
-  if (!runs) return { runs: 0, failures: 0, failRate: 0, avgMs: 0, p90Ms: 0 };
+  if (!runs) return { runs: 0, failures: 0, failRate: 0, medianMs: 0, avgMs: 0, p90Ms: 0 };
   const durations = list.map(r => Number(r.durationMs)).sort((a, b) => a - b);
   const failures = list.filter(r => r.status === 'error' || r.ok === false).length;
   const avgMs = Math.round(durations.reduce((a, b) => a + b, 0) / runs);
   const p90Ms = durations[Math.min(runs - 1, Math.floor(runs * 0.9))];
-  return { runs, failures, failRate: Math.round((failures / runs) * 100) / 100, avgMs, p90Ms };
+  const medianMs = (durations[Math.floor((runs - 1) / 2)] + durations[Math.floor(runs / 2)]) / 2;
+  return { runs, failures, failRate: Math.round((failures / runs) * 100) / 100, medianMs, avgMs, p90Ms };
 }
 
 // 把历史切成"改动前 / 改动后"。history 按时间正序（旧→新）。
@@ -50,25 +51,27 @@ export function splitBeforeAfter(history = [], { changeAt = null, perSide = MIN_
 }
 
 // 客观判定：失败率不升、耗时不显著变慢 = 通过；变慢/更多失败 = 该回退
-export function abCompare(beforeRows = [], afterRows = []) {
+export function abCompare(beforeRows = [], afterRows = [], { task } = {}) {
   const a = traceMetrics(beforeRows), b = traceMetrics(afterRows);
   if (a.runs < MIN_SAMPLES || b.runs < MIN_SAMPLES) {
     return { verdict: 'insufficient', a, b,
       reason: `样本不足（前 ${a.runs} 次 / 后 ${b.runs} 次，各需 ≥${MIN_SAMPLES}）` };
   }
-  const slower = b.avgMs > a.avgMs * 1.25 && b.avgMs - a.avgMs > 5000;
+  const metric = task === '晚报补发兜底' ? 'medianMs' : 'avgMs';
+  const timing = `${metric === 'medianMs' ? '耗时中位数' : '平均耗时'} ${a[metric]}→${b[metric]}ms`;
+  const slower = b[metric] > a[metric] * 1.25 && b[metric] - a[metric] > 5000;
   const worseFails = b.failRate > a.failRate;
-  const faster = a.avgMs > b.avgMs * 1.25 && a.avgMs - b.avgMs > 5000;
+  const faster = a[metric] > b[metric] * 1.25 && a[metric] - b[metric] > 5000;
   const fewerFails = b.failRate < a.failRate;
   const deltas = { avgMs: b.avgMs - a.avgMs, avgPct: a.avgMs ? Math.round(((b.avgMs - a.avgMs) / a.avgMs) * 100) : 0,
     failRate: Math.round((b.failRate - a.failRate) * 100) / 100 };
   if (worseFails || slower) {
     return { verdict: 'worse', a, b, deltas,
-      reason: [worseFails ? `失败率 ${a.failRate}→${b.failRate}` : '', slower ? `平均耗时 ${a.avgMs}→${b.avgMs}ms` : ''].filter(Boolean).join('；') };
+      reason: [worseFails ? `失败率 ${a.failRate}→${b.failRate}` : '', slower ? timing : ''].filter(Boolean).join('；') };
   }
   if (fewerFails || faster) {
     return { verdict: 'better', a, b, deltas,
-      reason: [fewerFails ? `失败率 ${a.failRate}→${b.failRate}` : '', faster ? `平均耗时 ${a.avgMs}→${b.avgMs}ms` : ''].filter(Boolean).join('；') };
+      reason: [fewerFails ? `失败率 ${a.failRate}→${b.failRate}` : '', faster ? timing : ''].filter(Boolean).join('；') };
   }
   return { verdict: 'no_worse', a, b, deltas, reason: '指标没有恶化，也没有明显改善' };
 }
@@ -82,8 +85,11 @@ const VERDICT_TEXT = {
 
 export function renderProbeRow(row) {
   const v = VERDICT_TEXT[row.verdict] || row.verdict;
+  const timing = row.task === '晚报补发兜底' && row.a?.medianMs != null && row.b?.medianMs != null
+    ? ' · ' + [['中位数','medianMs'],['均值','avgMs'],['p90','p90Ms']]
+        .map(([label,key]) => `${label} ${row.a[key]}→${row.b[key]}ms`).join('，') : '';
   return `- ${row.at} · ${row.task || '定时任务'} · ${v} · 前 ${row.a?.runs ?? 0} 次 vs 后 ${row.b?.runs ?? 0} 次` +
-    `${row.reason ? ` · ${row.reason}` : ''}${row.change ? ` · 改动：${String(row.change).slice(0, 120)}` : ''}`;
+    `${timing}${row.reason ? ` · ${row.reason}` : ''}${row.change ? ` · 改动：${String(row.change).slice(0, 120)}` : ''}`;
 }
 
 // 结论 → 经验：变差就写"该回退"，变好就写"可保留"，中性只记录不推广。只写可执行的一句话。
@@ -163,7 +169,7 @@ export function summarizeProbeLog(wsRoot, { limit = 3, fsMod = fs } = {}) {
     const rows = fsMod.readFileSync(probeLogPath(wsRoot), 'utf8').split('\n').filter(l => l.startsWith('- '));
     if (!rows.length) return '';
     const tail = rows.slice(-limit).map(l => l.replace(/^-\s*/, ''));
-    const bad = tail.filter(l => l.includes('变差')).length;
+    const bad = tail.filter(l => l.includes(VERDICT_TEXT.worse)).length;
     return `最近 ${tail.length} 次 harness 试验：${bad ? `${bad} 次变差（该回退）` : '没有变差的'}；明细见 ${PROBE_LOG_FILE}`;
   } catch { return '' }
 }

@@ -35,7 +35,7 @@ export function createNotifier({ file, center, workspace, wechat = null, now = D
 
   const send = (sub, ev) => { try { sub.write(`event: notify\ndata: ${JSON.stringify(ev)}\n\n`); } catch { /* 订阅端已断开 */ } };
 
-  async function notify({ kind = "agent", title = "", body = "", sessionId = "", key = "", incidentId, pending, status, toWechat = false, internalOnly = false, sender = "", summary = "", facts = [] } = {}) {
+  async function notify({ kind = "agent", title = "", body = "", sessionId = "", key = "", incidentId, pending, status, toWechat = false, allowedChannels, internalOnly = false, sender = "", summary = "", facts = [] } = {}) {
     let t = String(title || "").trim().slice(0, 80) || "元枢";
     const report = ['task', 'morning', 'night', 'run', 'watchdog'].includes(kind);
     let b = String(body || "").trim().slice(0, report ? 16000 : 600);
@@ -79,24 +79,34 @@ export function createNotifier({ file, center, workspace, wechat = null, now = D
       log.warn?.(`[notifier] 全局暂停中，只记不发：${kind}`);
       return result;
     }
-    if (toWechat && wechat?.notifyOwner) {
+    const allowed = channel => allowedChannels == null || allowedChannels.includes(channel);
+    if (allowed("wechat") && toWechat && wechat?.notifyOwner) {
       try {
         // 桥接层完成排版后再统一分段、编号，并汇总整次发送结果。
         const receipt = await wechat.notifyOwner(formatWechatPush({ title: t, body: b, kind, sender, summary, facts }));
-        if (receipt?.ok === false) throw new Error(receipt.detail || '未送达');
+        if (receipt?.ok === false) throw Object.assign(new Error(receipt.detail || '未送达'), {
+          partial:receipt.partial, unconfirmed:receipt.unconfirmed !== false,
+        });
         result.wechat = "sent"; log.info?.(`[notifier] 微信已发：${kind}`);
       }
-      catch (e) { result.wechat = `failed: ${String(e?.message || e).slice(0, 80)}`; log.warn?.(`[notifier] 微信通知失败: ${result.wechat}`); }
+      catch (e) {
+        const state = e?.partial ? "partial"
+          : kind === "task" && e?.status === 409 ? "skipped"
+          : e?.unconfirmed || e?.code || e?.name === "TimeoutError" ? "unconfirmed"
+          : kind === "task" && e?.unconfirmed !== false ? "unconfirmed" : "failed";
+        result.wechat = state === "failed" ? `failed: ${String(e?.message || e).slice(0, 80)}` : state;
+        log.warn?.(`[notifier] 微信通知未完整确认: ${result.wechat}`);
+      }
     }
     // PushPlus 支路（独立并行，不影响微信通道）
     {
-      const ppToken = ppReadToken(wsRoot);
+      const ppToken = allowed("pushplus") && ppReadToken(wsRoot);
       if (ppToken) {
         try {
           await ppSend(ppToken, t, b.slice(0, 600));
           result.pushplus = "sent";
-        } catch {
-          result.pushplus = "failed";
+        } catch (e) {
+          result.pushplus = /^HTTP 4\d\d\b/.test(e?.message) ? "failed" : "unconfirmed";
         }
       } else {
         result.pushplus = "skipped";
@@ -105,13 +115,13 @@ export function createNotifier({ file, center, workspace, wechat = null, now = D
     // QQ 支路（2026-12-22：微信老限流，QQ 作独立兜底；未配置时跳过）
     {
       try {
-        if (qqReadConfig(wsRoot)) {
+        if (allowed("qq") && qqReadConfig(wsRoot)) {
           try {
             await sendQq(wsRoot, `${t}${b ? `\n${b.slice(0, 600)}` : ""}`);
             result.qq = "sent";
             log.info?.(`[notifier] QQ 已发：${kind}`);
           } catch (e) {
-            result.qq = `failed: ${String(e?.message || e).slice(0, 80)}`;
+            result.qq = /^(Qmsg|OneBot) (200|4\d\d)\b/.test(e?.message) ? `failed: ${String(e?.message || e).slice(0, 80)}` : "unconfirmed";
             log.warn?.(`[notifier] QQ 通知失败: ${result.qq}`);
           }
         } else {

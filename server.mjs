@@ -9704,7 +9704,7 @@ ${rows.map((r) => `- [${r.status}${r.closed ? "/已结清" : ""}] ${r.text}\n  �
             if (shouldProbe(WS_ROOT, t.id)) {
               const history = timeEngine?.find?.(t.id)?.history || [];
               const { before, after } = splitBeforeAfter(history);
-              const verdict = abCompare(before, after);
+              const verdict = abCompare(before, after, { task:t.label });
               if (verdict.verdict !== "insufficient") {
                 const probeRow = { at: new Date().toISOString(), task: t.label || t.id, verdict: verdict.verdict,
                   a: verdict.a, b: verdict.b, reason: verdict.reason };
@@ -9738,6 +9738,11 @@ ${rows.map((r) => `- [${r.status}${r.closed ? "/已结清" : ""}] ${r.text}\n  �
             }
           } catch (e) { console.log("[harness-probe] 跳过:", String(e?.message || e).slice(0, 100)); }
           if (t.status === "error") return notifier.notify({ kind: "task", title: taskName + " · 定时任务失败", body: t.result || "暂无原因记录", key: `task:${t.id}:${t.queueId}` });
+          if (t.status === "ok" && t.notify && t.redelivery) {
+            const { title, body, allowedChannels } = t.redelivery;
+            return notifier.notify({ kind:"task", title:`元枢 · ${title} 已完成`, body, allowedChannels,
+              key:`task:${t.id}:${t.queueId}`, toWechat:true });
+          }
           if (t.status === "ok" && t.notify) return notifier.notify({ kind: "task", title: `元枢 · ${taskName} 已完成`, body: t.result || "任务已完成", key: `task:${t.id}:${t.queueId}`, toWechat: true });
         },
       }); // 技能自主沉淀钩子（09-03，Hermes 闭环）

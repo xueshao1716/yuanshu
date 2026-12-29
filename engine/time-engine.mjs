@@ -11,6 +11,8 @@ import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { atomicWriteJson } from "./atomic-io.mjs";
 import { deriveRunTitle } from "./run-title.mjs";
+import { deliveryReceipt } from "./delivery-receipt.mjs";
+import { eveningRecovery } from "./evening-recovery.mjs";
 
 const DEFAULT_TASKS_FILE = path.join(os.homedir(), ".pi", "agent", "time-tasks.json");
 const CHECK_MS = 20_000;
@@ -117,7 +119,8 @@ export function createTimeEngine(runner, opts = {}) {
   function recordRun(t, queueId, startedAt, status, result, runId = "", trigger) {
     t.history = t.history || [];
     // runId = 内部 run 的可追 id（看门狗/审计行用它指认这次执行）；老记录没有这个字段也不影响读取。
-    t.history.unshift({ queueId, runId, startedAt, durationMs: Date.now() - startedAt, status, result: String(result || "").slice(0, RESULT_CAP), ...(trigger ? { trigger } : {}) });
+    const text = String(result || "");
+    t.history.unshift({ queueId, runId, startedAt, durationMs: Date.now() - startedAt, status, result: text.slice(0, RESULT_CAP), resultTruncated: text.length > RESULT_CAP, ...(trigger ? { trigger } : {}) });
     if (t.history.length > HISTORY_CAP) t.history.length = HISTORY_CAP;
   }
 
@@ -158,18 +161,21 @@ export function createTimeEngine(runner, opts = {}) {
     running.set(t.id, queueId);
     controllers.set(t.id, controller);
     stopRequested.delete(t.id);
-    const reports = tasks.filter(item => item.type === "daily" && item.label === "晚报");
-    const delivered = trigger === "schedule" && t.type === "daily" && t.label === "晚报补发兜底"
-      && reports.length === 1 && reports[0].history.some(row => row.trigger === "schedule"
-        && row.status === "ok" && row.delivery?.status === "sent"
-        && localYmd(new Date(row.startedAt)) === slotDay);
-    const notify = t.notify === true && !delivered;
+    const decide = claim => eveningRecovery({ tasks, task:t, day:slotDay, localYmd, running, resultCap:RESULT_CAP, claim });
+    const recovery = trigger === "schedule" ? decide() : null;
+    const notify = t.notify === true && !recovery;
+    // 占位与兜底终态一次原子写入。即使发送后崩溃，也不会自动再投。
+    const claim = recovery?.row && onTaskFinished ? {
+      taskId:recovery.taskId, day:slotDay, queueId:recovery.row.queueId, attemptId:queueId,
+      delivery:{ status:"unconfirmed" },
+    } : null;
+    if (claim) recovery.row.redelivery = claim;
     let status = "ok", result = "";
     try {
       const runOnce = () => (runner ? runner({ ...t, firedAt: new Date().toISOString(), queueId, trigger, internalRunId: round?.runId || "" }, controller.signal) : null);
       // round.enter 用 AsyncLocalStorage 把这一轮的 id/title 带进工具审计；
       // 没有内部轮次（未注入 rounds 或写盘失败）就跑原来的路径。
-      const out = delivered ? "当天晚报已送达，跳过自动补发。" : round ? await round.enter(runOnce) : await runOnce();
+      const out = recovery ? recovery.result : round ? await round.enter(runOnce) : await runOnce();
       result = typeof out === "string" ? out : (out?.text ?? out?.result ?? "");
     } catch (e) {
       status = "error";
@@ -186,7 +192,7 @@ export function createTimeEngine(runner, opts = {}) {
       t.runs = (t.runs || 0) + 1;
       recordRun(t, queueId, startedAt, status, result, round?.runId || "", trigger);
       const historyRow = t.history[0];
-      const expectsNotice = !!onTaskFinished && (status === "error" || (status === "ok" && notify));
+      const expectsNotice = !!onTaskFinished && (status === "error" || (status === "ok" && (notify || claim)));
       if (expectsNotice) historyRow.delivery = { status: "unconfirmed" };
       if (trigger === "schedule") {
         t.scheduledRun.status = status;
@@ -202,16 +208,19 @@ export function createTimeEngine(runner, opts = {}) {
       if (onTaskFinished && saved) {
         const finish = async () => {
           try {
-            const receipt = await onTaskFinished({ id: t.id, queueId, label: t.label || String(t.prompt || "").slice(0, 60), title: t.title || "", status, result: String(result || "").slice(0, RESULT_CAP), notify, trigger });
+            const current = claim && status === "ok" && localYmd(new Date()) === slotDay ? decide(claim) : null;
+            const retry = current?.row === recovery?.row && claim && current?.row?.redelivery === claim
+              && current.taskId === claim.taskId && current.row.queueId === claim.queueId
+              && current.notice.body === recovery.notice.body
+              && current.notice.allowedChannels.every(k => recovery.notice.allowedChannels.includes(k));
+            const receipt = await onTaskFinished({
+              id: t.id, queueId, label: t.label || String(t.prompt || "").slice(0, 60), title: t.title || "",
+              status, result:historyRow.result, notify:notify || !!retry, trigger,
+              ...(retry ? { redelivery:current.notice } : {}),
+            });
             if (!expectsNotice || !receipt) return;
-            const channel = value => String(value || "skipped").split(":")[0];
-            const wechat = channel(receipt.wechat), pushplus = channel(receipt.pushplus);
-            const channels = [wechat, pushplus];
-            historyRow.delivery = {
-              status: channels.includes("sent") ? "sent" : channels.includes("failed") ? "failed"
-                : channels.includes("paused") ? "paused" : receipt.id && !receipt.historyFailed && receipt.ok !== false ? "in-app" : "unconfirmed",
-              wechat, pushplus, eventId: receipt.id || null,
-            };
+            historyRow.delivery = deliveryReceipt(receipt);
+            if (retry) claim.delivery = historyRow.delivery;
             save();
           } catch (e) {
             console.log(`[time-engine] 任务 ${t.id} 通知结果未确认：${String(e?.message || e).slice(0, 100)}`);

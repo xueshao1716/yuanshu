@@ -336,7 +336,7 @@ export function createWechatBridge({
   }
 
   async function flush(acc, jobs, ownerNotice) {
-    let sent = 0, failed = 0, failedText = 0, error = null;
+    let sent = 0, failed = 0, failedText = 0, error = null, unconfirmed = false;
     let canReconnect = ownerNotice;
     for (const [index, job] of jobs.entries()) {
       if (index) await sleep(REPLY_GAP_MS);
@@ -372,12 +372,13 @@ export function createWechatBridge({
           err = null;
         } catch (e) { err = e; }
       }
+      if (err && !job.image) unconfirmed = true;
       if (err) { stats.failed++; failed++; if (!job.image) failedText++; error = `发送异常 ${String(err?.message || err).slice(0, 120)}`; stats.lastError = error; if (sendCircuit.recordFailure()) log(`[微信] 连续失败，熔断 ${Math.round(sendCircuit.remainingMs() / 1000)} 秒`); }
       else if (r?.ret && r.ret !== 0) { stats.failed++; failed++; if (!job.image) failedText++; if (sendCircuit.recordFailure()) log(`[微信] 连续失败，熔断 ${Math.round(sendCircuit.remainingMs() / 1000)} 秒`); error = `发送失败 ret=${r.ret} ${r.errmsg || ""}`.trim(); stats.lastError = error; }
       else { stats.replied++; sent++; sendCircuit.recordSuccess(); note("out", job.to, job.image ? `[图片 ${job.image.split(/[\\/]/).pop()}]` : job.file ? `[文件 ${job.file.split(/[\\/]/).pop()}]` : job.text); }
       if ((err || (r?.ret && r.ret !== 0)) && job.file) log(`[微信] 文件发送失败：${job.file.split(/[\\/]/).pop()} ${String(error || "").slice(0, 100)}`);
     }
-    return { sent, failed, failedText, error };
+    return { sent, failed, failedText, error, unconfirmed };
   }
   // image 可选：带上时文字切分发完后，再排一张本地图片（sendImage 通路，2026-10-08）。
   // 2026-10-28：规矩文件（<ws>/记忆/运行时/微信规矩.md）——首次自动写一份，之后以文件为准
@@ -821,7 +822,7 @@ export function createWechatBridge({
       if (detail) {
         stats.notifyFailed++;
         stats.lastNotifyError = preview(detail, 160);
-        throw Object.assign(new Error(`微信发送失败：${detail}`), { status: 502 });
+        throw Object.assign(new Error(`微信发送失败：${detail}`), { status: 502, partial: result.sent > 0, unconfirmed: result.unconfirmed });
       }
       stats.notifyOk++;
       stats.lastNotifyError = "";

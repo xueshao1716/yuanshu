@@ -17,6 +17,27 @@ function ws(t) {
   return root;
 }
 
+test('仅晚报兜底按中位数判耗时，保留长尾与失败告警', t => {
+  const task = '晚报补发兜底'
+  const before = [20,22,29].map((ms,i)=>row(i,ms))
+  const after = [29,34,160698].map((ms,i)=>row(i+3,ms))
+  const comparison = abCompare(before,after,{task})
+  assert.equal(comparison.verdict,'no_worse')
+  assert.equal(comparison.b.medianMs,34)
+  assert.equal(traceMetrics([...before,row(3,31)]).medianMs,25.5)
+  assert.equal(abCompare(before,after).verdict,'worse')
+  const log = {...comparison,at:DAY(6),task}
+  assert.match(renderProbeRow(log),/中位数.*22→34.*均值.*53587.*p90.*160698/i)
+  const root=ws(t)
+  appendProbeLog(root,log)
+  assert.match(summarizeProbeLog(root),/没有变差/)
+  after[2].status='error'
+  assert.equal(abCompare(before,after,{task}).verdict,'worse')
+  after[2].status='ok'
+  after[1].durationMs=11000
+  assert.equal(abCompare(before,after,{task}).verdict,'worse')
+})
+
 test('traceMetrics：失败率与平均耗时按客观计数算', () => {
   const m = traceMetrics([row(0, 1000), row(1, 3000, 'error'), row(2, 2000)]);
   assert.equal(m.runs, 3);

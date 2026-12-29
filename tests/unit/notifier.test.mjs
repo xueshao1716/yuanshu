@@ -12,6 +12,29 @@ const createNotifier = options => makeNotifier({ wsRoot, ...options })
 const quiet = { warn() {} }
 const fakeRes = () => { const out = []; return { out, writableEnded: false, writeHead() {}, write: (s) => out.push(s) } }
 
+test('补投限原渠道，分段部分成功、网络超时不得视为全失败', async () => {
+  let calls = 0
+  const n = createNotifier({ log:quiet, wechat:{notifyOwner:async()=>{
+    calls++
+    throw Object.assign(new Error('发送异常'), calls===1 ? {partial:true} : {code:'ETIMEDOUT'})
+  }} })
+  const send = allowedChannels=>n.notify({kind:'task',title:'晚报',body:'正文',toWechat:true,allowedChannels})
+  assert.equal((await send(['qq'])).wechat,'skipped')
+  assert.equal((await send(['wechat'])).wechat,'partial')
+  assert.equal((await send(['wechat'])).wechat,'unconfirmed')
+  assert.equal(calls,2)
+})
+
+test('未授权的微信不列为原投递目标，无法确认的异常不当成明确拒绝', async () => {
+  const send = async error => {
+    const n=createNotifier({ log:quiet, wechat:{notifyOwner:async()=>{ throw error }} })
+    return (await n.notify({kind:'task',title:'晚报',body:'正文',toWechat:true})).wechat
+  }
+  assert.equal(await send(Object.assign(new Error('微信没登录'),{status:409})),'skipped')
+  assert.equal(await send(new Error('fetch failed')),'unconfirmed')
+  assert.match(await send(Object.assign(new Error('ret=123'),{status:502,unconfirmed:false})),/^failed/)
+})
+
 test('通知落盘，重启后能补读，序号不回退', () => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'notifier-')), 'n.json')
   return (async () => {

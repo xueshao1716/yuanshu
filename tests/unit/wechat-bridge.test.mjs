@@ -144,6 +144,7 @@ test('并发汇报各自确认，后一个分段失败不影响前一个', async
   const results=await Promise.allSettled([first,second]);
   assert.deepEqual(results.map(r=>r.status),['fulfilled','rejected']);
   assert.match(results[1].reason.message,/ret=123/);
+  assert.equal(results[1].reason.partial,true);
   assert.equal(sent.length,3);
 });
 
