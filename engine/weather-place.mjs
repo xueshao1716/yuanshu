@@ -37,9 +37,12 @@ export function residence(text) {
   const m = text.trim().match(/^我(?:现在|目前|一直|长期)?(?:住在|常住在?|定居在?|家在)(\p{Script=Han}{2,8})[。！!.]?$/u)
     || text.trim().match(/^我(?:已经)?搬到(\p{Script=Han}{2,8})定居了?[。！!.]?$/u)
   const name = m?.[1]
-  if (!name || /出差|酒店|项目|宾馆|上班|旅游|旅行|暂住|附近|民宿|机场|以前|朋友|同事|公司|假|不是|大学|学校|小区|[的了吗呢吧路街巷镇村区号]/.test(name)) return null
-  return name.replace(/市$/u,'')
+  if (!name || /出差|开会|酒店|项目|宾馆|上班|旅游|旅行|暂住|附近|民宿|机场|以前|朋友|同事|公司|假|不是|大学|学校|公寓|小区|还是|或者|[的了吗呢吧路街巷镇村区号楼栋]|[天晚周月年]$/.test(name)) return null
+  return cityName(name)
 }
+
+// Open-Meteo 常用短名索引中文城市；“杭州市”可能无结果，“上海市”甚至只命中海外同名地点。
+const cityName = name => name.replace(/^(\p{Script=Han}{2,})市$/u,'$1')
 
 export function citySuggestions(snippets) {
   const found = new Map()
@@ -54,7 +57,7 @@ export function citySuggestions(snippets) {
 }
 
 export async function searchCities(query, fetchImpl = globalThis.fetch) {
-  const name = typeof query === 'string' ? query.trim() : ''
+  const name = typeof query === 'string' ? cityName(query.trim()) : ''
   if (!validName(name) || name.length < 2) throw new Error('请输入城市名')
   const url = new URL('https://geocoding-api.open-meteo.com/v1/search')
   url.search = new URLSearchParams({name,language:'zh',count:'8'}).toString()
