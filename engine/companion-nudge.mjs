@@ -11,6 +11,8 @@
 import { decide, pickText } from "./proactive-policy.mjs";
 import { readOutreach, recordOutreach } from "./proactive-journal.mjs";
 import { isQuietHours } from "./proactive.mjs";
+import { readActivityRhythm } from "./activity-rhythm.mjs";
+import { deliveryReceipt } from "./delivery-receipt.mjs";
 
 export const NUDGE_IDLE_MS = 45 * 60 * 1000;   // 至少 45 分钟没来才打扰
 export const NUDGE_COOLDOWN_MS = 3 * 60 * 60 * 1000; // 推过一次，3 小时内不再推
@@ -49,24 +51,26 @@ export function nudgeText({ now = Date.now(), idleMinutes = 0 } = {}) {
  */
 export async function runCompanionNudge({
   store, notifier, now = Date.now, force = false, persona = "小语",
-  wsRoot = "", budgetRemaining = null, rand = Math.random,
+  wsRoot = "", budgetRemaining = null, rand = Math.random, sessionDir = "", cooldownMs = NUDGE_COOLDOWN_MS,
 } = {}) {
   if (!store?.seen || !store?.preferences || !notifier?.notify) return { ok: false, reason: 'unavailable' };
   const t = now();
   const seen = store.seen();
   const prefs = store.preferences();
-  const gate = shouldNudge({ now: t, seenAt: seen.seenAt, nudgeAt: seen.nudgeAt, dnd: prefs.dnd });
+  const gate = shouldNudge({ now: t, seenAt: seen.seenAt, nudgeAt: seen.nudgeAt, dnd: prefs.dnd, cooldownMs });
   if (!gate.ok && !(force && gate.reason === 'cooldown')) return gate;
   const idleMinutes = Math.max(0, Math.round((t - seen.seenAt) / 60000));
   const fact = nudgeText({ now: t, idleMinutes });
   // 2026-11-09：先把"这一刻该不该发"判掉。旧闸已经过了，这里只叠加更严格的那一层。
   // force 是「人明确要求推一条」，可以跳过冷却/配额/暂停，但**死夜不跳**（2-7 点不打扰是硬的）；
   // 退化自救的暂停闸（pause-proactive / global-pause）同样不跳——它是系统级停机，不是"这条太吵"。
+  const recent = wsRoot ? readOutreach(wsRoot) : [];
+  const vars = { slot: fact.slot, idleMinutes };
   const decision = decide({
     now: t,
-    candidates: [{ trigger: NUDGE_TRIGGER, topic: NUDGE_TOPIC, vars: { away: fact.away, hours: Math.max(1, Math.round(idleMinutes / 60)) } }],
+    candidates: [{ trigger: NUDGE_TRIGGER, topic: NUDGE_TOPIC, vars }],
     state: {
-      recent: wsRoot ? readOutreach(wsRoot) : [],
+      recent,
       wsRoot,
       dnd: prefs.dnd,
       quietHours: isQuietHours(t),
@@ -80,27 +84,31 @@ export async function runCompanionNudge({
   if (!bypass && decision.action !== "send") {
     return { ok: false, reason: decision.reason, policy: decision.action, trigger: NUDGE_TRIGGER };
   }
-  // 只从已审核的陪伴短句选取；强制触发也不允许注入工作进展。
-  let body = decision.text || fact.body;
-  let textId = decision.textId || "";
-  if (!body) {
-    const fb = pickText(NUDGE_TRIGGER, { rand, vars: { away: fact.away } });
-    body = fb.text;
-    if (!textId) textId = fb.id;
+  const last = recent.findLast(row => row.trigger === NUDGE_TRIGGER);
+  const lastAt = Math.max(last?.at || 0, seen.nudgeAt || 0);
+  if (!force && lastAt >= Math.max(seen.seenAt, last?.repliedAt || 0)) {
+    return { ok: false, reason: 'same_absence' };
   }
-  const source = textId ? "policy_template" : "template";
-  const event = await notifier.notify({
-    kind: 'companion', title: fact.title, body, sender: persona,
-    summary: `已 ${fact.away} 没互动`,
-    key: `companion:nudge:${new Date(t).toISOString().slice(0, 10)}`, toWechat: true,
-  });
+  const rhythm = wsRoot ? readActivityRhythm(wsRoot, { now: new Date(t), sessionDir }) : null;
+  if (!force && rhythm?.nowInWindow === false) return { ok: false, reason: 'outside_window' };
+  const { text: body, id: textId } = pickText(NUDGE_TRIGGER, { vars });
+  const source = "time_rule";
+  const evidence = { ...fact.facts, slot: fact.slot, seenAt: seen.seenAt, forced: force === true,
+    rhythm: rhythm ? (rhythm.nowInWindow ? 'inside' : 'outside') : 'unknown' };
+  // 先占用本次离开，避免等待通知回执期间下一次轮询重复发。
   store.markNudge(t);
-  // 记账：有了这一行，per-topic 冷却、连续 3 条没回复、以及"哪句话术被回过"才成立
-  if (wsRoot) {
-    recordOutreach(wsRoot, {
-      at: t, trigger: NUDGE_TRIGGER, priority: decision.priority || 0, urgency: decision.urgency || "medium",
-      topic: NUDGE_TOPIC, text: body, textId: textId || source, channel: "notify", kind: "companion",
+  let event;
+  try {
+    event = await notifier.notify({
+      kind: 'companion', title: fact.title, body, sender: persona,
+      summary: `已 ${fact.away} 没互动`,
+      key: `companion:nudge:${new Date(t).toISOString().slice(0, 10)}`, toWechat: true,
     });
-  }
-  return { ok: true, event, trigger: NUDGE_TRIGGER, text: body, textId, source };
+  } catch { event = { ok: false }; }
+  const delivery = deliveryReceipt(event);
+  if (wsRoot) recordOutreach(wsRoot, {
+    at: t, trigger: NUDGE_TRIGGER, priority: decision.priority || 0, urgency: decision.urgency || "medium",
+    topic: NUDGE_TOPIC, text: body, textId, channel: "notify", kind: "companion", source, evidence, delivery,
+  });
+  return { ok: event?.ok !== false, event, delivery, trigger: NUDGE_TRIGGER, text: body, textId, source };
 }

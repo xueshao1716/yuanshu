@@ -76,10 +76,10 @@ export const TRIGGERS = Object.freeze({
   long_silence: Object.freeze({
     priority: 70, cooldownMs: 4 * HOUR, urgency: "medium", label: "很久没说话",
     variants: Object.freeze([
-      "已经{away}没听到你的声音了，忙什么呢",
-      "好久没说话，有点想你了",
-      "{away}了，你在那边还好吗",
-      "不用特意回，我只是想说一句：我在",
+      "早呀。今天想聊点什么？",
+      "中午好，想聊两句吗？",
+      "下午好。有想说的，慢慢说。",
+      "我在呢，想聊的时候叫我就好。",
     ]),
   }),
   positive_vibe: Object.freeze({
@@ -168,6 +168,11 @@ export function pickText(trigger, { rand = Math.random, avoidId = "", vars = {} 
   const def = TRIGGERS[String(trigger || "")];
   const list = def?.variants || [];
   if (!list.length) return { id: "", text: "" };
+  if (trigger === "long_silence") {
+    // 旧 long_silence#0..3 是历史随机模板，新规则单独编号。
+    const i = vars.idleMinutes < 120 ? 3 : ({ 早上: 0, 中午: 1, 下午: 2 }[vars.slot] ?? 3);
+    return { id: "long_silence:v2#" + i, text: list[i] };
+  }
   let r = Number(rand());
   if (!Number.isFinite(r) || r < 0) r = 0;
   if (r >= 1) r = 0.999999;

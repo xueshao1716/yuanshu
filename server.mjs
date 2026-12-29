@@ -56,7 +56,7 @@ import { advanceGoalTurn, noteGoalError, goalPrompt, listGoals, createGoal, armG
 import { createSandboxApi } from "./engine/sandbox-api.mjs";
 import { createMaintenanceApi } from "./engine/maintenance-api.mjs";
 import { sweepInterruptedRuns } from "./engine/story/store.mjs";
-import { extractPromises, recordPromises, loadPromises, pendingPromises, closePromise, pendingPromiseText, PROMISE_TOOL_SCHEMAS, promiseExtraExecutors, expireStalePromises } from "./engine/promises.mjs";
+import { extractPromises, recordPromises, loadPromises, pendingPromises, closePromise, PROMISE_TOOL_SCHEMAS, promiseExtraExecutors, expireStalePromises } from "./engine/promises.mjs";
 import { MUSIC_TOOL_SCHEMA, musicExtraExecutors } from "./engine/music.mjs";
 import { requestToolExec } from "./engine/tool-unlock.mjs";
 import { DELEGATE_EXTERNAL_TOOL, createDelegateExternal, runExternalAgent, externalStatus, saveExternalConfig, detectExternalAgents } from "./engine/external-agent.mjs";
@@ -187,7 +187,7 @@ import { listSkillCandidates, getSkillCandidate, updateSkillCandidate, buildDraf
 import { replayFromDisk, estimateAction, buildHistory } from "./engine/anticipation.mjs";
 import { recordPush, recordReaction, reactionStats, shouldThrottle, markRecentActivity, expirePushes } from "./engine/notice-reactions.mjs";
 // 2026-11-09 三档主动触达：主动推送台账（「连续 3 条没回复暂停」的恢复开关接在用户动作上）
-import { markOutreachReplied, readOutreach, recordOutreach } from "./engine/proactive-journal.mjs";
+import { chatContext, markOutreachReplied, readOutreach, recordOutreach } from "./engine/proactive-journal.mjs";
 import { decide as proactiveDecide } from "./engine/proactive-policy.mjs";
 import { readAboutMe, editAboutBlock } from "./engine/about-me.mjs";
 import { readFollowups, writeFollowups, addTodo, recordSupply, resolveFollowup, unmute as unmuteFollowup, dueFollowups, markAsked, quietStale, pushCandidate, publicFollowups, followupPromptText, parseDue, FOLLOWUP_TOOL_SCHEMA, followupExecutors } from "./engine/followups.mjs";
@@ -2708,6 +2708,7 @@ async function handleChat(req, res, body) {
   }
   const chatRunContext = {
     ...(body.__runContext || {}),
+    outreachOwner: runManager.resolveExecutionIdentity(body.__runContext?.executionIdentity)?.motherEligible === true,
     emotionInput,
     runId: body.__runContext?.runId || aibodyTurn.runId,
     sessionId: sessionId || findKeyByEntry(entry),
@@ -3493,7 +3494,7 @@ async function handleChat(req, res, body) {
     }
     // 待兑现承诺：模型自己许下但没结清的事，主动交代；账上为空时不占上下文
     try {
-      const owed = pendingPromiseText(CONFIG.cwd, { now: new Date(), limit: 5, includeFixes: false });
+      const owed = chatContext({ cwd: CONFIG.cwd, message, owner: chatRunContext.outreachOwner });
       if (owed) {
         await entry.agent?.sendCustomMessage?.(
           { customType: "context", content: [{ type: "text", text: owed }] },
@@ -4834,7 +4835,7 @@ setInterval(() => {
   try { runScheduledAuditTick(); } catch (e) { console.log(`[scheduled] 只读审计失败（不阻塞循环）：${String(e?.message || e).slice(0, 120)}`); }
   try { runVitalityAuditTick(); } catch (e) { console.log(`[vitality] 体检失败（不阻塞循环）：${String(e?.message || e).slice(0, 120)}`); }
 }, withJitter(10 * 60 * 1000, { ratio: 0.08 })).unref?.();
-setInterval(() => { runWithInitiator("scheduler", () => runCompanionNudge({ store: companionStore, notifier, persona: personaName(WS_ROOT), cooldownMs: nudgeCooldownMs(brainWeights()), wsRoot: WS_ROOT, budgetRemaining: readBudget(WS_ROOT, new Date().toISOString().slice(0, 10), { cap: 3 }).remaining }).catch(() => {})) }, 5 * 60 * 1000).unref?.();
+setInterval(() => { runWithInitiator("scheduler", () => runCompanionNudge({ sessionDir: SESSIONS_DIR, store: companionStore, notifier, persona: personaName(WS_ROOT), cooldownMs: nudgeCooldownMs(brainWeights()), wsRoot: WS_ROOT, budgetRemaining: readBudget(WS_ROOT, new Date().toISOString().slice(0, 10), { cap: 3 }).remaining }).catch(() => {})) }, 5 * 60 * 1000).unref?.();
 } catch {}
 
 // 设计委托：每 60 秒看一眼到期的周期委托（一次只跑一单，出错不影响后面的）
@@ -8877,7 +8878,7 @@ const boardApi = createBoardApi({
 API_ROUTES.push(...createCompanionRoutes({ exists: id => activeSessions.has(id) || !!findSession(id),
   facts: companionFacts, store: companionStore, decisions: companionDecisions, json, readBody, withCache,
   // 久不互动把人叫回来：notifier 自带应用内事件，toWechat 时同时推微信
-  nudge: { run: (opts = {}) => runCompanionNudge({ store: companionStore, notifier, force: opts?.force === true, persona: personaName(WS_ROOT), wsRoot: WS_ROOT, budgetRemaining: readBudget(WS_ROOT, new Date().toISOString().slice(0, 10), { cap: 3 }).remaining }) } }));
+  nudge: { run: (opts = {}) => runCompanionNudge({ sessionDir: SESSIONS_DIR, store: companionStore, notifier, force: opts?.force === true, persona: personaName(WS_ROOT), wsRoot: WS_ROOT, budgetRemaining: readBudget(WS_ROOT, new Date().toISOString().slice(0, 10), { cap: 3 }).remaining }) } }));
 
 // 设计三组路由（巡检 / 委托 / 调研）在 engine/design-api.mjs；这里只负责注入依赖
 API_ROUTES.push(...createDesignRoutes({

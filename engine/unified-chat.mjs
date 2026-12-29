@@ -69,7 +69,7 @@ import { recordFromTurn, retryFromToolEvents } from "./praise-ledger.mjs";
 // 交付门里"什么算改动"的同一份定义：本轮写类工具碰过的路径才当客观证据。
 import { CHANGE_TOOLS } from "./delivery-gate.mjs";
 import { readActivityRhythm } from "./activity-rhythm.mjs";
-import { pendingPromiseText } from "./promises.mjs";
+import { chatContext } from "./proactive-journal.mjs";
 import { followupPromptText } from "./followups.mjs";
 import { dayDigestNote } from "./day-digest.mjs";
 import { stripWechatPreamble, wechatRulesNote } from "./wechat/rules.mjs";
@@ -1063,7 +1063,7 @@ export async function initEngine() {
       id: "yuanshu:prompt:promises",
       name: "待兑现承诺",
       section: "memory",
-      contribute: (ctx) => pendingPromiseText(ctx?.cwd, { now: ctx?.now }),
+      contribute: (ctx) => chatContext(ctx),
     });
     // 2026-11-29 帮你跟进：到点了的用户待办（不是她的承诺），用户回应提醒时能接上
     await registerPromptSection(nextGateway.registry, {
@@ -1799,7 +1799,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     // 恰恰是写给主角色的。runtime 段本来就存在，只是一直没人往里传。
     runtime: runContext?.aibodyContext?.strategy || "",
     task: thinkOn ? "你可以调用 think 工具，在动手之前写下你的分析过程（理解、步骤、计划、可能的坑）。写完后再执行任务。think 的内容仅供调试，不展示给用户，可以放心写。" : "",
-  }, gateway?.registry, { engine: 'yuanshu', wsRoot: _cwd, now: new Date(), model: chatModel, sessionId, message, cwd: _cwd, surface: runContext?.surface || "", rhythm: readActivityRhythm(_cwd, { now: new Date(), sessionDir: _sessionDir }), since: lastTalkAt(sessionId), sessionStart: sessionStartedAt(hist) });
+  }, gateway?.registry, { engine: 'yuanshu', wsRoot: _cwd, now: new Date(), model: chatModel, sessionId, message, owner: runContext?.outreachOwner === true, cwd: _cwd, surface: runContext?.surface || "", rhythm: readActivityRhythm(_cwd, { now: new Date(), sessionDir: _sessionDir }), since: lastTalkAt(sessionId), sessionStart: sessionStartedAt(hist) });
   history = prependAssembledSystem(history, sections);
   history = beginYuanshuEmotion(sessionId || "new", emotionInput.message, history, emotionInput);
   history = (await compactKeepArchive(history, (h) => maybeCompactHistory(h, chatModel))).view;

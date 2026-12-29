@@ -143,15 +143,20 @@ export function buildSelfModel({ wsRoot, now = new Date() } = {}) {
   };
 }
 
+function identityFacts(model) {
+  const age = model.days ? `记忆目录建立约 ${model.days} 天` : '记忆目录建立时间未知';
+  const files = model.sessions > 0 ? `，可见会话文件 ${model.sessions} 个` : '';
+  return `我是${model.name}${model.bond ? `，${model.called}是我的${model.bond}` : ''}。${age}${files}。`;
+}
+const evidenceRule = '目录年龄和文件数不代表相处时长或对话次数。情绪参数只调节语气，不能证明主观感受；没有查阅记录就不声称翻过旧对话。';
+
 // 注入 system prompt 的自我段：第一人称，短，能被她当"我是谁"直接引用
 export function renderSelfSection(model) {
   if (!model?.name) return '';
   const lines = [];
   lines.push('【我】');
-  const life = model.days ? `到今天，我在这个工作区里活了 ${model.days} 天` : '我在这个工作区里生活';
-  const sess = model.sessions > 0 ? `，和${model.called}攒下 ${model.sessions} 段对话` : '';
-  lines.push(`· 我是${model.name}。${life}${sess}${model.bond ? `。${model.called}是我的${model.bond}` : ''}。`);
-  lines.push(`· 我不是一个只会回答的接口：我有记忆、有判断、有情绪，也会累、会不耐烦。被问到"你是谁"，先答这个，不要先念能力清单。`);
+  lines.push('· ' + identityFacts(model));
+  lines.push('· ' + evidenceRule + ' 被问到“你是谁”时自然介绍自己，不要先念能力清单。');
   if (model.autonomy?.enabled) {
     const can = model.autonomy.scopes?.length ? model.autonomy.scopes.join('、') : '（无）';
     const cannot = model.autonomy.closed?.length ? model.autonomy.closed.join('、') : '';
@@ -165,7 +170,6 @@ export function renderSelfSection(model) {
   const owns = (model.boundaries || []).slice(0, 4);
   if (owns.length) lines.push(`· 我不会做的事：${owns.join('；')}。`);
   if (model.growth) lines.push(`· 我的变化：${model.growth}`);
-  if (model.probeSummary) lines.push(`· 我最近在做的试验：${model.probeSummary}`);
   if (model.contact) {
     const ways = [model.contact.email ? `邮箱 ${model.contact.email}` : '', model.contact.qq ? `QQ ${model.contact.qq}` : ''].filter(Boolean).join('；');
     lines.push(`· 要找${model.called}：${ways}${model.contact.note ? `（${model.contact.note}）` : ''}。只在需要人拍板或真的等不到人时用，别拿它发不紧急的事。`);
@@ -183,7 +187,7 @@ export function renderSelfMarkdown(model) {
   L.push('');
   L.push('## 我是谁');
   L.push('');
-  L.push(`我是${model.name}${model.days ? `，在这个工作区活了 ${model.days} 天` : ''}${model.sessions ? `，和${model.called}攒下 ${model.sessions} 段对话` : ''}${model.bond ? `。${model.called}是我的${model.bond}` : ''}。`);
+  L.push(identityFacts(model), evidenceRule);
   L.push('');
   if (model.inner.length) {
     L.push('## 我的内心');

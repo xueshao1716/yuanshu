@@ -13,6 +13,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { consecutiveNoReply } from "./proactive-policy.mjs";
+import { pendingPromiseText } from "./promises.mjs";
 
 export const OUTREACH_REL = path.join("记忆", "运行时", "主动推送.jsonl");
 export const MAX_ROWS = 300;
@@ -25,6 +26,7 @@ export function outreachFile(wsRoot) {
 export function recordOutreach(wsRoot, {
   at = Date.now(), trigger = "", priority = 0, urgency = "low", topic = "",
   text = "", textId = "", channel = "notify", kind = "", replied = false,
+  source, evidence, delivery,
 } = {}) {
   const t = Number(at);
   const ts = Number.isFinite(t) ? t : Date.now();
@@ -40,6 +42,7 @@ export function recordOutreach(wsRoot, {
     channel: String(channel || "notify"),
     kind: String(kind || ""),
     replied: replied === true,
+    ...(source ? { source, evidence, delivery } : {}),
   };
   try {
     fs.mkdirSync(path.dirname(outreachFile(wsRoot)), { recursive: true });
@@ -93,6 +96,29 @@ export function markOutreachReplied(wsRoot, { now = Date.now(), onlyWithinMs = 0
     try { writeOutreach(wsRoot, rows); } catch { /* 写不了就算了，下次动作再标 */ }
   }
   return { ok: true, marked };
+}
+
+// 两个入口共用。用户引文只用于查找，不能把引文或台账正文拼进系统指令。
+export function chatContext({ cwd, message = "", now = new Date(), owner = false } = {}) {
+  const systemAsk = owner === true && /(?:系统|后台|晚报|harness).{0,12}(?:状况|状态|修复|故障|问题|进度|补发|变差)/i.test(message);
+  const owed = pendingPromiseText(cwd, { now, includeFixes: systemAsk });
+  if (!cwd || owner !== true || !/(?:哪来的|从哪|哪儿来|为什么|怎么来的|模板|真心|真的想|怎么想出来|怎么会想|依据)/.test(message)
+      || !/(?:这句|那句|问候|想你|想我|情绪|早安|早呀|推送|主动|消息|招呼)/.test(message)) return owed;
+  const matches = readOutreach(cwd).filter(r => r.kind === 'companion' && r.trigger === 'long_silence'
+    && r.at <= +now && typeof r.text === 'string' && r.text.length >= 4 && String(message).includes(r.text));
+  const row = matches.length === 1 ? matches[0] : null;
+  let note = '无法确认是哪次问候，不要推测来源，必要时请对方提供原句。';
+  if (/^long_silence#[0-3]$/.test(row?.textId)) {
+    note = row.textId + '：旧版按未互动时间触发，随机抽取固定模板；当时的间隔、外发结果不能仅凭编号确定。';
+  } else if (/^long_silence:v2#[0-3]$/.test(row?.textId) && row.source === 'time_rule') {
+    const e = row.evidence;
+    if (/^(早上|中午|下午|晚上|夜里)$/.test(e?.slot) && /^\d+ (小时|分钟)$/.test(e?.away)) {
+      note = row.textId + '：' + (e.forced ? '手动触发' : '自动问候') + '，按' + e.slot + '和未互动间隔 ' + e.away
+        + ' 选择固定表达。' + (e.rhythm === 'inside' ? '在常用时段内。' : '')
+        + (row.delivery?.status === 'sent' ? '有外发成功回执。' : '未确认外发成功。');
+    }
+  }
+  return [owed, '【问候来源】' + note + ' 活动标记不等于回复，文案不是情绪证据。只回应当前问题。'].filter(Boolean).join('\n');
 }
 
 /** 当前连着几条没回复（给面板/日志用）。 */
