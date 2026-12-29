@@ -33,6 +33,9 @@ test('久别问候只取时段和间隔，不依赖随机数，只有站内回�
   assert.equal(row.evidence.slot,'早上')
   assert.equal(row.evidence.rhythm,'unknown')
   assert.equal(row.source,'time_rule')
+  const ctx=journal.chatContext({cwd:env.wsRoot,message:'“'+a.text+'”这句是哪来的？',owner:true,now:new Date(now)})
+  assert.match(ctx,/自动问候.*早上.*7 小时.*固定表达.*未确认外发成功/)
+  assert.ok(!ctx.includes(a.text))
 })
 test('同一次离开隔日不再推；新的活动后可重新问候',async t=>{
   const env=setup(t)
@@ -79,6 +82,8 @@ test('仅本人明确追问且文字匹配时解释旧编号，不能把活动�
   assert.match(ctx('系统有什么待修复的问题？'),/晚报修复/)
   fs.writeFileSync(file,JSON.stringify([fix,{id:'p',status:'pending',text:'做贺卡'}]))
   assert.match(ctx(message),/做贺卡/)
+  assert.match(ctx('系统有什么待修复的问题？'),/晚报修复/)
+  assert.doesNotMatch(ctx('系统有什么待修复的问题？',false),/晚报修复/)
   assert.doesNotMatch(ctx(message),/晚报修复/)
 })
 test('提示和自我文件标注统计来源，不把统计当感情或回忆',t=>{

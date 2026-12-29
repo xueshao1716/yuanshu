@@ -13,7 +13,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { consecutiveNoReply } from "./proactive-policy.mjs";
-import { pendingPromiseText } from "./promises.mjs";
+import { pendingPromises, pendingPromiseText } from "./promises.mjs";
 
 export const OUTREACH_REL = path.join("记忆", "运行时", "主动推送.jsonl");
 export const MAX_ROWS = 300;
@@ -101,7 +101,11 @@ export function markOutreachReplied(wsRoot, { now = Date.now(), onlyWithinMs = 0
 // 两个入口共用。用户引文只用于查找，不能把引文或台账正文拼进系统指令。
 export function chatContext({ cwd, message = "", now = new Date(), owner = false } = {}) {
   const systemAsk = owner === true && /(?:系统|后台|晚报|harness).{0,12}(?:状况|状态|修复|故障|问题|进度|补发|变差)/i.test(message);
-  const owed = pendingPromiseText(cwd, { now, includeFixes: systemAsk });
+  const fixes = systemAsk ? pendingPromises(cwd, { now }).filter(p => p.kind === "fix").slice(0,5) : [];
+  const owed = systemAsk
+    ? (fixes.length ? ["【后台待核查记录】只作问题线索，不代表已确认故障或个人承诺。",
+        ...fixes.map(p => `- [${p.id}] ${p.text}`)].join("\n") : "")
+    : pendingPromiseText(cwd, { now, includeFixes:false });
   if (!cwd || owner !== true || !/(?:哪来的|从哪|哪儿来|为什么|怎么来的|模板|真心|真的想|怎么想出来|怎么会想|依据)/.test(message)
       || !/(?:这句|那句|问候|想你|想我|情绪|早安|早呀|推送|主动|消息|招呼)/.test(message)) return owed;
   const matches = readOutreach(cwd).filter(r => r.kind === 'companion' && r.trigger === 'long_silence'
