@@ -578,7 +578,8 @@ import { voiceAllowedOrigins } from "./engine/network-endpoints.mjs";
 import { isListedGroup, normalizeCreateGroup } from "./engine/session/groups.mjs";
 import { createAIBodyRuntime } from "./engine/aibody-runtime.mjs";
 import { createAIBodyHost } from "./engine/aibody-host.mjs";
-import { initRecallApi, rebuildIndex, handleRecall, handleRecallAsk, handleSummaries, buildSummaries, recallStats } from "./engine/recall-api.mjs";
+import { initRecallApi, rebuildIndex, handleRecall, handleRecallAsk, handleSummaries, buildSummaries, recallStats, recalledCities } from "./engine/recall-api.mjs";
+import { readPlace, savePlace, searchCities } from "./engine/weather-place.mjs";
 import { createPiCompatFallback, defaultFallbackAgentDir } from "./engine/pi-compat-fallback.mjs";
 const memoryApi = await import("./engine/memory.mjs");
 const { initMemorySync } = await import("./engine/memory/sync.mjs");
@@ -8490,12 +8491,26 @@ const boardApi = createBoardApi({
     } catch (e) { return json(res, 500, { error: String(e?.message || e).slice(0, 200) }); }
   }]);
 
+  API_ROUTES.push(["GET", "/api/weather/place", res => json(res, 200, {place:readPlace(WS_ROOT)})]);
+  API_ROUTES.push(["POST", "/api/weather/suggestions", res => json(res, 200, {cities:recalledCities()})]);
+  API_ROUTES.push(["POST", "/api/weather/search", async (res, req) => {
+    try {
+      const body = await readBody(req);
+      return json(res, 200, {cities:await searchCities(body?.name)});
+    } catch { return json(res, 400, {error:"城市查询失败，请核对名称或稍后再试。"}); }
+  }]);
+  API_ROUTES.push(["POST", "/api/weather/place", async (res, req) => {
+    try {
+      const body = await readBody(req);
+      return json(res, 200, {place:savePlace(WS_ROOT, body?.place)});
+    } catch { return json(res, 400, {error:"天气城市未保存，请重新选择或稍后再试。"}); }
+  }]);
   // 2026-10-24：首页天气（Open-Meteo，免 key；失败返回 error 不阻塞页面）
   API_ROUTES.push(["GET", "/api/weather", async (res, req) => {
     try {
       const u = new URL(req.url, "http://x");
       const { readWeather } = await import("./engine/weather.mjs");
-      const data = await readWeather(WS_ROOT, { force: u.searchParams.get("force") === "1" });
+      const data = await readWeather(WS_ROOT, { force: u.searchParams.get("force") === "1", configuredOnly:u.searchParams.get("configured") === "1" });
       return json(res, 200, data || { error: "暂无天气数据" });
     } catch (e) {
       return json(res, 200, { error: String(e?.message || e).slice(0, 120) });

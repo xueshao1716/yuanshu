@@ -4,6 +4,7 @@
 // 数据源 Open-Meteo（免 key、免费、无追踪），按经纬度取当前+当日高低温+降水概率，缓存 30 分钟。
 import fs from 'node:fs';
 import path from 'node:path';
+import { readPlace } from './weather-place.mjs';
 
 const CACHE_FILE = '记忆/运行时/天气缓存.json';
 const TTL_MS = 30 * 60 * 1000;
@@ -23,17 +24,6 @@ const WMO = {
   95: ['雷阵雨', 'storm'], 96: ['雷阵雨伴冰雹', 'storm'], 99: ['强雷暴', 'storm'],
 };
 
-function readPlace(wsRoot) {
-  try {
-    const f = path.join(wsRoot, '记忆', '运行时', '位置.json');
-    const j = JSON.parse(fs.readFileSync(f, 'utf8'));
-    if (Number.isFinite(j.latitude) && Number.isFinite(j.longitude)) {
-      return { name: String(j.name || '当前地点'), latitude: j.latitude, longitude: j.longitude };
-    }
-  } catch {}
-  return DEFAULT_PLACE;
-}
-
 function readCache(wsRoot) {
   try {
     const j = JSON.parse(fs.readFileSync(path.join(wsRoot, CACHE_FILE), 'utf8'));
@@ -50,12 +40,14 @@ function writeCache(wsRoot, data) {
   } catch {}
 }
 
-export async function readWeather(wsRoot, { force = false, now = new Date(), fetchImpl = globalThis.fetch } = {}) {
-  const place = readPlace(wsRoot);
+export async function readWeather(wsRoot, { force = false, configuredOnly = false, now = new Date(), fetchImpl = globalThis.fetch } = {}) {
+  const saved = readPlace(wsRoot);
+  if (configuredOnly && !saved) return { configured: false };
+  const place = saved || DEFAULT_PLACE;
   if (!force) {
     const hit = readCache(wsRoot);
     // 缓存按地点匹配，换城市后不会返回旧城市
-    if (hit && Math.abs(hit.data?.latitude - place.latitude) < 0.01 && Math.abs(hit.data?.longitude - place.longitude) < 0.01) return hit.data;
+    if (hit && hit.data.place === place.name && hit.data.latitude === place.latitude && hit.data.longitude === place.longitude) return hit.data;
   }
   const url = `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}` +
     `&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,relative_humidity_2m` +
@@ -68,6 +60,7 @@ export async function readWeather(wsRoot, { force = false, now = new Date(), fet
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const j = await res.json();
     const cur = j.current || {};
+    if (!Number.isFinite(cur.temperature_2m) || !Number.isFinite(cur.weather_code)) throw new Error('暂无天气数据');
     const day = (j.daily || {});
     const [text, icon] = WMO[Number(cur.weather_code)] || ['—', 'cloud'];
     const high = Number(day.temperature_2m_max?.[0]);
@@ -97,6 +90,8 @@ export async function readWeather(wsRoot, { force = false, now = new Date(), fet
         return '';
       })(),
     };
+    const latest = readPlace(wsRoot);
+    if (latest?.name !== saved?.name || latest?.latitude !== saved?.latitude || latest?.longitude !== saved?.longitude) return { configured:false };
     writeCache(wsRoot, data);
     return data;
   } catch (e) {

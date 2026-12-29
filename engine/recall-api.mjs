@@ -9,6 +9,11 @@ import { json } from "./http-utils.mjs";
 import { getSessionList } from "./session/files.mjs";
 // 2026-11-15：会话一句话摘要属于辅助判断（批量补历史，不参与对话主链）→ 走 aux 路由。
 import { callAux } from "./model/auxiliary.mjs";
+import { citySuggestions, residence } from "./weather-place.mjs";
+
+export function recalledCities() {
+  return citySuggestions(loadIndex().snippets);
+}
 
 let _agentDir = "", _chat = null, _getDefaultModel = null;
 let _index = null; // { files:{id:{mtimeMs,size}}, snippets:[], grams:{} }
@@ -52,7 +57,7 @@ export function snippetsFromEntries(entries, cap = 120) {
     if (typeof c === "string") text = c;
     else if (Array.isArray(c)) text = c.map(p => (typeof p === "string" ? p : p?.text || "")).join(" ");
     text = String(text).replace(/\s+/g, " ").trim();
-    if (!text || text.length < 6) continue;
+    if (!text || (text.length < 6 && !(role === "user" && residence(text)))) continue;
     if (/^\{[\s\S]*\}$/.test(text) && text.length > 500) continue; // 大 JSON 块跳过
     all.push({ role, text: role === "user" ? text.slice(0, 240) : text.slice(0, 200), ts: e.message.timestamp || null });
   }
