@@ -1696,6 +1696,9 @@ export const UsageApi = {
 
 // ── 天气（2026-10-24）──
 export type WeatherNow = {
+  at?: string
+  latitude?: number
+  longitude?: number
   place: string
   temp: number
   feels: number
@@ -1711,6 +1714,14 @@ export type WeatherNow = {
   hint?: string
   error?: string
 }
+export type CityOption = {name:string; latitude:number; longitude:number; region:string}
+export type WeatherPlace = Omit<CityOption, 'region'> & {source:'manual'|'chat'|'existing'}
+export type CitySuggestion = {name:string; ts:number|null}
 export const WeatherApi = {
+  place: () => api<{place:WeatherPlace|null}>('/api/weather/place'),
+  configured: () => api<WeatherNow>('/api/weather?configured=1'),
+  suggestions: () => api<{cities:CitySuggestion[]}>('/api/weather/suggestions',{method:'POST',body:{}}),
+  search: (name:string) => api<{cities:CityOption[]}>('/api/weather/search',{method:'POST',body:{name}}),
+  save: (place:WeatherPlace|null) => api<{place:WeatherPlace|null}>('/api/weather/place',{method:'POST',body:{place}}),
   now: () => api<WeatherNow>('/api/weather'),
 }

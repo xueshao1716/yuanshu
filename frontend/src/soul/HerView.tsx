@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import WeatherCity from './WeatherCity'
 import useSWR from 'swr'
 import { HerViewApi, type HerViewItem } from '../api'
 import { toast } from '../components/shell/Toast'
@@ -81,6 +82,7 @@ export default function HerView() {
 
   return (
     <div className="space-y-4">
+      <WeatherCity />
       <p className="text-sm leading-relaxed text-pi-dim">
         她长期记住的关于你的偏好和印象。每条都能查来源、纠正、停用或删除；<strong className="text-pi-text">本轮你明确说出的要求优先于这些长期偏好</strong>；停用或删除后不再注入，也不会从旧摘要或旧对话里自动恢复。
       </p>

@@ -1,0 +1,74 @@
+.scene-welcome {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+  padding: 0 clamp(16px, 4%, 36px);
+  color: var(--pi-text);
+}
+.scene-welcome .scene-chat-actions { width: 100%; }
+.welcome-note {
+  width: min(100%, 580px);
+  margin: auto;
+  padding-block: clamp(20px, 5vh, 48px);
+  overflow-wrap: anywhere;
+}
+.welcome-byline, .welcome-details, .welcome-details a {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.welcome-portrait { width: 46px; height: 46px; border-radius: 50%; }
+.welcome-byline > :first-child { flex-shrink: 0; }
+.welcome-details {
+  flex-wrap: wrap;
+  gap: 0 16px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--pi-text) 76%, var(--pi-bg));
+}
+.welcome-details a { min-height: 44px; gap: 6px; color: inherit; text-underline-offset: 4px; }
+.welcome-details a:hover { text-decoration: underline; }
+.welcome-details small { font-size: 12px; }
+.welcome-note h2 {
+  font-size: clamp(22px, 4.5cqi, 30px);
+  font-weight: 600;
+  line-height: 1.5;
+  margin: 16px 0 30px;
+  text-wrap: balance;
+}
+.welcome-prompts {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  column-gap: 32px;
+}
+.welcome-prompts button {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 12px;
+  min-height: 54px;
+  border-top: 1px solid var(--pi-border-soft);
+  font-size: 15px;
+  color: inherit;
+  padding: 6px 2px;
+}
+.welcome-prompts svg { flex-shrink: 0; color: var(--pi-accent); }
+.welcome-prompts svg:last-child { margin-left: auto; color: var(--pi-dim); }
+.welcome-prompts button:is(:hover,:focus-visible) { background: var(--scene-paper, var(--pi-bg1)); }
+.welcome-prompts button:is(:hover,:focus-visible) svg:last-child { color: var(--pi-accent); }
+@container (max-width: 510px) {
+  .welcome-prompts { grid-template-columns: 1fr; }
+  .welcome-prompts button { min-height: 48px; }
+  .welcome-details { gap: 0 10px; font-size: 13px; }
+  .welcome-note h2 { margin: 10px 0 20px; }
+}
+@container (max-width: 390px) {
+  .welcome-details time { width: 100%; }
+  .welcome-byline { gap: 10px; }
+}
+@media (max-height: 690px) {
+  .welcome-note { padding-block: 12px; }
+  .welcome-note h2 { margin-block: 6px 14px; }
+  .welcome-prompts button { min-height: 44px; }
+}

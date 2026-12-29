@@ -10,6 +10,7 @@ import Message from './Message'
 import { speech, autoSpeechEnabled } from '../../lib/speech'
 import ChatMediaProvider from './ChatMediaProvider'
 import SendBox from './SendBox'
+import ChatWelcome from './ChatWelcome'
 import MessageOutbox from './MessageOutbox'
 import SupplementOutbox from './SupplementOutbox'
 import { queueSupplement } from '../../lib/supplement-outbox'
@@ -1410,13 +1411,16 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
     </button>
   )
   const welcome = studio ? (
-    <div className="scene-chat-actions chat-reading-column">
-      {sidebarHidden && (
-        <button type="button" onClick={newSession}>
-          <Plus size={16} />新建会话
-        </button>
-      )}
-      {compactHeader && searchCommand}
+    <div className="scene-welcome">
+      <div className="scene-chat-actions chat-reading-column">
+        {sidebarHidden && (
+          <button type="button" onClick={newSession}>
+            <Plus size={16} />新建会话
+          </button>
+        )}
+        {compactHeader && searchCommand}
+      </div>
+      <ChatWelcome insert={text=>insertSupplement.current?.(text)} />
     </div>
   ) : (
     <div className="chat-welcome chat-workstart">
