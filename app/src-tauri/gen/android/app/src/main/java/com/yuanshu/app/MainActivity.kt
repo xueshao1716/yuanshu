@@ -39,18 +39,12 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
 
-    // 通知权限（Android 13+ 需要运行时申请，否则保活通知/任务完成通知都发不出来）
+    // Android 13+ 未授权时通知栏不显示通知，前台服务仍可运行。
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
         ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
       }
     }
-
-    // 保活前台服务：进程别被系统轻易杀掉，任务完成提醒才靠谱
-    val svcIntent = Intent(this, PushService::class.java)
-    startOptionalService {
-      ContextCompat.startForegroundService(this, svcIntent)
-    }?.let { android.util.Log.w("Yuanshu", "Keep-alive unavailable; continuing in foreground", it) }
   }
 
   override fun onWebViewCreate(webView: WebView) {
@@ -128,12 +122,17 @@ class MainActivity : TauriActivity() {
   }
 
   private fun refreshPhone() {
-    if (PhoneControl.anyOn(this)) phone.kick()
     page?.evaluateJavascript("window.dispatchEvent(new Event('yuanshu-phone-state'))", null)
   }
 
   override fun onResume() {
     super.onResume()
+    // 冷启动和回前台共用一个入口；服务会复用存活的流并同步手机能力。
+    if (!PushService.isStopped(this)) {
+      startOptionalService {
+        ContextCompat.startForegroundService(this, Intent(this, PushService::class.java))
+      }?.let { android.util.Log.w("YuanshuPush", "resume denied: " + it.javaClass.simpleName) }
+    }
     refreshPhone()
     handleShortcut()
   }

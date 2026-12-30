@@ -152,6 +152,7 @@ public class YuanshuPhone {
 
     /** 让前台服务按最新开关连上/断开手机通道，并把能力上报给服务器。 */
     void kick() {
+        if (PushService.isStopped(activity)) return;
         try { ContextCompat.startForegroundService(activity, new Intent(activity, PushService.class)); } catch (Exception ignored) { }
     }
 }

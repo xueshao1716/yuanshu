@@ -23,13 +23,15 @@ public class YuanshuPush {
 
     @JavascriptInterface
     public void configure(String baseUrl, String token) {
-        prefs.edit().putString("baseUrl", baseUrl.trim().replaceAll("/+$", "")).putString("token", token).apply();
+        String base = baseUrl.trim().replaceAll("/+$", "");
+        if (base.isEmpty() || token.trim().isEmpty()) return;
+        prefs.edit().putString("baseUrl", base).putString("token", token).remove(PushService.STOPPED).apply();
         kick();
     }
 
     @JavascriptInterface
     public void clear() {
-        prefs.edit().remove("baseUrl").remove("token").apply();
+        prefs.edit().putBoolean(PushService.STOPPED, true).remove("baseUrl").remove("token").apply();
         context.stopService(new Intent(context, PushService.class));
     }
 

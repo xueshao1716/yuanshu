@@ -16,27 +16,29 @@ class YuanshuPush(private val page: WebView) {
         page.post {
             if (token.isBlank() || base != activeOrigin(page.url)) return@post
             if (base != prefs.getString("baseUrl", "") || token != prefs.getString("token", "")) {
-                revoke()
-                prefs.edit().putString("baseUrl", base).putString("token", token).apply()
+                // 首次登录没有旧连接需要销毁，保留等待配置的常驻通知。
+                revoke(stopService = prefs.contains("baseUrl") || prefs.contains("token"))
+                prefs.edit().putString("baseUrl", base).putString("token", token)
+                    .remove(PushService.STOPPED).apply()
             }
             startOptionalService { ContextCompat.startForegroundService(ctx, Intent(ctx, PushService::class.java)) }
         }
     }
 
-    private fun revoke() {
+    private fun revoke(stopService: Boolean = true) {
+        if (stopService) prefs.edit().putBoolean(PushService.STOPPED, true).remove("baseUrl").remove("token").apply()
         PhoneControl.CAPS.keys.forEach { PhoneControl.setSwitch(ctx, it, false) }
         PhoneControl.prefs(ctx).edit().putBoolean(YuanshuAccess.PREF_MONEY_ONLY, false)
             .putBoolean(YuanshuBubble.PREF_ON, false).apply()
         YuanshuAccess.syncBubble()
         YuanshuAccess.instance?.revoke()
         Routes.invalidate()
-        ctx.stopService(Intent(ctx, PushService::class.java))
+        if (stopService) ctx.stopService(Intent(ctx, PushService::class.java))
     }
 
     @JavascriptInterface fun clear() {
         page.post {
             revoke()
-            prefs.edit().remove("baseUrl").remove("token").apply()
         }
     }
 

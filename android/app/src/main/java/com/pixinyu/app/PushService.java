@@ -13,6 +13,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
+import android.util.Log;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
@@ -33,10 +34,15 @@ import org.json.JSONObject;
  * 游标 seq 存 SharedPreferences：重连/重启都带 ?after=，不重复也不丢。
  * 去重：页面处理过的事件经 YuanshuPush.ack 上报；App 在前台时也不弹（页面自己会提示）。
  * 前台服务类型：Android 14+ 用 specialUse（dataSync 在 Android 15 有 6 小时超时），更早版本用 dataSync。
- * 服务只在登录后（YuanshuPush.configure）才启动，退出登录（clear）即停。
+ * Tauri 在登录前也可保活；两条流只在配置就绪后连接，显式退出（clear）即停。
  */
 public class PushService extends Service {
+    private static final String TAG = "YuanshuPush";
     static final String PREFS = "yuanshu_push";
+    static final String STOPPED = "explicitlyStopped";
+    static boolean isStopped(Context context) {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(STOPPED, false);
+    }
     private static final String CH_KEEP = "yuanshu_push_keepalive";
     private static final String CH_PUSH = "yuanshu_push";
     private static final int NOTIF_KEEP = 1001;
@@ -47,11 +53,11 @@ public class PushService extends Service {
     static volatile long acked = 0;
 
     private SharedPreferences prefs;
-    private Thread thread;
+    private volatile Thread thread;
     private String signature = "";
     private volatile HttpURLConnection conn;
     // 2026-11-20 手机控制：第二条连接 /api/phone/stream 收指令（只在「手机控制」里开了至少一项时连）
-    private Thread phoneThread;
+    private volatile Thread phoneThread;
     private String phoneSignature = "";
     private volatile HttpURLConnection phoneConn;
     private final ExecutorService workers = Executors.newFixedThreadPool(3);
@@ -79,6 +85,12 @@ public class PushService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        // clear 后已经排队的启动请求（包括系统重投）不能复活服务。
+        if (isStopped(this)) {
+            Log.i(TAG, "start ignored after explicit stop");
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
         Notification keep = new NotificationCompat.Builder(this, CH_KEEP)
             .setSmallIcon(android.R.drawable.ic_menu_recent_history)
             .setContentTitle("元枢 · 正在保持连接")
@@ -96,9 +108,11 @@ public class PushService extends Service {
             }
         } catch (Exception e) {
             // 系统此刻不允许升为前台（如后台重启限制）：不崩，等用户下次打开 App 再起
-            stopSelf();
+            Log.w(TAG, "foreground denied: " + e.getClass().getSimpleName());
+            stopSelf(startId);
             return START_NOT_STICKY;
         }
+        Log.i(TAG, "foreground started; sticky restart=" + (intent == null));
         ensureRunning();
         return START_STICKY;
     }
@@ -110,6 +124,7 @@ public class PushService extends Service {
 
     @Override
     public void onDestroy() {
+        Log.i(TAG, "service destroyed");
         stopListening();
         stopPhone();
         if (netWatch != null) { try { ((android.net.ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE)).unregisterNetworkCallback(netWatch); } catch (Exception ignored) { } }
@@ -120,11 +135,16 @@ public class PushService extends Service {
     @Override
     public IBinder onBind(Intent intent) { return null; }
 
-    /** 配置没变且线程还活着就什么都不做；否则按当前配置重启；没有配置则停服务。 */
+    /** 等待 WebView 登录时只断流，保留前台通知；从后台返回可补起已退出的线程。 */
     private synchronized void ensureRunning() {
         final String base = prefs.getString("baseUrl", "");
         final String token = prefs.getString("token", "");
-        if (base.isEmpty() || token.isEmpty()) { stopListening(); stopPhone(); stopSelf(); return; }
+        if (base.isEmpty() || token.isEmpty()) {
+            stopListening();
+            stopPhone();
+            Log.i(TAG, "waiting for configuration");
+            return;
+        }
         ensurePhone(base, token);
         if (thread != null && thread.isAlive() && signature.equals(base + "\n" + token)) return;
         stopListening();
@@ -139,6 +159,7 @@ public class PushService extends Service {
         thread = null;
         signature = "";
         HttpURLConnection c = conn;
+        conn = null;
         if (c != null) c.disconnect();
     }
 
@@ -162,12 +183,13 @@ public class PushService extends Service {
         phoneThread = null;
         phoneSignature = "";
         HttpURLConnection c = phoneConn;
+        phoneConn = null;
         if (c != null) c.disconnect();
     }
 
     static String routeLabel() { return Routes.label(); }
 
-    /** 网络变了（换 Wi-Fi / 切流量 / 开关 Tailscale）：重新选路，断开指令通道让它马上按新路连。 */
+    /** 切网时两条流都要重连，不等旧连接读超时。 */
     private android.net.ConnectivityManager.NetworkCallback netWatch;
 
     private void watchNetwork() {
@@ -183,6 +205,8 @@ public class PushService extends Service {
                 last = sig;
                 if (first) return;
                 Routes.invalidate();
+                HttpURLConnection push = conn;
+                if (push != null) push.disconnect();
                 HttpURLConnection c = phoneConn;
                 if (c != null) c.disconnect();
             }
@@ -197,12 +221,16 @@ public class PushService extends Service {
         while (phoneMine()) {
             // 能直连电脑（局域网 / Tailscale）就不绕域名；连不上回到域名
             final String via = Routes.pick(this, base, token);
+            HttpURLConnection c = null;
             try {
                 String q = "?device=" + enc(PhoneControl.deviceId(this)) + "&name=" + enc(PhoneControl.deviceName())
                     + "&model=" + enc(Build.MODEL) + "&android=" + enc(Build.VERSION.RELEASE)
                     + "&caps=" + enc(String.join(",", PhoneControl.activeCaps(this)));
-                HttpURLConnection c = (HttpURLConnection) new URL(via + "/api/phone/stream" + q).openConnection();
-                phoneConn = c;
+                c = (HttpURLConnection) new URL(via + "/api/phone/stream" + q).openConnection();
+                synchronized (this) {
+                    if (!phoneMine()) return; // 选路期间可能已退出或切换工作台
+                    phoneConn = c;
+                }
                 c.setRequestProperty("Authorization", "Bearer " + token);
                 c.setRequestProperty("Accept", "text/event-stream");
                 c.setConnectTimeout(via.equals(base) ? 15000 : 3000);
@@ -214,7 +242,7 @@ public class PushService extends Service {
                     String type = "message";
                     StringBuilder data = new StringBuilder();
                     String line;
-                    while (phoneMine() && (line = reader.readLine()) != null) {
+                    while (phoneMine() && (line = reader.readLine()) != null && phoneMine()) {
                         if (line.isEmpty()) {
                             if (data.length() > 0 && type.equals("cmd")) dispatch(via, base, token, data.toString());
                             type = "message";
@@ -230,6 +258,9 @@ public class PushService extends Service {
             } catch (Exception e) {
                 // 断线/超时/服务器重启：退避重连；直连断了下次先重新选路，并立刻重试
                 if (!via.equals(base)) { Routes.invalidate(); backoff = 500; }
+            } finally {
+                synchronized (this) { if (phoneConn == c) phoneConn = null; }
+                if (c != null) c.disconnect();
             }
             if (!phoneMine()) return;
             try { Thread.sleep(backoff); } catch (InterruptedException e) { return; }
@@ -347,10 +378,14 @@ public class PushService extends Service {
     private void loop(String base, String token) {
         long backoff = 2000;
         while (mine()) {
+            HttpURLConnection c = null;
             try {
                 long after = cursor(base);
-                HttpURLConnection c = (HttpURLConnection) new URL(base + "/api/notify/stream" + (after >= 0 ? "?after=" + after : "")).openConnection();
-                conn = c;
+                c = (HttpURLConnection) new URL(base + "/api/notify/stream" + (after >= 0 ? "?after=" + after : "")).openConnection();
+                synchronized (this) {
+                    if (!mine()) return;
+                    conn = c;
+                }
                 c.setRequestProperty("Authorization", "Bearer " + token);
                 c.setRequestProperty("Accept", "text/event-stream");
                 c.setConnectTimeout(15000);
@@ -361,7 +396,7 @@ public class PushService extends Service {
                     String type = "message";
                     StringBuilder data = new StringBuilder();
                     String line;
-                    while (mine() && (line = reader.readLine()) != null) {
+                    while (mine() && (line = reader.readLine()) != null && mine()) {
                         if (line.isEmpty()) {
                             if (data.length() > 0) handle(base, type, data.toString());
                             type = "message";
@@ -378,6 +413,9 @@ public class PushService extends Service {
                 return;
             } catch (Exception e) {
                 // 断线/超时/服务端重启：退避重连
+            } finally {
+                synchronized (this) { if (conn == c) conn = null; }
+                if (c != null) c.disconnect();
             }
             if (!mine()) return;
             try { Thread.sleep(backoff); } catch (InterruptedException e) { return; }
