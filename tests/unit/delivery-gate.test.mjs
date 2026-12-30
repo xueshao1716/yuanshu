@@ -78,6 +78,50 @@ test("命令执行失败也算 RED", () => {
   assert.match(r.reasons.join(" "), /命令执行失败/);
 });
 
+test('探索命令超时或猜错路径不阻塞已覆盖的最终交付', () => {
+  const exploration = [
+    { at: 2600, phase: 'before', tool: 'bash', argsHash: 'e1', argsPreview: JSON.stringify({ command: 'grep -rn "把我的灵感变成作品" --include="*.tsx"' }) },
+    { at: 2601, phase: 'after', tool: 'bash', argsHash: 'e1', ok: false, error: '执行已达到时限' },
+    { at: 2700, phase: 'before', tool: 'bash', argsHash: 'e2', argsPreview: JSON.stringify({ command: 'sed -n 1,60p pages/WanXiang.tsx' }) },
+    { at: 2701, phase: 'after', tool: 'bash', argsHash: 'e2', ok: false, error: 'sed: can\'t read pages/WanXiang.tsx: No such file or directory' },
+  ];
+  const r = judgeDelivery({ rows: [...rows, ...exploration] });
+  assert.equal(r.verdict, 'GREEN');
+  assert.equal(r.failedChecks.length, 0);
+  assert.equal(r.exploratoryFailures.length, 2);
+  assert.equal(judgeDelivery({ rows: exploration }).verdict, 'RED', '仅有失败探查不是成功交付');
+});
+
+test('复合命令、写入和权限失败不得归为只读探索', () => {
+  for (const [command,error] of [
+    ['grep x src && npm test','timeout'],
+    ['grep x src > out','no such file or directory'],
+    ['sed -i s/foo/bar/g src','no such file or directory'],
+    ['find . -delete','timeout'],
+    ['rg --pre=transform needle src','timeout'],
+    ['git diff --output=out','timeout'],
+    ['cat src','cannot open file: permission denied'],
+    ['grep x src','grep: command not found'],
+    ['grep x ' + 'a'.repeat(155) + ' && deploy','timeout'],
+  ]) {
+    const r = judgeDelivery({ rows: [...rows,
+      { phase: 'before', tool: 'bash', argsPreview: JSON.stringify({ command }) },
+      { phase: 'after', tool: 'bash', ok: false, error },
+    ] });
+    assert.equal(r.verdict, 'RED', command);
+    assert.equal(r.failedChecks.length, 1, command);
+  }
+});
+
+test('探索命令的权限失败仍需显式处理', () => {
+  const r = judgeDelivery({ rows: [...rows,
+    { at: 2800, phase: 'before', tool: 'bash', argsHash: 'e3', argsPreview: JSON.stringify({ command: 'grep -rn "needle" src' }) },
+    { at: 2801, phase: 'after', tool: 'bash', argsHash: 'e3', ok: false, error: 'permission denied' },
+  ] });
+  assert.equal(r.verdict, 'RED');
+  assert.equal(r.failedChecks.length, 1);
+});
+
 test("全部覆盖但有外部阻塞 → YELLOW，并写出条件", () => {
   const r = judgeDelivery({ rows, blockers: ["发布要等伙伴点头"] });
   assert.equal(r.verdict, "YELLOW");

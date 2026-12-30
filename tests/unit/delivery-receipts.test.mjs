@@ -7,10 +7,10 @@ import { createAuditGate, withAuditGate } from '../../engine/tools/audit-gate.mj
 import { createVerifyCheckExecutor } from '../../engine/tools/verify-check.mjs';
 import { checkAuditedRunCompletion, judgeRun, extractEvidence } from '../../engine/delivery-gate.mjs';
 
-function fixture(t) {
+function fixture(t, cwd) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ys-delivery-'));
   t.after(() => fs.rmSync(root, { recursive:true, force:true }));
-  const gate = createAuditGate({wsRoot:root, now:()=>1});
+  const gate = createAuditGate({wsRoot:root, cwd, now:()=>1});
   const ctx = {runId:'r', session:'s'};
   function call(tool, args, ok=true, resultPreview='', scope=ctx) {
     const {id} = gate.before({...scope, tool, args});
@@ -63,10 +63,13 @@ test('手工列出的交付文件也要逐一验证，长复合命令不能覆�
 });
 
 test('检查成功后又改为绝对路径写入，旧证据作废；重新检查可恢复',t=>{
-  const f=fixture(t);
+  // 仅审计日志落在临时目录；模拟项目路径不能含 tmp/Temp，否则按草稿排除。
+  const project = path.resolve(path.parse(os.tmpdir()).root, 'ys-delivery-project');
+  const f=fixture(t,project);
   f.write('a.mjs');
   f.bash('node --check a.mjs');
-  f.write(path.join(f.root,'a.mjs'));
+  f.expect(true);
+  f.write(path.join(project,'a.mjs'));
   f.expect(false);
   f.bash('cd . && npm run test');
   f.expect(true);

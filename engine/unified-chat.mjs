@@ -23,6 +23,7 @@ import { slimToolDefs } from "./tool-payload.mjs";
 import { httpJsonFetch, httpRawFetch, httpHedgedFetch, sessionAffinityHeaders, describeHttpError } from "./http.mjs";
 import { logModelFailure } from "./model/diagnostics.mjs";
 import { PRODUCT_VERSION } from "./version.mjs";
+import { buildCreativeIntentPrompt } from "./creative-intent.mjs";
 // 2026-11-10 P1：收轮异步队列的模式开关（YUANSHU_CLOSEOUT）沿用项目统一的环境变量入口（新旧名都认）。
 import { env } from "./env.mjs";
 // 收尾观测：写盘次数/空写跳过次数从原子写层取（内容没变的那次不落盘）。
@@ -1334,6 +1335,8 @@ async function drainToolMediaSink(sink, ms = TOOL_MEDIA_DRAIN_MS) {
 
 export async function handleUnifiedChat(res, entry, message, sessionId, params, signal, writer, thinkOn, taskKey, modelOverride = null, sandboxAskFactory = null, runContext = null) {
   const emotionInput = runContext?.emotionInput || { turnId: crypto.randomUUID(), message };
+  const creativeClarification = runContext?.creativeClarification === true;
+  const promptMessage = creativeClarification ? buildCreativeIntentPrompt(message) : message;
   let engineInitError = null;
   try { await ensureEngineInit(); } catch (e) { engineInitError = e || new Error("engine_init_failed"); }
   const taskId = taskKey || sessionId;
@@ -1595,12 +1598,12 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   const steeringNote = text => writer.push("note", { text: `收到插话，下一步按它调整：${String(text).slice(0, 120)}` });
   // 2026-10-28：默认不抢跑——让模型自己调工具；只有 出图.json {"direct":true} 才自动出图
   const wsRootForMedia = String(_cwd || ".");   // handleUnifiedChat 没有 opts 参数；工作区用模块级 _cwd
-  const mediaIntents = directMediaMode(wsRootForMedia) ? detectMediaIntents(message) : [];
+  const mediaIntents = !creativeClarification && directMediaMode(wsRootForMedia) ? detectMediaIntents(message) : [];
   const imageIntent = mediaIntents.some(i => i.type === "image");
   const videoIntent = mediaIntents.some(i => i.type === "video");
   // 2026-10-28：只有"宿主抢跑"模式才跳过工具（那时不需要她调）；
   // 她驱动时必须给她工具——否则她只能把工具调用写成 ｜｜DSML｜｜ 文本吐出来（真机见过）。
-  const skipTools = directMediaMode(wsRootForMedia) ? isPureImageRequest(message) : false;
+  const skipTools = creativeClarification || (directMediaMode(wsRootForMedia) ? isPureImageRequest(message) : false);
   const mediaPrompt = extractMediaPrompt(message, { wsRoot: wsRootForMedia });
   const runMediaEffect = async (intent, index) => {
     const effectStore = runContext?.effects;
@@ -1779,19 +1782,20 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     } catch {}
   };
   const onCheckpoint = createRunCheckpointWriter(writer, runContext);
-  let history = [...formatSessionHistory(hist, { carryReasoning: carriesReasoningDuty(chatModel) }), { role: "user", content: mediaAwarePrompt(message, []) }];
+  const modelHistory = creativeClarification ? [] : hist;
+  let history = [...formatSessionHistory(modelHistory, { carryReasoning: carriesReasoningDuty(chatModel) }), { role: "user", content: mediaAwarePrompt(promptMessage, []) }];
   // Untrusted source material stays below system instructions and separate from the user's request.
-  if (runContext?.knowledgeContext) history.splice(history.length - 1, 0, { role: 'user', content: runContext.knowledgeContext });
-  if (shouldInjectFullMemory(message)) setLastUserQuery(message);
+  if (runContext?.knowledgeContext && !creativeClarification) history.splice(history.length - 1, 0, { role: 'user', content: runContext.knowledgeContext });
+  if (!creativeClarification && shouldInjectFullMemory(message)) setLastUserQuery(message);
   bindTodoSession(sessionId);
   bindWorkmemSession(sessionId);
   const sections = assembleYuanshuSystem({
-    message,
+    message: promptMessage,
     skills: rankSkills(loadSkillIndex()),
     experience: loadExperienceIndex(),
-    fullMemory: shouldInjectFullMemory(message) ? loadMemory() : [],
-    todos: formatTodoPrompt(sessionId),
-    hist,
+    fullMemory: !creativeClarification && shouldInjectFullMemory(message) ? loadMemory() : [],
+    todos: creativeClarification ? "" : formatTodoPrompt(sessionId),
+    hist: modelHistory,
     rules: loadProjectRules(),
     // AIBody 运行协调：模式策略 + 状态提供者摘要。
     // 之前这份 directive 只传给了子智能体（executionContext.aibodyContext），
@@ -1807,7 +1811,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   // 注意：thinkOn=false 时 toolDefs 为 undefined（unifiedChat 内部才默认 UNIFIED_TOOLS），必须显式构建只读集，否则拦截被短路
   const isPlanLock = !!entry.planPending;
   const toolDefs = thinkOn && _THINK_TOOL ? [..._unifiedTools, _THINK_TOOL] : (thinkOn ? _unifiedTools : undefined);
-  if (isPlanLock) {
+  if (isPlanLock && !creativeClarification) {
     const base = toolDefs || _unifiedTools;
     const locked = base.filter(t => t.function?.name === "read" || t.function?.name === "web_search");
     writer.push("note", { text: "🔒 规划模式（工具级只读）· 批准后恢复写/执行" });
@@ -1875,14 +1879,16 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   };
 
   const sandboxMode = effectiveSandboxMode(_getAgentDir?.() || "", sessionId, { planLock: isPlanLock });
-  const taskStage = runContext?.checkpoint?.taskStages || (!skipTools && !imageIntent && !videoIntent && sandboxMode !== "read-only")
-    ? createTaskStageExecution({
-      runId: runContext?.runId, wsRoot: _cwd, effects: runContext?.effects, message,
-      contract: runContext?.clientContract ?? null,
-      restored: runContext?.checkpoint?.taskStages, legacyResume: runContext?.resume === true,
-      save: typeof runContext?.saveCheckpoint === "function" ? taskStages => runContext.saveCheckpoint({ taskStages }) : null,
-      note: text => writer.push("note", { text }),
-    }) : null;
+  const taskStage = creativeClarification ? null : (
+    runContext?.checkpoint?.taskStages || (!skipTools && !imageIntent && !videoIntent && sandboxMode !== "read-only")
+      ? createTaskStageExecution({
+        runId: runContext?.runId, wsRoot: _cwd, effects: runContext?.effects, message,
+        contract: runContext?.clientContract ?? null,
+        restored: runContext?.checkpoint?.taskStages, legacyResume: runContext?.resume === true,
+        save: typeof runContext?.saveCheckpoint === "function" ? taskStages => runContext.saveCheckpoint({ taskStages }) : null,
+        note: text => writer.push("note", { text }),
+      }) : null
+  );
   const chatOpts = {
     executionBudgetMs: runContext?.executionBudgetMs,
     executionDeadlineAt: runContext?.executionDeadlineAt,
@@ -1928,9 +1934,9 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     takeSteering: steeringTake,
     supplements: runContext?.steering,
     onSteer: steeringNote,
-    resumeSnapshot: runContext?.resume ? runContext.checkpoint?.historySnapshot : null,
-    resumeCheckpointKind: runContext?.resume ? runContext.checkpoint?.checkpointKind : null,
-    resumeToolPlan: runContext?.resume && runContext.checkpoint?.checkpointKind === "tool_plan" ? runContext.checkpoint?.toolPlan : null,
+    resumeSnapshot: !creativeClarification && runContext?.resume ? runContext.checkpoint?.historySnapshot : null,
+    resumeCheckpointKind: !creativeClarification && runContext?.resume ? runContext.checkpoint?.checkpointKind : null,
+    resumeToolPlan: !creativeClarification && runContext?.resume && runContext.checkpoint?.checkpointKind === "tool_plan" ? runContext.checkpoint?.toolPlan : null,
     executionContext: { runId: runContext?.runId, executionIdentity: runContext?.executionIdentity, sessionId: runContext?.sessionId, attempt: runContext?.attempt, onEvent: runContext?.onEvent, aibodyContext: runContext?.aibodyContext, history,
       enqueueImage: taskStage ? undefined : runContext?.enqueueImage },
   };

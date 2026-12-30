@@ -289,6 +289,7 @@ function selfChangeLoopCtx(files = []) {
 }
 import { initContextLoader, makeLoader, loadExperience, readRulesWithImports, loadContextRules, jitRulesForPath, loadProjectRules, loadSkillIndex, execActivateSkill, ACTIVATE_SKILL_TOOL, WORK_PROTOCOL, loadMemory, loadMemoryIndex, loadExperienceIndex, shouldInjectFullMemory, setLastUserQuery } from "./engine/context-loader.mjs";
 import { directMediaMode, seedMediaMode } from "./engine/media/mode.mjs";
+import { isBareCreativeIntent } from "./engine/creative-intent.mjs";
 // 2026-10-28：模型指纹（服务端快照变化要能被归因）
 import { noteFingerprint, listFingerprints, fingerprintLine } from "./engine/model/fingerprint.mjs";
 // 2026-10-29：插件商店（技能包 / MCP 包）
@@ -2594,6 +2595,10 @@ async function handleChat(req, res, body) {
   let chatBaseline = 0;
   console.log(`[chat] msg="${message.slice(0, 20)}" sid=${sessionId} model=${defaultModel?.provider}/${defaultModel?.id} agent=${body.model || ""}`);
   if (!message) return json(res, 400, { error: "消息不能为空" });
+  // 裸快捷话题只允许澄清，不把历史任务或文件内容误当成本轮创作需求。
+  const creativeClarification = isBareCreativeIntent(message)
+    && !(Array.isArray(body.files) && body.files.length)
+    && !(Array.isArray(body.images) && body.images.length);
 
   // @ 文件引用：把文件内容拼入消息上下文
   if (Array.isArray(body.files) && body.files.length) {
@@ -2678,7 +2683,7 @@ async function handleChat(req, res, body) {
     && effectiveSandboxMode(getAgentDir(), sessionId, { planLock: !!entry.planPending }) !== "read-only"
     && !(directMediaMode(WS_ROOT) && detectMediaIntents(message).some(intent => ["image", "video"].includes(intent.type)))
     && !!(body.__runContext.clientContract || taskStageRequirements(message, CONFIG.cwd));
-  const forceUnified = forceResumeUnified || useStagedUnified;
+  const forceUnified = forceResumeUnified || useStagedUnified || creativeClarification;
   const useAgent = piSdkAvailable && !!defaultModel && engineDecision.lead === "pi" && !forceUnified;
   const observedEngine = forceUnified ? "yuanshu" : engineDecision.lead === "dsh" ? "dsh" : useAgent ? "pi" : defaultModel ? "yuanshu" : "pi";
   // 在主聊天 SSE 外层接入 AIBody：同一条流观察计划、工具、子任务、记忆与产物，
@@ -2693,7 +2698,7 @@ async function handleChat(req, res, body) {
     signals: body.__runContext?.signal,
   });
   const knowledgeNote = text => res.write(`event: note\ndata: ${JSON.stringify({ text })}\n\n`);
-  const knowledgeContext = await withKnowledgeRequest(req, res, signal => knowledgeChatContext(knowledgeRuntime, { signal,
+  const knowledgeContext = creativeClarification ? "" : await withKnowledgeRequest(req, res, signal => knowledgeChatContext(knowledgeRuntime, { signal,
     query: emotionInput.message || message,
     runId: body.__runContext?.runId || aibodyTurn.runId, sessionId: sessionId || findKeyByEntry(entry) }, knowledgeNote));
   if (knowledgeRequestStopped(req, res)) return res.end();
@@ -2717,6 +2722,7 @@ async function handleChat(req, res, body) {
     onEvent: (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`),
     aibodyContext: { goal: aibodyTurn.topic, strategy: aibodyTurn.directive },
     knowledgeContext,
+    creativeClarification,
     surface: String(body?.surface || ""), // 微信桥带 "wechat"：主链按它注入微信规矩
   };
   const imageActor = dynamicActor(req);
@@ -2780,6 +2786,7 @@ async function handleChat(req, res, body) {
     }
   } catch {}
   const refreshCultivationContext = async () => {
+    if (creativeClarification) return;
     const learned = await withKnowledgeRequest(req, res, signal => cultivationChatContext(cultivationRuntime, knowledgeRuntime, { signal,
       executionIdentity: body.__runContext?.executionIdentity,
       query: emotionInput.message || message, runId: chatRunContext.runId,
@@ -2956,7 +2963,7 @@ async function handleChat(req, res, body) {
     }
     return;
   }
-  if (chatSelection.kind === 'image' || chatSelection.kind === 'video') {
+  if (!creativeClarification && (chatSelection.kind === 'image' || chatSelection.kind === 'video')) {
     let entries = [];
     try { if (entry.sm.sessionFile) entries = readEntriesFromFile(entry.sm.sessionFile); } catch {}
     await runSelectedMedia({ req, res, entry, generation: thisGen, model: chatSelection.model,

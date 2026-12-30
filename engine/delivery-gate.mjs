@@ -128,6 +128,20 @@ function noMatches(f) {
     && (!f.output || f.output === f.error || !f.error);
 }
 
+// 探索阶段的只读定位失败不应盖过已经完成且验证通过的交付。
+// 仍保留权限、测试、构建等真实失败；这里只放过超时/路径猜错这类不会改变交付物的探查。
+const EXPLORATION_COMMAND = /^(?:rg|grep|ls|cat|head|tail|pwd|Select-String|Get-Content|Get-ChildItem|Get-Location)(?:\s|$)/;
+const EXPLORATION_MISSTEP = /(?:tim(?:e|ed)\s*out|execution\s+(?:has\s+)?reached\s+the\s+time\s+limit|no\s+such\s+file|path.*not\s+found|找不到.*(?:路径|文件)|达到时限|超时)/i;
+function isExplorationFailure(f) {
+  // 不根据截断的预览、复合命令、脚本或可执行外部程序的选项推断只读。
+  if (!['bash','pwsh'].includes(f.tool) || f.command.length >= 160 || /[;\r\n&|<>$\x60(){}]/.test(f.command)) return false;
+  const printRange = /^sed\s+-n\s+['"]?\d+(?:,\d+)?p['"]?\s+[\w./][\w./-]*$/.test(f.command);
+  if (!printRange && !EXPLORATION_COMMAND.test(f.command)) return false;
+  if (/^rg\s/.test(f.command) && /--pre|--hostname-bin/.test(f.command)) return false;
+  const detail = [f.error, f.output].join(' ');
+  return !/denied|permission|unauthorized|forbidden|拒绝|权限|未授权/i.test(detail) && EXPLORATION_MISSTEP.test(detail);
+}
+
 
 function unresolved(item, successes) {
   if (!item.keys.length) return true;
@@ -261,8 +275,12 @@ export function judgeDelivery({ rows = [], changedFiles = [], blockers = [], ver
     else uncovered.push(file);
   }
 
-  const failedChecks = failures.filter(f => ["bash","pwsh","run_code"].includes(f.tool)
-    && !noMatches(f) && unresolved(f, successes));
+  const exploratoryFailures = [], failedChecks = [];
+  for (const f of failures) {
+    if (!["bash","pwsh","run_code"].includes(f.tool) || noMatches(f) || !unresolved(f, successes)) continue;
+    if (covered.length && !uncovered.length && isExplorationFailure(f)) exploratoryFailures.push(f);
+    else failedChecks.push(f);
+  }
   const failingVerify = verifications.filter(v => !v.ok && unresolved(v, successes));
   const uncoveredList = dedupePaths(uncovered);
   if (uncovered.includes('')) uncoveredList.push('（路径未知）');
@@ -289,6 +307,7 @@ export function judgeDelivery({ rows = [], changedFiles = [], blockers = [], ver
     failedChecks,
     failedCount: structured.failedCount,
     failedCommands: structured.failedCommands,
+    exploratoryFailures,
     failingVerify,
     reasons,
     conditions,

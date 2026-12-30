@@ -8,10 +8,10 @@ import { clock, dateLabel, freshWeather, greeting } from './welcome.mjs'
 import './welcome.css'
 
 const prompts = [
-  {icon:CalendarDays, label:'帮我安排今天的事情'},
-  {icon:MessagesSquare, label:'陪我随便聊聊'},
-  {icon:Palette, label:'把我的灵感变成作品'},
-  {icon:Lightbulb, label:'帮我理清一个问题'},
+  {icon:CalendarDays, label:'帮我安排今天的事情', text:'帮我安排今天的事情'},
+  {icon:MessagesSquare, label:'陪我随便聊聊', text:'陪我随便聊聊'},
+  {icon:Palette, label:'把我的灵感变成作品', text:'我有一个灵感，想先跟你聊聊。请先听我描述，不要直接执行；理解后再问我想做成什么作品。'},
+  {icon:Lightbulb, label:'帮我理清一个问题', text:'帮我理清一个问题'},
 ]
 const icons = { sun:Sun, 'sun-cloud':CloudSun, cloud:Cloud, fog:CloudFog, drizzle:CloudRain, rain:CloudRain, snow:Snowflake, storm:CloudLightning }
 
@@ -59,8 +59,8 @@ export default function ChatWelcome({insert}:{insert:(text:string)=>void}) {
     </div>
     <h2>{greeting(hour,weather)}</h2>
     <div className="welcome-prompts">
-      {prompts.map(({icon:Symbol,label})=>
-        <button key={label} type="button" onClick={()=>insert(label)} title="填入输入框">
+      {prompts.map(({icon:Symbol,label,text})=>
+        <button key={label} type="button" onClick={()=>insert(text)} title="填入输入框">
           <Symbol size={18} strokeWidth={1.7} aria-hidden="true" />
           {label}
           <ArrowUpLeft size={16} aria-hidden="true" />
