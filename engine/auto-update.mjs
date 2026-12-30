@@ -17,7 +17,12 @@ const META_URLS = [
 export async function fetchRemoteMeta(fetchImpl = fetch, urls = META_URLS) {
   for (const url of urls) {
     try {
-      const resp = await fetchImpl(url, { signal: AbortSignal.timeout(8000), headers: { "User-Agent": "yuanshu" } });
+      // Gitee raw 的无参数地址可能被 CDN 短暂缓存；每次检查带一个时间戳，避免把旧 notify 当成当前发布元数据。
+      const sep = String(url).includes("?") ? "&" : "?";
+      const resp = await fetchImpl(`${url}${sep}_yuanshu=${Date.now()}`, {
+        signal: AbortSignal.timeout(8000),
+        headers: { "User-Agent": "yuanshu", "Cache-Control": "no-cache" },
+      });
       if (!resp.ok) continue;
       const d = await resp.json();
       const version = String(d?.version || "");
