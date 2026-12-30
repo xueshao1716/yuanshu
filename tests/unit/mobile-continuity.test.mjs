@@ -23,10 +23,20 @@ test('Tauri 每次回前台统一尝试保活，不依赖手机控制，且不�
   const resume = main.split('override fun onResume() {')[1].split('override fun onRequestPermissionsResult')[0]
   assert.ok(resume.includes('startOptionalService'), '回到前台必须能重试')
   assert.ok(resume.includes('!PushService.isStopped(this)'))
-  assert.ok(!resume.includes('PhoneControl.anyOn') && !main.includes('phone.kick()'))
+  assert.ok(!resume.includes('PhoneControl.anyOn') && !resume.includes('phone.kick()'))
   assert.equal(main.split('ContextCompat.startForegroundService(').length - 1, 1)
   assert.ok(service.includes('thread.isAlive() && signature.equals('))
   assert.ok(service.includes('phoneThread.isAlive() && phoneSignature.equals('))
+})
+
+test('手机权限结果没有触发额外 onResume 时仍同步已开启的能力并刷新页面', () => {
+  const main = read(tauri+'MainActivity.kt')
+  const callback = main.split('override fun onRequestPermissionsResult(')[1].split('override fun onStop()')[0]
+  const result = callback.split('if (requestCode == 2001)')[1].split('}')[0]
+  assert.ok(result.includes('if (PhoneControl.anyOn(this)) phone.kick()'), '权限回调必须独立上报实际能力')
+  assert.ok(result.includes('refreshPhone()'))
+  const kick = read(shared+'YuanshuPhone.java').split('void kick() {')[1]
+  assert.ok(kick.split('ContextCompat.startForegroundService(')[0].includes('if (PushService.isStopped(activity)) return;'))
 })
 
 test('两壳注销先持久禁止自动拉起，只有有效配置才能恢复；延迟启动和权限回调也要遵守', () => {

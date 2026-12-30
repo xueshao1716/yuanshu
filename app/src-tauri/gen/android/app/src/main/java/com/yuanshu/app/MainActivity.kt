@@ -139,7 +139,11 @@ class MainActivity : TauriActivity() {
 
   override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
     super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-    if (requestCode == 2001) refreshPhone()
+    if (requestCode == 2001) {
+      // 权限弹窗关闭不一定再次触发 onResume，及时上报授权后的实际能力。
+      if (PhoneControl.anyOn(this)) phone.kick()
+      refreshPhone()
+    }
   }
 
   override fun onStop() {
