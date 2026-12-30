@@ -167,7 +167,7 @@ test("跨日补验保留昨日据通报状态，后续重试不覆盖核验", t 
 
 test("计划、否定与部分通过不能结案；无异常不应误伤已通过的验收", t => {
   const { root } = setup(t);
-  for (const [i, evidence] of ["计划明天验收", "验收不合格", "本地测试 0/16 通过", "测试 15/16 通过"].entries()) {
+  for (const [i, evidence] of ["验收记录缺失", "本地清单不存在", "健康检查不正常", "本地测试 15／16 通过", "计划明天验收", "验收不合格", "本地测试 0/16 通过", "测试 15/16 通过"].entries()) {
     const item = recordWork(root, { ...event, eventId: "neg-" + i, evidence });
     assert.ok(!item.verified && item.status !== "done", evidence);
   }

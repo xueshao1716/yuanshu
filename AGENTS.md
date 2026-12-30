@@ -19,7 +19,7 @@
 2. **验证后才说"已验证"**：tsc / 全量测试 / build / Impeccable detect 四件套，没跑过不许声称
 3. **小步提交**：不写大文件，超 ~200 行拆模块；commit 前自查 diff 有无夹带无关改动
 4. **Git 双推**：push origin main → GitHub(xueshao1716/yuanshu) + Gitee(linxinyu520xue/yuanshu)；push 前探活代理 127.0.0.1:7890
-5. **交付必通报**：完成调 `python D:/pi-workspace/工程/notify.py "内容"`（活动流+微信）
+5. **交付先登记，通知独立**：每项实质进展按 [升级与发布规范](docs/升级与发布规范.md) 用 `node scripts/record-work.mjs --root <已核实的工作区绝对路径>` 从标准输入登记。部署与打包分开、重试沿用事件编号、补验换事件编号。登记不发送消息；交付通报按授权调用 `python D:/pi-workspace/工程/notify.py "内容"`，不得因补账再发。隔离测试禁止写真实工作区或触发通知。
 6. **研究结论当日归档**：现行事实走 `upsertMemoryFact`（`section` + 可选 `topic`），同 topic 旧条作废；禁止只往记忆日志追加一条对打的现行。流水账仍可 `autoMemorize`
 
 ## 部署事实（改前端必读，踩过三次坑）

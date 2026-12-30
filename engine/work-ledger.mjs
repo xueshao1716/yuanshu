@@ -78,7 +78,7 @@ function localDay(at) {
 }
 
 // 按本地自然日回放；查询昨日时，今天的登记不能改写昨天的历史。
-export function readWorkLedger(root, { now = Date.now(), day = localDay(now) } = {}) {
+export function readWorkLedger(root, { now = Date.now(), day = localDay(now), includeClosed = false } = {}) {
   timestamp(now);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || localDay(Date.parse(day + "T00:00:00")) !== day) {
     throw new Error("工作日期应为本地 YYYY-MM-DD");
@@ -110,5 +110,7 @@ export function readWorkLedger(root, { now = Date.now(), day = localDay(now) } =
     if (localDay(item.at) === day) items.push(item);
     else if (item.status !== "done") carry.push(item);
   }
-  return { items, warnings: [...warnings], carry, last };
+  const result = { items, warnings: [...warnings], carry, last };
+  if (includeClosed) result.closed = new Map([...latest].filter(([,r])=>r.status==="done" && r.verified).map(([id,r])=>[id,r.at]));
+  return result;
 }

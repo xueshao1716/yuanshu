@@ -263,10 +263,11 @@ import { createDataGuardRoutes } from "./engine/data-guard-api.mjs";
 import { listSnapshots } from "./engine/data-guard.mjs";
 import { knowledgeStorage } from "./engine/knowledge/storage.mjs";
 import { assessRuntime } from "./engine/runtime-health.mjs";
+import { workBrief, guardBrief } from "./engine/work-brief.mjs";
 import { createAutonomyStore, createAutonomyHostRunner } from "./engine/bounded-autonomy.mjs";
 import { createBoundedAutonomyRoutes } from "./engine/bounded-autonomy-api.mjs";
 import { routineInboxItems } from "./engine/task-center.mjs";
-import { maybeAutoFollowup, generateDailyFollowup, readFollowupStatus } from "./engine/daily-followup.mjs";
+import { maybeAutoFollowup, generateDailyFollowup, readFollowupStatus, checkFollowupHealth } from "./engine/daily-followup.mjs";
 import { initWorkspaceApi, WS_ROOT, findWorkspaceFiles, wsSafePath, saveArtifact, saveArtifactFromFile, handleWsTree, handleWsFile, handleWsRead, handleWsPreview, handleWsWrite, handleWsArtifacts, wsNextVersion, handleWsDeliver, handleWsPackage, handleWsDeliveries, handleWsRename, handleWsDelete, handleWsSearch, handleWsProjectCreate, handleWsConvert } from "./engine/workspace-api.mjs";
 import { configureMarkdownImages } from "./engine/media/markdown-images.mjs";
 
@@ -2147,7 +2148,7 @@ const extraToolExecutors = {
         const s = summarizeJobs(rows);
         const pend = new Set(pendingReports(WS_ROOT).map((x) => x.id));
         const icon = { done: "✅", failed: "❌", running: "⏳", stalled: "⚠️" };
-        const fmt = (j) => `${icon[j.state] || "·"} [${j.kind}] ${j.label} — ${j.state}${j.step ? `（${j.step}）` : ""}${pend.has(j.id) ? " · 未汇报" : ""}${j.error ? ` · ${j.error}` : ""}`;
+        const fmt = (j) => `${icon[j.state] || "·"} [${j.kind}] ${j.label} — ${j.state}${j.step ? `（${j.step}）` : ""}${pend.has(j.reportId || j.id) ? ` · 待内部汇报（id: ${j.reportId || j.id}）` : pend.has(j.id) ? ` · 待内部汇报（id: ${j.id}）` : ""}${j.error ? ` · ${j.error}` : ""}`;
         // 2026-10-26：知识摄入 / 上报台账这两条**不参与截断**——它们是"系统自己有没有在转"，
         // 被一堆失败作业挤掉就等于没接（真机：模型连说两轮"没有这两行"）。
         const extras = rows.filter((j) => j.kind === "knowledge" || j.kind === "report" || j.kind === "feedback");
@@ -4518,6 +4519,7 @@ async function maybeNightBrief(now = new Date(), { force = false } = {}) {
       facts.learned = countExperience(WS_ROOT, day);
     } catch (e) { console.log(`[learn] 晚间蒸馏异常：${String(e?.message || e).slice(0, 120)}`) }
   }
+  facts.work = workBrief(WS_ROOT,{now,tasks:timeEngine?.list()}).notice;
   const made = await composeNoticeFor("night", facts);
   const env = noticeEnvelope({ kind: "night", facts, text: made.text });
   await notifier.notify({ kind: "night", title: env.head, body: made.text, sender: personaName(WS_ROOT), summary: env.summary, toWechat: true, key: `night:${day}` });
@@ -4588,6 +4590,7 @@ async function maybeMorningBrief(now = new Date(), { force = false } = {}) {
   if (!force && st.morning === day) return { ok: false, reason: "already" };
   const items = readJsonFile(path.join(WS_ROOT, "记忆", "运行时", "待办.json"))?.items;
   const facts = morningFacts(items, listAsks(WS_ROOT, { state: "pending", now: now.getTime() }), now.getTime());
+  facts.work = workBrief(WS_ROOT,{now,tasks:timeEngine?.list(),morning:true}).notice;
   const made = await composeNoticeFor("morning", facts);
   const env = noticeEnvelope({ kind: "morning", facts, text: made.text });
   await notifier.notify({ kind: "morning", title: env.head, body: made.text, sender: personaName(WS_ROOT), summary: env.summary, toWechat: true, key: `morning:${day}` });
@@ -4620,6 +4623,11 @@ const VITALITY_AUDIT_REL = path.join("记忆", "运行时", "体检.json");
 const healthPath = path.join(WS_ROOT, "记忆", "运行时", "运行健康.json");
 const healthStart = Date.now();
 let runtimeHealth = readJsonFile(healthPath) || {}, sampling = false;
+function sampleHandoff() {
+  const health = checkFollowupHealth({wsRoot:WS_ROOT,tasks:timeEngine?.list() || []});
+  runtimeHealth.handoff = health;
+  return health;
+}
 let dreamHealth = runtimeHealth.dream?.at ? runtimeHealth.dream : null;
 let stalls = {count:0,maxMs:0};
 async function sampleRuntime() {
@@ -4638,6 +4646,8 @@ async function sampleRuntime() {
       cultivation:await safe(()=>cultivationRuntime.taskStatus()),
       tasks:await safe(()=>timeEngine?.list()),duties:await safe(()=>watchDuty?.list()),dream:dreamHealth,stalls});
     stalls = {count:0,maxMs:0};
+    next.handoff = await safe(sampleHandoff);
+    if (next.handoff?.alert) next.issues.push({code:'handoff',message:next.handoff.message});
     next.alerted = {};
     for (const {code,message} of next.issues) {
       const previous = runtimeHealth.alerted?.[code];
@@ -5597,6 +5607,8 @@ const API_ROUTES = [
       // 2026-12-20（3.1.0）：例行任务上次失败/结果通知未确认 → 进「待你处理」收件箱，点去处理直达任务中心
       const routine = routineInboxItems(timeEngine ? timeEngine.list() : []);
       push("routine", "例行任务需要处理", routine, "#/tasks");
+      const sync = runtimeHealth.handoff;
+      if (sync?.alert) push("handoff", "工作交接需要处理", [{id:"handoff",title:sync.message,at:sync.since}], "#/tasks");
     } catch {}
     try {
       const props = (readEvoProposals(SELF_CHANGE_ROOT) || []).filter((x) => x.status === "PROPOSED" || x.status === "AWAITING_APPROVAL");
@@ -7752,7 +7764,7 @@ const API_ROUTES = [
   // 自动跟进（2026-12-21）：读状态 / 手动立即刷新（默认 force=false，会按变化判断是否跳过）
   ["GET", "/api/followup/status", (res) => {
     const st = readFollowupStatus(WS_ROOT);
-    return json(res, 200, { ok: true, state: st, recordRel: st?.recordRel || "", workMemory: "记忆/工作记忆.md" });
+    return json(res, 200, { ok: true, state: st, health:sampleHandoff(), recordRel: st?.recordRel || "", workMemory: "记忆/工作记忆.md" });
   }],
   ["POST", "/api/followup/run", async (res, req) => {
     try {
@@ -9483,11 +9495,14 @@ setInterval(() => heartbeat(WS_ROOT, { pid: process.pid, version: String(APP_VER
           const isReflection = taskKind === "reflection";
           if (isReflection) try { invalidateSessionCache(); } catch {}
           const taskNow = new Date();
+          const morning = String(task.label).trim()==="早报";
+          const audit = taskKind === "brief" ? await briefAuditFacts(CONFIG.cwd, taskNow, morning) : "";
+          const work = taskKind === "brief" ? workBrief(CONFIG.cwd,{now:taskNow,tasks:timeEngine?.list(),morning,audit}) : null;
           const messages = composeTimeTaskMessages(task, {
             wsRoot: CONFIG.cwd,
             sessions: isReflection ? getSessionList() : [],
             now: taskNow,
-            auditFacts: taskKind === "brief" ? await briefAuditFacts(CONFIG.cwd, taskNow) : "",
+            work,
           });
           // 2026-11-07：派活任务先开一棵独立 worktree（有授权 = 派活），
           // 让它在自己的树里改，主工作区一根手指都不碰。
@@ -9557,7 +9572,7 @@ setInterval(() => heartbeat(WS_ROOT, { pid: process.pid, version: String(APP_VER
           const completed = signal?.aborted || r?.aborted ? null : completedTaskText(r);
           console.log(`[time-engine] 任务 ${task.id} ${isReflection ? "复盘轮用时" : "执行用时"} ${Math.round((Date.now() - tReflect0) / 60000)} 分钟`);
           if (signal?.aborted || r?.aborted) return { aborted: true };
-          out = completed || "(无输出)";
+          out = work ? guardBrief(completed,work) : completed || "(无输出)";
           // 留痕：她这一轮做了什么（只读动作不记，动手才记）
           try {
             recordSelfAction(CONFIG.cwd, { task: `定时任务 ${task.id}`, action: '自主轮次完成',
@@ -10176,7 +10191,7 @@ try {
 } catch {}
 
 // 自动跟进（2026-12-21）：不再靠人手动更新工作记忆/动手记录。
-// 每 5 分钟看一次动作审计是否有变化（或换天）：有变化就刷新 文档/动手记录/YYYY-MM-DD.md
+// 每 5 分钟检查全部交接来源；健康采样独立运行，写入停滞时仍可发现。
 // 和 记忆/工作记忆.md 顶部的自动跟进块；无模型调用、失败只记状态不打断服务。
 try {
   let followupBusy = false;
@@ -10193,6 +10208,7 @@ try {
     setTimeout(followupLoop, 5 * 60_000).unref?.();
   };
   setTimeout(followupLoop, 25_000).unref?.();
+  setInterval(() => { try { sampleHandoff(); } catch {} }, 60_000).unref?.();
 } catch {}
 
 // 长期目标每日一轮（2026-11-23）：每小时看一次，今天还没跑过的进行中目标挨个跑；夜里 0–7 点不跑。

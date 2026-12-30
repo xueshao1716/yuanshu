@@ -149,16 +149,21 @@ export async function buildAuditDigest(wsRoot, { day, limit = 20, now = Date.now
   if (!fs.existsSync(file)) return { ok: false, error: `动作审计文件不存在: ${file}` };
   const st = fs.statSync(file);
   const acc = createAccumulator({ day, limit, now });
+  let invalidRows = 0;
   const rl = readline.createInterface({ input: fs.createReadStream(file, 'utf8'), crlfDelay: Infinity });
   try {
     for await (const line of rl) {
       if (!line.trim()) continue;
       let row = null;
-      try { row = JSON.parse(line); } catch { continue; }
+      try { row = JSON.parse(line); } catch { invalidRows++; continue; }
+      const at = Number(row?.at ?? row?.ts);
+      if (!Number.isFinite(at) || !row?.phase) { invalidRows++; continue; }
+      if (at > Number(now)) continue;
       acc.push(row);
     }
   } finally { rl.close(); }
   const summary = acc.finish({ fileBytes: st.size, fileMtime: st.mtimeMs });
+  if (invalidRows) summary.invalidRows = invalidRows;
   const text = renderAuditDigest(summary);
   let digestPath = '';
   if (write) {

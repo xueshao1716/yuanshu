@@ -13,7 +13,7 @@
 //   · 动作：nudge（高优先级汇报）/ escalate（标红）/ retry（默认关闭，只有配置显式打开才做）。
 import fs from "node:fs";
 import path from "node:path";
-import { collectJobs, enqueueReport, readReports } from "./job-state.mjs";
+import { collectJobs, enqueueReport, readReports, reportAcked } from "./job-state.mjs";
 import { decide } from "./proactive-policy.mjs";
 import { readOutreach, recordOutreach } from "./proactive-journal.mjs";
 import { isQuietHours } from "./proactive.mjs";
@@ -109,16 +109,16 @@ export function collectOpenLoops({ wsRoot, detached = [], runs = [], docChanges 
     }
   }
 
-  // ② 汇报了但没人认领（超过 6 小时）
+  // ② 内部汇报状态与渠道发送、阅读回执无关。
   for (const r of readReports(wsRoot) || []) {
     const at = Number(r.at) || 0;
-    if (r.acked || !at || now - at < 6 * 3600 * 1000) continue;
+    if (reportAcked(r) || !at || now - at < 6 * 3600 * 1000) continue;
     if (now - at > REPORT_MAX_AGE_MS) continue;
     // 2026-10-27：自己催出来的汇报不进这个循环，否则每催一次就多一条"没人认领"，会自我放大
     if (r.kind === 'proactive') continue;
     loops.push({
       key: `report:${r.id}`, kind: "report-unacked", severity: "normal",
-      title: `「${r.label || r.id}」做完 ${Math.round((now - at) / 3600000)} 小时了还没人看`,
+      title: `「${r.label || r.id}」仍待内部汇报（${Math.round((now - at) / 3600000)} 小时）`,
       detail: `${r.state || ""} ${r.step || ""}`.trim(),
       payload: { id: r.id },
     });

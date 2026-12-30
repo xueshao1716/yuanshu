@@ -34,12 +34,13 @@ export function timestamp(at) {
 }
 
 function accepted(evidence) {
+  evidence = evidence.normalize("NFKC").replace(/\s+/g, "");
+  if (/缺失|缺少|不存在|不正常|有异常|作废|过期|部分通过|不完整/.test(evidence)) return false;
   if (/计划|预计|准备|明天|未|待|失败|没有|无(?:法|验收|清单|记录)|不(?:通过|合格|一致)|验收中|通知|微信|已发送|据通报/.test(evidence)) return false;
   for (const [, passed, total] of evidence.matchAll(/(\d+)\/(\d+)/g)) {
     if (Number(passed) <= 0 || Number(passed) !== Number(total)) return false;
   }
-  if (/清单|验收记录|manifest|sha256/i.test(evidence)) return true;
-  return /验收|核对|校验|测试|检查|核验|验证|构建/.test(evidence) &&
+  return /清单|验收|核对|校验|测试|检查|核验|验证|构建|manifest|sha256/i.test(evidence) &&
     /通过|合格|成功|一致|正常|已核对|已核验/.test(evidence);
 }
 

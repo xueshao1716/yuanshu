@@ -49,6 +49,9 @@ const MAX_REPORTS = 200;
 
 function reportPath(wsRoot) { return path.join(String(wsRoot || "."), REPORT_FILE); }
 
+export const reportAcked = r => Boolean(r?.ackedAt) || r?.acked === true;
+export const obsoleteReminder = r => r?.kind === 'proactive' && /没人看|没人点开|无人查看/.test([r.label,r.step].join(' '));
+
 export function readReports(wsRoot) {
   try {
     const raw = JSON.parse(fs.readFileSync(reportPath(wsRoot), "utf8"));
@@ -69,7 +72,7 @@ function writeReports(wsRoot, items) {
 export function enqueueReport(wsRoot, { id, kind, label, state, step, priority = null, at = Date.now() }) {
   if (!id) return false;
   const items = readReports(wsRoot);
-  const hit = items.find((x) => x.id === id && !x.ackedAt);
+  const hit = items.find((x) => x.id === id && !reportAcked(x));
   if (hit) {
     hit.state = state || hit.state;
     hit.step = step || hit.step;
@@ -89,7 +92,7 @@ export function ackReports(wsRoot, ids, { note = "", at = Date.now() } = {}) {
   const items = readReports(wsRoot);
   let n = 0;
   for (const it of items) {
-    if (!wanted.has(it.id) || it.ackedAt) continue;
+    if (!wanted.has(it.id) || reportAcked(it)) continue;
     it.ackedAt = at;
     it.note = String(note || "").slice(0, 300);
     n += 1;
@@ -101,7 +104,7 @@ export function ackReports(wsRoot, ids, { note = "", at = Date.now() } = {}) {
 /** 还没汇报的（按时间正序，最老的先报；只取时间窗内的）。 */
 export function pendingReports(wsRoot, { now = Date.now(), windowMs = REPORT_WINDOW_MS } = {}) {
   return readReports(wsRoot)
-    .filter((x) => !x.ackedAt)
+    .filter((x) => !reportAcked(x) && !obsoleteReminder(x))
     .filter((x) => now - (Number(x.updatedAt) || 0) <= windowMs)
     .slice(-MAX_PENDING);
 }
@@ -200,15 +203,21 @@ export function collectJobs({ wsRoot, detached = [], runs = [], tasks = [], now 
 
   for (const t of tasks || []) {
     if (!t?.id) continue;
-    const h = Array.isArray(t.history) && t.history.length ? t.history[t.history.length - 1] : null;
+    // 当前引擎在头部插入，旧数据可能反序；停止请求本身不是结案记录。
+    const h = (Array.isArray(t.history) ? t.history : []).reduce((last, row) => {
+      const at = Number(row?.startedAt);
+      return at > (last?.startedAt || 0) && at <= now && row.status !== "stop_requested" ? row : last;
+    }, null);
     if (!h) continue;   // 从没跑过的不算作业
     const lastAt = Number(h.startedAt) || null;
     const dur = Number(h.durationMs) || 0;
     const ok = String(h.status || "").toLowerCase();
-    const failed = /fail|error/.test(ok);
-    const state = lastAt && !dur && now - lastAt > STALL_MS ? "stalled" : failed ? "failed" : "done";
+    const failed = /fail|error|interrupted|missed|stopped/.test(ok);
+    const state = failed ? "failed" : ["ok","done","completed","success"].includes(ok) ? "done"
+      : now - lastAt > STALL_MS ? "stalled" : "running";
     jobs.push({
-      id: `task:${t.id}`, kind: "task", label: String(t.label || t.prompt || t.id).slice(0, 60), state,
+      id: `task:${t.id}`, reportId: `task:${t.id}:${h.queueId || lastAt}`,
+      kind: "task", label: String(t.label || t.id).slice(0, 60), state,
       step: ok ? `定时任务 ${ok}` : "最近一次运行",
       startedAt: lastAt, updatedAt: lastAt ? lastAt + dur : lastAt, elapsedMs: dur,
       error: failed ? String(h.error || ok).slice(0, 120) : "",
@@ -227,14 +236,16 @@ export function summarizeJobs(jobs = []) {
 
 /** 把"需要汇报"的作业写进台账（done/failed 且未报过，且只记时间窗内的）。 */
 export function syncReports(wsRoot, jobs = [], { now = Date.now(), windowMs = REPORT_WINDOW_MS } = {}) {
-  const known = new Set(readReports(wsRoot).map((x) => x.id));
+  const known = new Map(readReports(wsRoot).map((x) => [x.id,x]));
   const added = [];
   for (const j of jobs) {
-    if (known.has(j.id)) continue;
+    const id = j.reportId || j.id;
+    // 升级前的台账只存任务 ID，已记过的同一轮不要再次提醒。
+    if (known.has(id) || (j.reportId && known.get(j.id)?.at >= j.startedAt)) continue;
     if (j.state !== "done" && j.state !== "failed") continue;
     // 老账不记：昨天以前跑完的作业没有"现在汇报"的价值
     if (j.updatedAt && now - j.updatedAt > windowMs) continue;
-    if (enqueueReport(wsRoot, { id: j.id, kind: j.kind, label: j.label, state: j.state, step: j.step || j.error, priority: notifyPriority(j, { now }), at: j.updatedAt || now })) added.push(j.id);
+    if (enqueueReport(wsRoot, { id, kind: j.kind, label: j.label, state: j.state, step: j.step || j.error, priority: notifyPriority(j, { now }), at: j.updatedAt || now })) added.push(id);
   }
   return added;
 }

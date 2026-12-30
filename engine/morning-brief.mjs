@@ -8,6 +8,8 @@ import path from 'node:path';
 import { loadPromises, openPromises } from './promises.mjs';
 import { sealedSummary } from './sealed-window.mjs';
 
+import { workBrief } from './work-brief.mjs';
+import { cleanWorkText } from './work-ledger.mjs';
 export const BRIEF_DIR = '记忆/运行时';
 export const SLOW_LOG = '记忆/运行时/慢请求.jsonl';
 export const PROBE_LOG = '文档/harness-试验.md';
@@ -31,13 +33,13 @@ export function lastNightTasks(agentDir, { now = new Date(), sinceHour = 18 } = 
       // startedAt 是 epoch 毫秒（不是 ISO 字符串）；Date.parse(数字) 得 NaN，会导致整段被静默跳过
       const raw = h?.startedAt;
       const at = typeof raw === 'number' ? raw : Date.parse(String(raw || ''));
-      if (!Number.isFinite(at) || at < from.getTime()) continue;
+      if (!Number.isFinite(at) || at < from.getTime() || at > +now) continue;
       out.push({
-        label: String(t.label || t.id || '定时任务'),
+        label: cleanWorkText(t.label) || '定时任务',
         at: new Date(at).toISOString(),
         status: String(h.status || ''),
         durationMs: Number(h.durationMs) || 0,
-        snippet: String(h.result || '').replace(/\s+/g, ' ').slice(0, 80),
+        snippet: /没人看|没人点开|未读|已读/.test(h.result) ? '' : cleanWorkText(h.result).slice(0,80),
       });
     }
   }
@@ -110,12 +112,15 @@ export function buildMorningBrief(wsRoot, { agentDir, now = new Date() } = {}) {
   const slow = slowSummary(wsRoot, { now: now.getTime(), since: bootAt });
   const probe = lastProbe(wsRoot);
 
-  const lines = [];
+  const tasks = readJson(path.join(agentDir,'time-tasks.json'))?.tasks;
+  const work = workBrief(wsRoot,{tasks,now,morning:true});
+  const lines = work.highlights.length ? ['昨日进展 · '+work.day+'：'+work.highlights.join('；')] : [];
+  lines.push(...work.required.filter(s=>!work.highlights.includes(s)));
   if (night.length) {
     const ok = night.length - failed.length;
     lines.push(`昨夜跑了 ${night.length} 次定时任务，成功 ${ok} 次${failed.length ? `、失败 ${failed.length} 次` : ''}。`);
   } else {
-    lines.push('昨夜没有定时任务运行。');
+    lines.push(Array.isArray(tasks)?'昨夜没有定时任务运行记录。':'例行任务记录无法核实。');
   }
   if (failed.length) {
     lines.push(`失败的是「${failed[0].label}」：${failed[0].snippet || '没有留下结果'}。`);
@@ -174,8 +179,9 @@ export function buildMorningBrief(wsRoot, { agentDir, now = new Date() } = {}) {
     promises,
     slow,
     probe,
-    lines,
-    headline: failed.length ? `${failed.length} 个夜间任务失败` : promises.overdue.length ? `${promises.overdue.length} 件承诺逾期` : '一切正常',
+    lines, work:work.text,
+    headline: failed.length ? `${failed.length} 个夜间任务失败` : promises.overdue.length ? `${promises.overdue.length} 件承诺逾期` :
+      work.pending ? '有工作待跟进' : work.incomplete ? '部分资料待核实' : '一切正常',
   };
 }
 

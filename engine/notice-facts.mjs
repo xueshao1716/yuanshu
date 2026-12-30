@@ -66,19 +66,19 @@ function reflection({ events, winner, report, learned }) {
   return parts.length ? parts.join("，") + "。" : "这次没有足够的复盘依据。";
 }
 
-function night({ events, learned }) {
-  const parts = [];
+function night({ events, learned, work }) {
+  const parts = work?.length ? ['今日进展：'+work.join('；')] : [];
   if (count(events) !== null) parts.push("今天有 " + events + " 个会话更新");
   if (count(learned)) parts.push("经验库记录 " + learned + " 条");
   return parts.length ? parts.join("，") + "。" : "今晚还没有可核实的统计。";
 }
 
-function morning({ pending, first, askTitles }) {
+function morning({ pending, first, askTitles, work }) {
   const titles = names(askTitles);
   const todo = count(pending) === null ? (titles.length ? "" : "未能读取待办清单。")
     : "今天有 " + pending + " 件待办" + (pending && first ? "，第一件是「" + clip(first, 30) + "」" : "") + "。";
   const asks = titles.length ? titles.length + " 件待确认：" + titles[0] + "（" + askPath + "）。" : "";
-  return "早，" + todo + asks;
+  return "早，" + (work?.length ? '昨日进展：'+work.join('；')+'。' : '') + todo + asks;
 }
 
 export const factNotices = Object.freeze({
