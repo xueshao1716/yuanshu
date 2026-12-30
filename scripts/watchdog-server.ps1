@@ -1,10 +1,10 @@
-﻿# scripts/watchdog-server.ps1 - keep YuanShu (D:\pi-web) alive (2026-12-17)
+﻿# scripts/watchdog-server.ps1 - watchdog this Yuanshu installation
 # Run every minute by scheduled task yuanshu-server-watchdog.
 # If port 8787 is not listening and we have not tried starting within the last 5 minutes,
 # call launch-server.ps1. launch-server.ps1 itself exits if the port is busy.
 # ASCII-only on purpose: Windows PowerShell 5.1 reads BOM-less files as ANSI.
 $ErrorActionPreference = 'SilentlyContinue'
-$repo = 'D:\pi-web'
+$repo = Split-Path -Parent $PSScriptRoot
 $port = 8787
 $logDir = 'D:\pi-workspace\记忆\运行时'
 $stateFile = Join-Path $logDir '服务自动重启.json'

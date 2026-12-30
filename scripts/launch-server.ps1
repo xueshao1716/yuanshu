@@ -1,4 +1,4 @@
-﻿# scripts/launch-server.ps1 - start yuanshu as the current user from D:\pi-web (2026-12-13)
+﻿# scripts/launch-server.ps1 - launch this Yuanshu installation
 # Why: after switching to "run straight from the repo", stdout had no receiver and the
 # daily service log stopped (the Windows service host used to redirect it).
 #
@@ -9,7 +9,7 @@
 # NOTE: keep this file UTF-8 **with BOM** - Windows PowerShell 5.1 reads BOM-less UTF-8 as ANSI.
 
 $ErrorActionPreference = 'Continue'
-$repo = 'D:\pi-web'
+$repo = Split-Path -Parent $PSScriptRoot
 $logDir = 'D:\pi-workspace\记忆\运行时'
 $day = Get-Date -Format 'yyyy-MM-dd'
 $outFile = Join-Path $logDir ("服务日志-{0}.log" -f $day)

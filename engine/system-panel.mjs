@@ -127,9 +127,8 @@ export function relateCommits(repoDir, remoteSha, git = gitDefault) {
 export async function checkUpdate(repoDir, fsMod = fs, { fetchImpl = fetch, git = gitDefault } = {}) {
   let localShaFull = "";
   { const r = git(["rev-parse", "HEAD"], repoDir); if (r.ok) localShaFull = r.out; }
-  // 安装版第一次更新前没有 .git：用构建时写下的提交号
+  // 运行目录可能保留旧 .git；同版本、完整的部署标记比残留 HEAD 更可靠。
   const build = readBuildInfo(repoDir);
-  if (!localShaFull && /^[0-9a-f]{40}$/.test(String(build?.commit || ""))) localShaFull = build.commit;
   // 2026-10-25：标记与运行版本对不上 → 说明"手动部署过但没盖章"（script stamp-build.mjs）。
   // 这时 build.commit 是过期的，拿它判定只会天天弹「发现新版本」，点下去还是原地重启。
   // 所以这种情况如实报"未知"，并说清怎么修，而不是给一个错结论。
@@ -137,6 +136,10 @@ export async function checkUpdate(repoDir, fsMod = fs, { fetchImpl = fetch, git 
     try { return JSON.parse(fsMod.readFileSync(`${repoDir}/version.json`, "utf8")).version || ""; } catch { return ""; }
   })();
   const stampStale = !!(build?.version && runningVersion && build.version !== runningVersion);
+  const validCommit = typeof build?.commit === "string" && /^[0-9a-f]{40}$/.test(build.commit);
+  if (validCommit && !stampStale && (!localShaFull || (runningVersion && build.version === runningVersion))) {
+    localShaFull = build.commit;
+  }
   const localSha = localShaFull.slice(0, 7);
   const sources = [
     { name: "github", url: "https://api.github.com/repos/xueshao1716/yuanshu/commits/main",
@@ -166,7 +169,7 @@ export async function checkUpdate(repoDir, fsMod = fs, { fetchImpl = fetch, git 
       // 界面弹出"发现新版本"，点下去其实是**降级**。现在远端提交时间不比本机构建新就当已最新。
       let rel;
       if (same) rel = { relation: "same" };
-      else if (build && localShaFull) {
+      else if (validCommit && build.commit === localShaFull) {
         const remoteAt = Date.parse(String(remote.date || ""));
         const localAt = Date.parse(String(build.builtAt || ""));
         const remoteOlder = Number.isFinite(remoteAt) && Number.isFinite(localAt) && remoteAt <= localAt;
@@ -183,7 +186,7 @@ export async function checkUpdate(repoDir, fsMod = fs, { fetchImpl = fetch, git 
         };
       }
       // 领先 = 没有可拉取的东西，对「更新」而言就是最新；分叉/落后/未知仍提示
-      const upToDate = same || rel.relation === "ahead";
+      const upToDate = rel.relation === "same" || rel.relation === "ahead";
       return { ok: true, source: s.name, localSha, remote, upToDate, checkable: !!localShaFull, ...rel };
     } catch (e) { lastErr = e; }
   }

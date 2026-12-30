@@ -3,5 +3,7 @@
 ' 这个 VBS 只解决一件事——计划任务用 wscript 运行时不弹黑框。
 
 Set sh = CreateObject("WScript.Shell")
-ps = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""D:\pi-web\scripts\launch-server.ps1"""
+Set fso = CreateObject("Scripting.FileSystemObject")
+scriptPath = fso.BuildPath(fso.GetParentFolderName(WScript.ScriptFullName), "launch-server.ps1")
+ps = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & scriptPath & """"
 sh.Run ps, 0, False
