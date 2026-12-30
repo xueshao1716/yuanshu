@@ -1,5 +1,4 @@
 import { localDay } from './audit-digest.mjs';
-import { cleanWorkText } from './work-ledger.mjs';
 import { readWorkDay, shiftDay, todaySchedule, workLines } from './work-day.mjs';
 
 // 历史成果按当日截点回放，未结则以晨报生成时的状态为准。
@@ -33,20 +32,14 @@ export function workBrief(root,{now=Date.now(),tasks,morning=false,audit=''}={})
     pending:items.some(x=>x.status!=='done'),incomplete:view.warnings.length>0};
 }
 
-// 不能把来源不明的文字作为回执；缺少关键交付或把候选说成正式发布时，用同一份事实兜底。
+// 只接受可逐行回溯到事实的排版。用允许的格式做校验，避免穷举“已读”的同义说法。
 export function guardBrief(raw,work) {
   const text = String(raw||'').trim();
-  if (work.items.some(x=>!x.verified || x.result.includes('候选'))) return work.text;
-  if (!cleanWorkText(text.replace(/\s+/g,' ')) || /看过|看了|点开|已阅|读过|已查收|正式上线/.test(text)) return work.text;
-  const contradicts = /没(?:人|有[人谁])(?:看|读|点开)|未读|已读|尚未(?:查看|打开)|还没(?:看|点开)|工作记忆.{0,30}(?:停在|过期|没更新|陈旧|旧的)|(?:只有|仅有|仅是)例行任务|没有(?:任何)?(?:交付|产出|成果)|(?:[A-Z]:[\\/]|https?:\/\/|[\w.-]+@[\w.-]+\.)/i;
-  if (!text || contradicts.test(text)) return work.text;
-  if (!work.items.length && /上线|发布|部署|验收通过|已完成交付|全部完成|一切正常/.test(text)) return work.text;
-  for (const item of work.items) {
-    const version = item.project.match(/\d+\.\d+\.\d+/)?.[0];
-    if (version && !text.includes(version)) return work.text;
-    if (!text.includes(item.stage) || (!version && !text.includes(item.project))) return work.text;
-    if (item.status!=='done' && !/受阻|未完成|待办|遗留|待处理|阻塞/.test(text)) return work.text;
-    if (item.status==='done' && /部署失败|打包失败|未部署|没有部署|未打包/.test(text)) return work.text;
-  }
-  return [text,...work.required.filter(line=>!text.includes(line))].join('\n');
+  if (!text || text.length > work.text.length * 2 + 128) return work.text;
+  const lines = text.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  const facts = work.text.split('\n');
+  if (lines.length !== facts.length) return work.text;
+  const matches = lines.every((line,i) => line === facts[i] ||
+    line.replace(/^(?:#{1,4}|[-*•]|\d{1,3}[.)、]) +/u,'') === facts[i]);
+  return matches ? text : work.text;
 }

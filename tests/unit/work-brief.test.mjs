@@ -65,6 +65,23 @@ test('晨报保留昨日事实，今日已结案不再催办；任务标题去�
   assert.doesNotMatch(view.text,/再次检查|检查网络|发送密码/);
   assert.match(view.text,/候选安装包/);
 });
+test('空事项和已核验事项均不能夹带阅读断言，只接受有来源的正文排版',async t=>{
+  const root=sample(t);
+  const { workBrief,guardBrief }=await import('../../engine/work-brief.mjs');
+  const opts={now:at(30,12),tasks};
+  const empty=workBrief(root,opts);
+  assert.equal(empty.items.length,0);
+  assert.equal(guardBrief('7:40 叫起床已发出，伙伴已查看消息。',empty),empty.text);
+  recordWork(root,{project:'元枢 3.18.2',id:'deploy',eventId:'accepted',at:at(30,10),
+    stage:'部署',result:'已部署',verified:true,evidence:'本地核验通过'});
+  const view=workBrief(root,opts);
+  assert.equal(view.items[0].verified,true);
+  for (const raw of ['元枢 3.18.2 已部署，伙伴已查看消息',view.text+'\n对方已确认收悉。',view.text+'（文件已送达）']) {
+    assert.equal(guardBrief(raw,view),view.text);
+  }
+  const formatted=view.text.split('\n').map((s,i)=>(i?'- ':'## ')+s).join('\n\n');
+  assert.equal(guardBrief(formatted,view),formatted);
+});
 test('四条汇报路径与独立健康采样都接入，不添加发送入口',()=>{
   const src=fs.readFileSync(new URL('../../server.mjs',import.meta.url),'utf8');
   assert.match(src,/workBrief\(CONFIG\.cwd/);
