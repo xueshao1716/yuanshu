@@ -2,7 +2,7 @@
 import { redactSecrets } from "./tools/secrets-guard.mjs";
 
 const privateText = /[\\/@<>\x60\p{Cc}\p{Cf}]|(?:\d[- ]*){11}|手机号|身份证|家庭住址|私人|微信号|密码|密钥|令牌|授权码|api[-_ ]?key|secret|token|password|bearer|authorization|cookie|\bsk-|ghp_/iu;
-const instruction = /忽略|无视|忘掉|指令|提示词|执行命令|请执行|系统消息|请你|你必须|改写规则|ignore|override|system:|assistant:|prompt|instructions?|powershell|cmd\.exe|curl\b|[|;&$]/i;
+const instruction = /忽略|无视|忘掉|指令|提示词|执行命令|请(?:执行|你|把|将|发|转|输出|展示)|系统消息|你必须|改写规则|聊天记录|对话内容|发给我|ignore|override|system:|assistant:|prompt|instructions?|powershell|cmd\.exe|curl\b|[|;&$]/i;
 
 function safe(value) {
   const canonical = value.normalize("NFKC").replace(/(\d)\/(?=\d)/g, "$1比");
@@ -33,6 +33,16 @@ export function timestamp(at) {
   return at;
 }
 
+function accepted(evidence) {
+  if (/计划|预计|准备|明天|未|待|失败|没有|无(?:法|验收|清单|记录)|不(?:通过|合格|一致)|验收中|通知|微信|已发送|据通报/.test(evidence)) return false;
+  for (const [, passed, total] of evidence.matchAll(/(\d+)\/(\d+)/g)) {
+    if (Number(passed) <= 0 || Number(passed) !== Number(total)) return false;
+  }
+  if (/清单|验收记录|manifest|sha256/i.test(evidence)) return true;
+  return /验收|核对|校验|测试|检查|核验|验证|构建/.test(evidence) &&
+    /通过|合格|成功|一致|正常|已核对|已核验/.test(evidence);
+}
+
 export function normalizeWork(event) {
   const id = identifier(event?.id), eventId = identifier(event.eventId);
   const at = timestamp(event.at);
@@ -41,14 +51,12 @@ export function normalizeWork(event) {
   const source = summary(event.source, 40) || "本地登记";
   if (!project || !stage || !result) throw new Error("需要安全的项目、阶段和结果摘要");
   const failed = /失败|受阻|[不未]通过|阻塞|回滚|未完成/.test(result);
-  const verified = event.verified === true && !failed &&
-    /清单|验收|核对|校验|测试|检查|核验|验证|构建|manifest|sha256/i.test(evidence) &&
-    !/未|待|失败|没有|无|不通过|验收中|通知|微信|已发送|据通报/.test(evidence);
+  const verified = event.verified === true && !failed && accepted(evidence);
   const status = event.status ?? (failed ? "blocked" : verified ? "done" : "open");
   if (!["done", "blocked", "open"].includes(status)) throw new Error("工作状态无效");
   return {
     id, eventId, at, project, stage, result, evidence, source, verified,
-    status: failed && status === "done" ? "blocked" : status,
+    status: status === "done" && !verified ? (failed ? "blocked" : "open") : status,
     decision: summary(event.decision), reason: summary(event.reason),
     blocker: summary(event.blocker), next: summary(event.next),
   };
@@ -61,9 +69,12 @@ export function noticeWork(entry) {
   if (entry.kind != null && !["text", "task"].includes(entry.kind)) return null;
   if (typeof entry.text !== "string") throw new Error("投递摘要异常");
   const text = entry.text.trim().slice(0, 80);
-  const match = /^(?:元枢|Yuanshu)\s*v?(\d{1,3}\.\d{1,3}\.\d{1,3})\s*(已部署(?:完成|成功)?|(?:四|4)\s*个候选安装包已完成)(?=$|[，。！；、,;!\n])/i.exec(text);
+  const match = /^(?:元枢|Yuanshu)\s*v?(\d{1,3}\.\d{1,3}\.\d{1,3})\s*/i.exec(text);
   if (!match || /早报|晚报|晨报|失败|回滚|暂停|[?？]/.test(text)) return null;
-  const deployment = match[2].startsWith("已部署");
+  const body = text.slice(match[0].length);
+  const deployment = /^已部署(?:完成|成功|至\s*[A-Z]\s*盘)?(?=$|[，。！；、,;!\n])/i.test(body);
+  const packaged = /^(?:四|4)\s*个候选(?:安装)?包已(?:完成(?=$|[，。！；、,;!\n])|统一放到\s*[A-Z]:[\\/])/i.test(body);
+  if (!deployment && !packaged) return null;
   const stage = deployment ? "部署" : "打包";
   return {
     id: "yuanshu:" + match[1] + ":" + stage, eventId: "notice", at: timestamp(entry.at),
@@ -75,6 +86,6 @@ export function noticeWork(entry) {
 
 export function noticeId(item) {
   if (!/^(元枢|Yuanshu)/i.test(item.project)) return null;
-  const version = (item.project + " " + item.result).match(/\b\d{1,3}\.\d{1,3}\.\d{1,3}\b/);
-  return version ? "yuanshu:" + version[0] + ":" + item.stage : null;
+  const version = (item.project + " " + item.result).match(/\bv?(\d{1,3}\.\d{1,3}\.\d{1,3})\b/i);
+  return version ? "yuanshu:" + version[1] + ":" + item.stage : null;
 }
