@@ -17,7 +17,7 @@ const tmpApp = (t, info = { commit: 'a'.repeat(40) }) => {
 };
 const recorder = (fail = {}) => {
   const calls = [];
-  const git = async (args) => { calls.push(['git', ...args]); const k = Object.keys(fail).find((x) => args.join(' ').includes(x) && fail[x]-- > 0); return k ? { ok: false, err: 'boom ' + k } : { ok: true, out: '' }; };
+  const git = async (args) => { calls.push(['git', ...args]); const k = Object.keys(fail).find((x) => args.join(' ').includes(x) && fail[x]-- > 0); return k ? { ok: false, err: 'boom ' + k } : { ok: true, out: args[0] === 'rev-parse' ? 'b'.repeat(40) : '' }; };
   const npm = async (args, cwd) => { calls.push(['npm', ...args, cwd]); return { ok: true, out: '' }; };
   return { calls, git, npm };
 };
@@ -31,7 +31,7 @@ test('打包规则和稀疏检出同源：前端只留 dist，开发目录与根
   assert.ok(p.includes('!/tests/') && p.includes('!/public-backup-*/'));
 });
 
-test('第一次更新：就地 init 成稀疏浅仓库，Gitee 优先，reset 后只装生产依赖', async (t) => {
+test('第一次更新：就地 init 成稀疏浅仓库，Gitee 优先，快进后只装生产依赖', async (t) => {
   const root = tmpApp(t), r = recorder();
   const out = await updateInstalledApp({ root, git: r.git, npm: r.npm });
   assert.equal(out.ok, true);
@@ -41,8 +41,9 @@ test('第一次更新：就地 init 成稀疏浅仓库，Gitee 优先，reset �
   const flat = r.calls.map((c) => c.join(' '));
   assert.ok(flat.some((c) => c.includes('core.sparseCheckout true')));
   assert.ok(flat.some((c) => c.includes('core.longpaths true')));
-  assert.ok(flat.some((c) => c.includes('fetch --depth=1 --filter=blob:none origin main')));
-  assert.ok(flat.some((c) => c.includes('reset -q --hard FETCH_HEAD')));
+  assert.ok(flat.some((c) => c.includes('fetch --depth=256 --filter=blob:none origin main')));
+  assert.ok(flat.some((c) => c.includes('merge --ff-only --no-overwrite-ignore FETCH_HEAD')));
+  assert.ok(!flat.some(c => c.includes('--hard')));
   const npm = r.calls.filter((c) => c[0] === 'npm');
   assert.equal(npm.length, 1, '没有 mcp-server 锁文件就只装根目录');
   assert.ok(npm[0].includes('--omit=dev'), '安装版不装开发依赖（没有前端源码，用不上 vite）');

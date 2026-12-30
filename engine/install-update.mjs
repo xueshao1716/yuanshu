@@ -1,10 +1,10 @@
 // 安装版（离线包）的在线更新：和源码版同样从 Gitee / GitHub 拉，只是第一次要把 app/ 变成 git 仓库。
 //
 // 安装包里的 app/ 只有 git 已跟踪文件的一个子集（不含测试、安卓、前端源码等），没有 .git。
-// 第一次更新时就地 git init，配成「稀疏 + 浅 + 按需取 blob」：只检出运行要用的文件，.git 约 26MB。
-// node_modules、.token、运行数据都是未跟踪文件，reset --hard 不会动它们。
+// 第一次更新用安装时的提交建立稀疏索引，不覆盖已有文件。后续只允许无冲突快进。
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWriteJson } from './atomic-io.mjs';
 
 export const BUILD_INFO = '.yuanshu-build.json';
 const NPM_MIRROR = process.env.YUANSHU_NPM_REGISTRY || 'https://registry.npmmirror.com';
@@ -62,24 +62,44 @@ export function writeBuildInfo(root, commit, at = new Date()) {
   try {
     const versionFile = path.join(root, "version.json");
     const version = fs.existsSync(versionFile) ? JSON.parse(fs.readFileSync(versionFile, "utf8")).version : undefined;
-    fs.writeFileSync(path.join(root, BUILD_INFO), JSON.stringify({ commit: sha, version, builtAt: at.toISOString() }, null, 2), "utf8");
+    atomicWriteJson(path.join(root, BUILD_INFO), { commit: sha, version, builtAt: at.toISOString() });
     return { ok: true, commit: sha };
   } catch (e) { return { ok: false, reason: String(e?.message || e).slice(0, 80) }; }
 }
 
 export const isInstalledApp = (root) => !!readBuildInfo(root);
 
+// 稀疏检出下，即使 merge --ff-only --no-overwrite-ignore 也可能覆盖未跟踪文件。
+// 逐层检查以拦截文件与目录互换或本地符号链接；不追踪链接访问目录外的数据。
+function conflictsWithAddition(root, relative) {
+  let current = root;
+  const parts = relative.split('/');
+  for (const [i, part] of parts.entries()) {
+    if (!part || part === '..' || part === '.' || path.isAbsolute(part)) return true;
+    current = path.join(current, part);
+    const stat = fs.lstatSync(current, { throwIfNoEntry: false });
+    if (!stat) return false;
+    if (!stat.isDirectory() || i === parts.length - 1) return true;
+  }
+  return false;
+}
+
 /**
- * 安装版更新：确保仓库 → 依次试更新源 → reset 到远端 main → 只装生产依赖。
+ * 安装版更新：确保仓库 → 依次试更新源 → 快进到远端 main → 只装生产依赖 → 盖章。
  * git/npm 由调用方注入（和 online-update.mjs 共用执行器与超时）。
  * 返回 { ok, source? , error?, stage? }，不负责响应和重启。
  */
 export async function updateInstalledApp({ root, git, npm, sources = UPDATE_SOURCES }) {
+  const bootstrap = path.join(root, '.git', 'yuanshu-first-update');
+  const blocked = error => ({ ok: false, stage: 'preflight', error });
+  const base = readBuildInfo(root)?.commit;
+  if (!/^[0-9a-f]{40}$/.test(base)) return blocked('安装标记无效，已停止更新');
   if (!fs.existsSync(path.join(root, '.git'))) {
     for (const args of [
       ['init', '-q'],
       ['config', 'core.sparseCheckout', 'true'],
-      ['config', 'core.autocrlf', 'false'],
+      // 安装包可来自 CRLF 工作树，比较原版时统一文本行尾，不转换二进制。
+      ['config', 'core.autocrlf', 'input'],
       // 安装目录本身就长（AppData\Local\Programs\元枢\app\…），以后仓库加深路径也不至于检出失败
       ['config', 'core.longpaths', 'true'],
       ['config', 'remote.origin.url', sources[0]],
@@ -91,16 +111,19 @@ export async function updateInstalledApp({ root, git, npm, sources = UPDATE_SOUR
     }
     fs.mkdirSync(path.join(root, '.git', 'info'), { recursive: true });
     fs.writeFileSync(path.join(root, '.git', 'info', 'sparse-checkout'), sparsePatterns());
+    fs.writeFileSync(bootstrap, base);
   }
   const errors = [];
   let source = '';
   // 实测遇到过 Gitee 连上了却一直不出数据、挂满 60 秒被杀，紧接着重试 2 秒就好：
   // 20 秒低于 1KB/s 就主动放弃，两个源各轮两次，而不是死等一次就判失败
-  const fetchArgs = ['-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=20', 'fetch', '--depth=1', '--filter=blob:none', 'origin', 'main'];
+  // 只拉最新一条历史无法验证快进。超过窗口或远端改写历史时拒绝覆盖。
+  const fetchArgs = ['-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=20', 'fetch', '--depth=256', '--filter=blob:none', 'origin', 'main'];
   for (let round = 0; round < 2 && !source; round++) {
     for (const url of sources) {
       // 从哪个源拿到的就把 origin 指向哪个：之后按需补 blob 也走同一个源
-      await git(['config', 'remote.origin.url', url]);
+      const configured = await git(['config', 'remote.origin.url', url]);
+      if (!configured.ok) return blocked('更新源配置失败: ' + configured.err);
       const r = await git(fetchArgs);
       if (r.ok) { source = url; break; }
       errors.push(`${new URL(url).hostname}: ${String(r.err || '').split('\n').filter(Boolean).pop() || '超时'}`);
@@ -110,19 +133,40 @@ export async function updateInstalledApp({ root, git, npm, sources = UPDATE_SOUR
     await git(['config', 'remote.origin.url', sources[0]]);
     return { ok: false, stage: 'fetch', error: '两个更新源都连不上，稍后再试 — ' + [...new Set(errors)].join('；') };
   }
-  const reset = await git(['reset', '-q', '--hard', 'FETCH_HEAD']);
-  if (!reset.ok) return { ok: false, stage: 'checkout', error: '检出新版本失败: ' + reset.err };
-  // 更新成功后把构建标记对齐到新 HEAD，否则设置页会一直显示安装时的旧提交并持续提示更新。
-  try {
-    const head = await git(['rev-parse', 'HEAD']);
-    const sha = String(head?.out || '').trim();
-    if (head?.ok && sha) writeBuildInfo(root, sha);
-  } catch {}
+  if (fs.existsSync(bootstrap)) {
+    // 初次 fetch 失败可重试。只允许在无索引、无引用的新仓库建立原版基线。
+    if (fs.existsSync(path.join(root, '.git', 'index')) || fs.readFileSync(bootstrap, 'utf8') !== base)
+      return blocked('初始化现场有变化，请先核对安装目录');
+    const init = await git(['update-ref', 'HEAD', base, '0'.repeat(40)]);
+    if (!init.ok) return blocked('无法确认原安装版本，已保留文件: ' + init.err);
+    const index = await git(['reset', '--mixed', '-q', 'HEAD']);
+    if (!index.ok) return blocked('建立原版索引失败: ' + index.err);
+    fs.unlinkSync(bootstrap);
+  }
+  // 安装版的令牌、依赖和标记本身就是未跟踪文件；只阻止冲突，不阻止正常运行数据。
+  const status = await git(['status', '--porcelain', '--untracked-files=no']);
+  if (!status.ok || status.out.trim()) return blocked('无法确认安装目录干净，请先备份并核对本地改动');
+  const ancestor = await git(['merge-base', '--is-ancestor', 'HEAD', 'FETCH_HEAD']);
+  if (!ancestor.ok) return blocked('无法证明是快进更新，请先核对本地提交与远端历史');
+  const added = await git(['diff', '--name-status', '-z', '--no-renames', '--diff-filter=A', 'HEAD', 'FETCH_HEAD', '--']);
+  if (!added.ok) return blocked('无法核对新增文件，请稍后重试');
+  const entries = added.out.split('\0');
+  for (let i = 0; i < entries.length - 1; i += 2) {
+    const file = entries[i + 1];
+    if (entries[i] !== 'A' || !file || (keepRepoFile(file) && conflictsWithAddition(root, file)))
+      return blocked('新增路径与本地文件冲突，请先备份并核对安装目录: ' + file);
+  }
+  const merged = await git(['merge', '--ff-only', '--no-overwrite-ignore', 'FETCH_HEAD']);
+  if (!merged.ok) return { ok: false, stage: 'checkout', error: '检出新版本失败: ' + merged.err };
   for (const dir of [root, path.join(root, 'mcp-server')]) {
     if (!fs.existsSync(path.join(dir, 'package-lock.json'))) continue;
     // 锁文件里写的是 npmjs.org，npm 会按 --registry 换成镜像（replace-registry-host 默认行为）
     const r = await npm(['install', '--omit=dev', '--no-save', '--no-audit', '--no-fund', `--registry=${NPM_MIRROR}`], dir);
     if (!r.ok) return { ok: false, stage: 'dependencies', codeUpdated: true, error: `依赖安装失败，源码已更新但未重启，请重试: ${r.err}` };
   }
+  const head = await git(['rev-parse', 'HEAD']);
+  const stamp = head.ok && writeBuildInfo(root, head.out);
+  if (!stamp?.ok) return { ok: false, stage: 'stamp', codeUpdated: true,
+    error: '记录安装版本失败，未重启，请重试: ' + (stamp?.reason || head.err) };
   return { ok: true, source };
 }

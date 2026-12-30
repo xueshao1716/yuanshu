@@ -37,15 +37,15 @@ test('更新成功后把标记对齐到新 HEAD', async () => {
   const r = await updateInstalledApp({ root, git, npm: async () => ({ ok: true }) })
   assert.equal(r.ok, true)
   assert.equal(readBuildInfo(root).commit, SHA, '标记必须是更新后的 HEAD')
-  assert.ok(calls.some(c => c.startsWith('reset')), '必须走过 reset')
+  assert.ok(calls.some(c => c.startsWith('merge --ff-only')), '必须只允许快进')
 })
 
-test('reset 失败时不改标记（不能把没升成功的版本标成新的）', async () => {
+test('快进失败时不改标记（不能把没升成功的版本标成新的）', async () => {
   const root = tmpRoot()
   writeBuildInfo(root, '2'.repeat(40))
   const git = async (args) => {
     if (args[0] === 'fetch') return { ok: true, out: '', err: '' }
-    if (args[0] === 'reset') return { ok: false, out: '', err: 'boom' }
+    if (args[0] === 'merge') return { ok: false, out: '', err: 'boom' }
     return { ok: true, out: '', err: '' }
   }
   const r = await updateInstalledApp({ root, git, npm: async () => ({ ok: true }) })
