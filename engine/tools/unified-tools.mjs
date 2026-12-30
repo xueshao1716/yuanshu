@@ -127,19 +127,21 @@ export const TIME_TASK_SCHEMA = {
   type: "function",
   function: {
     name: "time_task",
-    description: "管理定时任务（时间引擎，真后台调度）：到点自动跑一轮对话，结果写入 文档/时间引擎日志.md，并可推送通知。你有这个能力，不要说“没有后台能力”。动作：list 查看、register 新建、pause/resume 暂停恢复、run 立刻跑一次、remove 删除。仅在伙伴明确要求“每天/每隔/到点”时注册；注册后把频率和内容说清楚，不要偷偷加。",
+    description: "管理定时任务（时间引擎，真后台调度）：叫醒、到点发固定原文必须用 reminderText，直接微信提醒，不跑对话。定时任务不会自动设置闹钟；如需响铃，明确提醒用户在手机上另行设置。普通任务用 prompt。动作：list 查看、register 新建、pause/resume 暂停恢复、run 立刻跑一次、remove 删除。仅在伙伴明确要求时注册，说清频率和内容。",
     parameters: {
       type: "object",
       properties: {
         action: { type: "string", enum: ["list", "register", "pause", "resume", "run", "remove"], description: "要做的动作" },
         id: { type: "string", description: "任务 id（pause/resume/run/remove 必填）" },
         type: { type: "string", enum: ["daily", "weekly", "once", "interval"], description: "频率类型：daily 每天、weekly 每周、once 一次性、interval 每隔 N 分钟" },
-        at: { type: "string", description: "daily/weekly 用 HH:mm；interval 用分钟数；once 用 YYYY-MM-DDTHH:mm" },
-        day: { type: "string", description: "weekly 时的星期几（1-7，1=周一）" },
+        at: { type: "string", description: "daily/weekly/once 用 HH:mm；once 另填 date" },
+        day: { type: "integer", description: "weekly 时的星期几（1-7，1=周一）" },
         date: { type: "string", description: "once 时的日期 YYYY-MM-DD" },
         prompt: { type: "string", description: "到点要执行的事（写给未来的自己，要能独立执行）" },
+        reminderText: { type: "string", description: "只给本人发微信的原文，1–2000 字。设置后不执行 prompt，不填写其他任务指令。" },
+        alarmAt: { type: "string", description: "兼容旧的一次性提醒（当天晚于 at 的 HH:mm），只检查手机状态，不授权或设置闹钟。" },
         label: { type: "string", description: "任务名（一句话，10 字内）" },
-        notify: { type: "boolean", description: "完成后是否主动通知（默认 true）" },
+        notify: { type: "boolean", description: "是否另发结果通知（纯原文提醒默认 false，其他默认 true）" },
       },
       required: ["action"],
     },
@@ -542,14 +544,14 @@ export function createUnifiedToolExecutor(deps = {}) {
             return { text: `▶️ 已立刻执行任务 ${args?.id}（结果写入 文档/时间引擎日志.md）` };
           }
           if (a === "register") {
-            const prompt = String(args?.prompt || "").trim();
+            const prompt = String(args?.prompt || args?.reminderText || "").trim();
             if (!prompt) return { text: "register 需要 prompt（到点要做什么）", isError: true };
             if (prompt.length > 4000) return { text: "prompt 太长（上限 4000 字）", isError: true };
             const existing = typeof timeEngine.list === "function" ? timeEngine.list() : [];
             if (existing.length >= 50) return { text: "定时任务已达上限 50 条，先清理再注册", isError: true };
-            const r = timeEngine.register({ notify: true, ...args, prompt }); // 智能体替用户登记的任务，做完默认主动通知
+            const r = timeEngine.register({ notify: !args.reminderText || !!args.alarmAt, ...args, prompt });
             if (r.error) return { text: `注册失败：${r.error}`, isError: true };
-            return { text: `✅ 定时任务已注册（id=${r.id}）：${args.type} ${args.at}${args.day ? " 周" + args.day : ""}${args.date ? " " + args.date : ""} → ${String(args.prompt || "").slice(0, 60)}` };
+            return { text: `✅ 定时任务已注册（id=${r.id}）：${args.type} ${args.at}${args.day ? " 周" + args.day : ""}${args.date ? " " + args.date : ""} → ${String(args.reminderText || prompt).slice(0, 60)}${args.alarmAt ? "；届时只检查手机状态，不会自动设置闹钟，请在手机上另行设置 " + args.alarmAt + " 的闹钟" : ""}` };
           }
           if (a === "list") {
             const ts = timeEngine.list();

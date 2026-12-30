@@ -49,7 +49,7 @@ export function resolveOriginal(r,ctx) {
     if(task?.id===r.taskId && rows?.length===1) {
       const h=rows[0]
       return {name:safeText(task.title || task.label,50) || '定时任务 '+r.taskId.slice(-6),
-        status:h.status, result:safeText(h.result,16000,true), truncated:String(h.result||'').length>=16000,
+        status:h.status, reminderStatus:safeText(h.reminderStatus || '',30), result:safeText(h.result,16000,true), truncated:String(h.result||'').length>=16000,
         durationMs:h.durationMs,runId:ref(h.runId)}
     }
   }
@@ -76,6 +76,7 @@ export function snapshot(e,ctx) {
     }
   } else if (original?.status) {
     row.status=({ok:'已完成',error:'失败',stopped:'已停止'})[original.status] || '已结束'
+    if(original.status==='ok' && original.reminderStatus) row.status=original.reminderStatus
     row.pending ||= original.status==='error'
     row.body=original.result || row.body || (row.pending?'暂无原因记录':'暂无结果记录')
     row.title=original.name+' · '+row.status+(row.pending?'：'+row.body.slice(0,40):'')

@@ -128,6 +128,28 @@ function reportBridge(t, sendText) {
   return b;
 }
 
+test("原文提醒：路径、链接、空白按原样发一条文字，不自动附文件或图片", async t => {
+  const dir = tmp(), calls = [];
+  const pdf = path.join(dir, "demo.pdf"), png = path.join(dir, "demo.png");
+  for (const name of [pdf, png]) fs.writeFileSync(name, "fixture");
+  fs.writeFileSync(path.join(dir, "account.json"), JSON.stringify({token:"T",userId:"owner@im.wechat",botId:"bot@im.bot"}));
+  const client = {
+    sendText: async (_, to, text) => { calls.push([to,text]); return {ret:0}; },
+    sendImage: async () => { calls.push("image"); return {ret:0}; },
+    sendFile: async () => { calls.push("file"); return {ret:0}; },
+  };
+  const b = createWechatBridge({dir, wsRoot:dir, client, chat:fakeWorld().chat, sleep:()=>tick()});
+  t.after(async()=>{ await b.stop(); await b._waitIdle(); fs.rmSync(dir,{recursive:true,force:true}); });
+  const text = "  查看报告\r\n" + pdf + "\n" + png + "\nhttps://example.org/提醒  ";
+  const send = () => b.notifyOwner(text, "", "", { verbatim:true });
+  await assert.rejects(send(), /通知发到微信/);
+  b.setNotify(true);
+  await send();
+  assert.deepEqual(calls, [["owner@im.wechat",text]]);
+  client.sendText = async () => ({ret:123});
+  await assert.rejects(send(), /微信发送失败/);
+});
+
 test('并发汇报各自确认，后一个分段失败不影响前一个', async t=>{
   const sent=[];
   let release;

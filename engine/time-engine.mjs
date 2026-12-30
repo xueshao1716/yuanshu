@@ -13,6 +13,7 @@ import { atomicWriteJson } from "./atomic-io.mjs";
 import { deriveRunTitle } from "./run-title.mjs";
 import { deliveryReceipt } from "./delivery-receipt.mjs";
 import { eveningRecovery } from "./evening-recovery.mjs";
+import { reminderError, reminderOf, runReminder } from "./time-reminder.mjs";
 
 const DEFAULT_TASKS_FILE = path.join(os.homedir(), ".pi", "agent", "time-tasks.json");
 const CHECK_MS = 20_000;
@@ -67,7 +68,14 @@ export function createTimeEngine(runner, opts = {}) {
   }
 
   // 注册：type=once(需 date+at) / daily(at) / weekly(day+at, 周一=1)
-  function register({ type = "daily", at = "09:00", day, date, prompt = "", label = "", notify = false, model = "", title = "" }) {
+  function register({ type = "daily", at = "09:00", day, date, prompt = "", label = "", notify = false, model = "", title = "", reminderText, alarmAt }) {
+    const error = reminderError({ type, at, reminderText, alarmAt });
+    if (error) return { error };
+    if (type === "weekly" && reminderText) {
+      if (typeof day === "string" && /^[1-7]$/.test(day)) day = Number(day);
+      if (!Number.isInteger(day)) return { error: "weekly 提醒需要整数 day（1-7，周一=1）" };
+    }
+    if (reminderText) prompt ||= reminderText;
     if (!prompt) return { error: "缺少任务描述 prompt" };
     if (!/^\d{2}:\d{2}$/.test(at)) return { error: "at 格式应为 HH:MM（如 09:00）" };
     // 2026-11-07：任务也带一个给人看的名字（派活传任务名，定时任务用 label 推导）；
@@ -75,11 +83,24 @@ export function createTimeEngine(runner, opts = {}) {
     const named = String(title || "").trim() || (label ? deriveRunTitle({ label }) : "");
     const t = { id: randomUUID().slice(0, 8), type, at, day: day ?? null, date: date ?? null, prompt, label, created: new Date().toISOString(), lastRun: null, runs: 0, state: "active", history: [], notify: notify === true };
     if (named) t.title = named;
+    if (reminderText) t.reminderText = reminderText;
+    if (alarmAt) t.alarmAt = alarmAt;
     // 2026-10-22：允许按任务钉模型（夜间反思走有额度的通道），空 = 跟随默认
     if (model) t.model = String(model).slice(0, 80);
     if (type === "once" && !/^\d{4}-\d{2}-\d{2}$/.test(date || "")) return { error: "once 任务需要 date（YYYY-MM-DD）" };
+    if (type === "once" && reminderText) {
+      // 只在登记时检查，重启后仍允许当天已登记的提醒补跑。
+      const stamp = date + "T" + at;
+      const slot = new Date(stamp);
+      if (typeof date !== "string" || localStamp(slot) !== stamp) return { error: "提醒日期或时间不存在" };
+      if (slot.getTime() < Date.parse(t.created)) return { error: "一次性提醒时间已过，请指定未来时间" };
+    }
     if (type === "weekly" && !(day >= 1 && day <= 7)) return { error: "weekly 任务需要 day（1-7，周一=1）" };
-    tasks.push(t); save();
+    tasks.push(t);
+    if (!save()) {
+      tasks.pop();
+      return { error: "任务保存失败，未注册" };
+    }
     return { id: t.id };
   }
   // 只改模型，不动调度
@@ -162,7 +183,8 @@ export function createTimeEngine(runner, opts = {}) {
     controllers.set(t.id, controller);
     stopRequested.delete(t.id);
     const decide = claim => eveningRecovery({ tasks, task:t, day:slotDay, localYmd, running, resultCap:RESULT_CAP, claim });
-    const recovery = trigger === "schedule" ? decide() : null;
+    const reminder = reminderOf(t);
+    const recovery = !reminder && trigger === "schedule" ? decide() : null;
     const notify = t.notify === true && !recovery;
     // 占位与兜底终态一次原子写入。即使发送后崩溃，也不会自动再投。
     const claim = recovery?.row && onTaskFinished ? {
@@ -170,12 +192,20 @@ export function createTimeEngine(runner, opts = {}) {
       delivery:{ status:"unconfirmed" },
     } : null;
     if (claim) recovery.row.redelivery = claim;
-    let status = "ok", result = "";
+    let status = "ok", result = "", reminderStatus = "";
     try {
-      const runOnce = () => (runner ? runner({ ...t, firedAt: new Date().toISOString(), queueId, trigger, internalRunId: round?.runId || "" }, controller.signal) : null);
+      const runOnce = () => {
+        const task = { ...t, firedAt: new Date().toISOString(), queueId, trigger, internalRunId: round?.runId || "" };
+        if (reminder) {
+          if (!opts.reminder) throw new Error("未接入微信提醒通道");
+          return runReminder(reminder, task, controller.signal, opts.reminder);
+        }
+        return runner?.(task, controller.signal);
+      };
       // round.enter 用 AsyncLocalStorage 把这一轮的 id/title 带进工具审计；
       // 没有内部轮次（未注入 rounds 或写盘失败）就跑原来的路径。
       const out = recovery ? recovery.result : round ? await round.enter(runOnce) : await runOnce();
+      if (reminder && !recovery) reminderStatus = out?.reminderStatus || "";
       result = typeof out === "string" ? out : (out?.text ?? out?.result ?? "");
     } catch (e) {
       status = "error";
@@ -192,6 +222,7 @@ export function createTimeEngine(runner, opts = {}) {
       t.runs = (t.runs || 0) + 1;
       recordRun(t, queueId, startedAt, status, result, round?.runId || "", trigger);
       const historyRow = t.history[0];
+      if (status === "ok" && reminderStatus) historyRow.reminderStatus = reminderStatus;
       const expectsNotice = !!onTaskFinished && (status === "error" || (status === "ok" && (notify || claim)));
       if (expectsNotice) historyRow.delivery = { status: "unconfirmed" };
       if (trigger === "schedule") {
@@ -214,8 +245,12 @@ export function createTimeEngine(runner, opts = {}) {
               && current.notice.body === recovery.notice.body
               && current.notice.allowedChannels.every(k => recovery.notice.allowedChannels.includes(k));
             const receipt = await onTaskFinished({
-              id: t.id, queueId, label: t.label || String(t.prompt || "").slice(0, 60), title: t.title || "",
+              id: t.id, queueId,
+              // 原文只经过专用纯文本通道；通用结果通知的标题会再次解析附件。
+              label: reminder ? "微信提醒" : t.label || String(t.prompt || "").slice(0, 60),
+              title: reminder ? "" : t.title || "",
               status, result:historyRow.result, notify:notify || !!retry, trigger,
+              ...(historyRow.reminderStatus ? { reminderStatus:historyRow.reminderStatus } : {}),
               ...(retry ? { redelivery:current.notice } : {}),
             });
             if (!expectsNotice || !receipt) return;
@@ -331,7 +366,10 @@ export function createTimeEngine(runner, opts = {}) {
   }
 
   async function check() {
-    for (const t of [...tasks]) {
+    // 同轮到期时先投递原文提醒，避免排在耗时的模型任务后；同类仍按登记顺序。
+    const first = [], others = [];
+    for (const t of tasks) (t.state === "active" && reminderOf(t) ? first : others).push(t);
+    for (const t of [...first, ...others]) {
       if (running.has(t.id) || find(t.id) !== t) continue;
       const now = new Date();
       if (t.type === "once" && t.state === "active" && /^\d{4}-\d{2}-\d{2}$/.test(t.date) && t.date < localYmd(now)) {
@@ -354,10 +392,17 @@ export function createTimeEngine(runner, opts = {}) {
     if (timer) return;
     load();
     console.log(`[time-engine] 任务中心已启动（${tasks.filter(t => t.state === "active").length} 个调度中 / 共 ${tasks.length} 个，每 ${CHECK_MS / 1000}s 检查）`);
-    timer = setInterval(check, CHECK_MS);
+    // 按墙钟的 :00 / :20 / :40 对齐，避免从进程启动秒数起永久偏移。
+    function arm() {
+      timer = setTimeout(() => {
+        arm();
+        void check();
+      }, CHECK_MS - Date.now() % CHECK_MS);
+    }
+    arm();
     check(); // 启动立即检查一次（补跑重启期间到点的任务）
   }
-  function stop() { if (timer) { clearInterval(timer); timer = null; } }
+  function stop() { if (timer) { clearTimeout(timer); timer = null; } }
 
   return { start, stop, stopRun, register, setModel, remove, list, check, pause, resume, archive, setState, runNow, find, _isDue: isDue, _file: taskFile };
 }

@@ -812,11 +812,17 @@ export function createWechatBridge({
       stats.notifyOk++;
       return { ok: true, detail: "已回复" };
     },
-    async notifyOwner(text, imagePath, filePath) {
+    async notifyOwner(text, imagePath, filePath, { verbatim = false } = {}) {
       const acc = loadAccount();
       if (!acc?.token || !acc.userId) throw Object.assign(new Error("微信没登录"), { status: 409 });
       if (!settings().notify) throw Object.assign(new Error("没打开「通知发到微信」"), { status: 409 });
-      const result = await reply(acc, acc.userId, text || "", contexts[acc.userId] || "", imagePath || "", filePath || "", true);
+      const contextToken = contexts[acc.userId] || "";
+      // 定时原文只排一条文本，不能让通用回复把正文里的本地路径变成附件。
+      if (verbatim && (typeof text !== "string" || !text.trim() || text.length > MAX_TEXT || imagePath || filePath))
+        throw Object.assign(new Error("原文通知只支持一条非空纯文本"), { status: 400 });
+      const result = verbatim
+        ? await enqueue(acc, [{ to: acc.userId, text, contextToken }], true)
+        : await reply(acc, acc.userId, text || "", contextToken, imagePath || "", filePath || "", true);
       const detail = result.failedText > 0 ? String(result.error || "未送达") : "";
       stats.lastNotifyAt = now();
       if (detail) {

@@ -9658,6 +9658,11 @@ ${rows.map((r) => `- [${r.status}${r.closed ? "/已结清" : ""}] ${r.text}\n  �
         }
         return String(out);
       }, {
+        reminder: {
+          send: text => sendOut({ wsRoot: WS_ROOT, text, channel: "wechat", fallback: [],
+            deps: { wechat: { notifyOwner: body => wechat.notifyOwner(body, "", "", { verbatim: true }) } } }),
+          devices: () => phoneHub.status().devices,
+        },
         // 2026-11-07：定时任务也是她自己的轮次——每跑一次建内部 run，审计行带 id+label 标题。
         rounds: internalRounds,
         onTaskDone: (info) => nudgeSkill(info),
@@ -9759,7 +9764,7 @@ ${rows.map((r) => `- [${r.status}${r.closed ? "/已结清" : ""}] ${r.text}\n  �
             return notifier.notify({ kind:"task", title:`元枢 · ${title} 已完成`, body, allowedChannels,
               key:`task:${t.id}:${t.queueId}`, toWechat:true });
           }
-          if (t.status === "ok" && t.notify) return notifier.notify({ kind: "task", title: `元枢 · ${taskName} 已完成`, body: t.result || "任务已完成", key: `task:${t.id}:${t.queueId}`, toWechat: true });
+          if (t.status === "ok" && t.notify) return notifier.notify({ kind: "task", title: `元枢 · ${taskName} ${t.reminderStatus || "已完成"}`, body: t.result || "任务已完成", key: `task:${t.id}:${t.queueId}`, toWechat: true });
         },
       }); // 技能自主沉淀钩子（09-03，Hermes 闭环）
       timeEngine.start();
