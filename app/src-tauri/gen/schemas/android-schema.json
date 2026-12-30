@@ -345,6 +345,24 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Enables the ack_dynamic command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-ack-dynamic",
+          "markdownDescription": "Enables the ack_dynamic command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the bubble_ready command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-bubble-ready",
+          "markdownDescription": "Enables the bubble_ready command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the configure_bubble command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-configure-bubble",
+          "markdownDescription": "Enables the configure_bubble command without any pre-configured scope."
+        },
+        {
           "description": "Enables the ensure_local_service command without any pre-configured scope.",
           "type": "string",
           "const": "allow-ensure-local-service",
@@ -357,10 +375,70 @@
           "markdownDescription": "Enables the enter_local_workspace command without any pre-configured scope."
         },
         {
+          "description": "Enables the notify_dynamic command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-notify-dynamic",
+          "markdownDescription": "Enables the notify_dynamic command without any pre-configured scope."
+        },
+        {
           "description": "Open the fixed system Downloads directory.",
           "type": "string",
           "const": "allow-open-download-folder",
           "markdownDescription": "Open the fixed system Downloads directory."
+        },
+        {
+          "description": "Enables the owner_confirmation_pair command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-owner-confirmation-pair",
+          "markdownDescription": "Enables the owner_confirmation_pair command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the owner_confirmation_sign command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-owner-confirmation-sign",
+          "markdownDescription": "Enables the owner_confirmation_sign command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the owner_confirmation_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-owner-confirmation-status",
+          "markdownDescription": "Enables the owner_confirmation_status command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the peek_dynamic command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-peek-dynamic",
+          "markdownDescription": "Enables the peek_dynamic command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the probe_local_workspace command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-probe-local-workspace",
+          "markdownDescription": "Enables the probe_local_workspace command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the restore_workspace command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-restore-workspace",
+          "markdownDescription": "Enables the restore_workspace command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the ack_dynamic command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-ack-dynamic",
+          "markdownDescription": "Denies the ack_dynamic command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the bubble_ready command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-bubble-ready",
+          "markdownDescription": "Denies the bubble_ready command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the configure_bubble command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-configure-bubble",
+          "markdownDescription": "Denies the configure_bubble command without any pre-configured scope."
         },
         {
           "description": "Denies the ensure_local_service command without any pre-configured scope.",
@@ -373,6 +451,48 @@
           "type": "string",
           "const": "deny-enter-local-workspace",
           "markdownDescription": "Denies the enter_local_workspace command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the notify_dynamic command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-notify-dynamic",
+          "markdownDescription": "Denies the notify_dynamic command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the owner_confirmation_pair command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-owner-confirmation-pair",
+          "markdownDescription": "Denies the owner_confirmation_pair command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the owner_confirmation_sign command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-owner-confirmation-sign",
+          "markdownDescription": "Denies the owner_confirmation_sign command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the owner_confirmation_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-owner-confirmation-status",
+          "markdownDescription": "Denies the owner_confirmation_status command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the peek_dynamic command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-peek-dynamic",
+          "markdownDescription": "Denies the peek_dynamic command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the probe_local_workspace command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-probe-local-workspace",
+          "markdownDescription": "Denies the probe_local_workspace command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the restore_workspace command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-restore-workspace",
+          "markdownDescription": "Denies the restore_workspace command without any pre-configured scope."
         },
         {
           "description": "Default core plugins set.\n#### This default permission set includes:\n\n- `core:path:default`\n- `core:event:default`\n- `core:window:default`\n- `core:webview:default`\n- `core:app:default`\n- `core:image:default`\n- `core:resources:default`\n- `core:menu:default`\n- `core:tray:default`",
