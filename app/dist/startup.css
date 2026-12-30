@@ -18,3 +18,23 @@ form { display: grid; gap: 12px; max-width: 540px; }
 label { font-weight: 600; }
 input { min-height: 44px; padding: 10px 12px; border: 1px solid #aab6c4; border-radius: 10px; background: white; color: var(--text); font: inherit; }
 .error { min-height: 24px; margin: 0; color: #a12626; }
+
+
+body.phone {
+  --accent: #155f70;
+  background: radial-gradient(ellipse at 50% 110%, #e3b78e, transparent 60%), linear-gradient(#10293e, #397887 74%, #244f5e);
+  padding: max(var(--pi-native-top, 24px), env(safe-area-inset-top)) 0 0;
+  grid-template: 1fr auto / minmax(0,1fr);
+}
+.phone #launch { color: white; font-size: 21px; letter-spacing: .2em; text-indent: .2em; text-align: center; padding: 32px 0 }
+.phone #launch img { display: block; width: 68px; margin: 0 auto 12px; filter: brightness(0) invert(1) }
+.phone main { border-radius: 26px 26px 0 0; background: #f8fafb; padding: 26px 22px calc(22px + max(var(--pi-native-bottom, 0px), env(safe-area-inset-bottom))) }
+.phone h1 { font-size: 23px; margin-bottom: 8px }
+.phone p { font-size: 14px; color: var(--muted); margin-bottom: 18px }
+.phone .hint { margin: 12px 0 0; font-size: 12px }
+.phone form { grid-template-columns: minmax(0,1fr) }
+.phone input { min-width: 0 }
+.phone button { width: 100% }
+.phone #change { margin-top: 6px; background: transparent; color: var(--accent) }
+.phone .error { color: #a12626; margin: 0 }
+.phone .error:empty { display: none }

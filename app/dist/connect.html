@@ -2,14 +2,15 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>连接元枢</title>
   <link rel="stylesheet" href="startup.css">
   <script type="module" src="connect.mjs"></script>
 </head>
 <body>
+  <div id="launch" hidden><img src="branding/yuanshu-mark.svg" alt="">元枢</div>
   <main id="reconnect" hidden>
-    <h1 id="status" role="status">正在连接工作台…</h1>
+    <h1 id="status" role="status"></h1>
     <p id="destination"></p>
     <button type="button" id="retry" hidden>重试</button>
     <button type="button" id="change">更换地址</button>

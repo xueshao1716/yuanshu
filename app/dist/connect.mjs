@@ -59,6 +59,12 @@ if (typeof document !== 'undefined') {
   const input = document.querySelector('#workspace-url');
   const error = document.querySelector('#error');
   const desktop = window.__YUANSHU_DESKTOP__ === true;
+  if (!desktop) {
+    document.body.classList.add('phone');
+    document.querySelector('#launch').hidden = false;
+    window.YuanshuBridge?.setDarkStatusIcons?.(false);
+    window.YuanshuBridge?.requestInsets?.();
+  }
   const localButton = document.querySelector('#local');
   localButton.hidden = !desktop;
   document.querySelector('#phone-hint').hidden = desktop;
@@ -93,8 +99,11 @@ if (typeof document !== 'undefined') {
       if (signal.aborted) return;
       if (!ready) return paused('本机工作台尚未就绪');
     } else if (!navigator.onLine) return paused('网络已断开');
-    paused('正在连接工作台…');
-    retry.hidden = true;
+    cancel();
+    if (desktop) {
+      paused('正在连接工作台…');
+      retry.hidden = true;
+    } else setup.hidden = reconnect.hidden = true;
     // Top-level navigation also supports LAN HTTP from the HTTPS app origin.
     // Keep the local page in history for changing servers after a failed load.
     timer = setTimeout(() => paused('连接超时'), 10000);
@@ -117,8 +126,14 @@ if (typeof document !== 'undefined') {
   else if (!url && desktop) paused('重新连接本机工作台');
   else if (!url) edit();
   else if (shouldReconnect(url, navigation, navigator.onLine)) {
-    paused('正在连接工作台…');
-    retry.hidden = true;
-    timer = setTimeout(enter, 1250);
+    // 导航发生在 load 之前会替换历史记录，导致返回时无法换址。
+    if (!desktop) window.addEventListener('load', () => {
+      timer = setTimeout(enter, 0);
+    }, { once: true });
+    else {
+      paused('正在连接工作台…');
+      retry.hidden = true;
+      timer = setTimeout(() => enter(), 1250);
+    }
   } else paused(navigator.onLine ? '重新连接工作台' : '网络已断开');
 }
