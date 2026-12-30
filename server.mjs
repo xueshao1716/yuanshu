@@ -252,6 +252,7 @@ import { decorateEngineStatus, isCorePlugin } from "./engine/engine-panel.mjs";
 import { readPromptPlugins, savePromptPlugin, removePromptPlugin, promptPluginDef } from "./engine/prompt-plugins.mjs";
 import { createAppReleaseRoutes } from "./engine/app-release.mjs";
 import { createAutoUpdater, checkWithImportance, runsIdle, applyViaHandler, activeWorkReasons } from "./engine/auto-update.mjs";
+import { isInstalledApp } from "./engine/install-update.mjs";
 import { readLoopGoals, writeLoopGoals, createLoopGoal, updateLoopGoal, resolveInsight, executionPrompt, dueGoals, publicGoal, detailGoal, runLoopGoal, MAX_ACTIVE as GOAL_LOOP_MAX } from "./engine/goal-loop.mjs";
 import { createProjectRoutes } from "./engine/project-api.mjs";
 import { createHerViewRoutes } from "./engine/her-view-api.mjs";
@@ -10148,8 +10149,10 @@ try {
     },
     isIdle: () => runsIdle(typeof runManager?.list === "function" ? runManager.list() : []) && updateBusySnapshot().length === 0,
     dirty: async () => {
-      try { return execFileSync("git", ["status", "--porcelain", "-uno"], { cwd: __dirname, timeout: 5000, windowsHide: true }).toString().trim() !== "" }
-      catch { return false }
+      // 安装目录含未跟踪的运行数据，由安装版自己的检出前检查判定。
+      if (isInstalledApp(__dirname)) return false;
+      try { return execFileSync("git", ["status", "--porcelain", "--untracked-files=normal"], { cwd: __dirname, timeout: 5000, windowsHide: true }).toString().trim() !== "" }
+      catch { return true }
     },
     log: m => console.log(m),
   });

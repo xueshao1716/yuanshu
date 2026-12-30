@@ -42,12 +42,12 @@ test('update installs root and frontend dependencies before success and restart'
     assert.equal(call.options.windowsHide, true);
     assert.ok(call.options.timeout >= 180000);
   }
-  assert.ok(f.events[0].includes('fetch origin'));
-  assert.ok(f.events[1].includes('pull --ff-only origin main'));
+  assert.ok(f.events[0].includes('status --porcelain --untracked-files=normal'));
+  assert.ok(f.events[2].includes('pull --ff-only origin main'));
   assert.deepEqual(f.events.slice(-2), ['response', 'restart']);
 });
 
-for (const failedStage of ['fetch', 'root', 'frontend', 'engine']) {
+for (const failedStage of ['fetch', 'pull', 'root', 'frontend', 'engine']) {
   test(`${failedStage} failure never reports success or schedules restart`, async () => {
     const f = fixture({ fail: failedStage === 'engine' ? '-g' : ['fetch', 'pull'].includes(failedStage) ? failedStage : '' });
     let installs = 0;
@@ -68,22 +68,18 @@ for (const failedStage of ['fetch', 'root', 'frontend', 'engine']) {
   });
 }
 
-// pull 分叉自愈（2026-10-13 bug 弹窗实证）：pull 失败→快照+reset→继续走依赖安装并重启；自愈失败才 409
-test('pull divergence self-heals: snapshot then reset then success', async () => {
-  const f = fixture({ fail: 'pull' }), res = f.response();
-  await f.handler(res, {});
-  assert.equal(res.status, 200, res.body.error || '');
-  assert.equal(res.body.ok, true);
-  assert.ok(f.events.includes('restart'));
-  assert.match(res.body.message, /快照/);
-});
-test('self-heal failure (no snapshot dir) still reports 409 without restart', async () => {
-  const { reconcileDiverged } = await import('../../engine/online-update.mjs');
-  const fakeGit = async (args) => args[0] === 'diff' || args[0] === 'ls-files' || args[0] === 'log' ? { ok: true, out: '' } : { ok: true, out: '' };
-  const badFs = { mkdirSync: () => { throw new Error('E:/ 不在, 权限拒绝'); }, writeFileSync: () => { throw new Error('写失败'); } };
-  const r = await reconcileDiverged({ git: fakeGit, root: os.tmpdir(), fsMod: badFs });
-  assert.equal(r.ok, false, '快照失败必须拒绝 reset（宁可人工介入）');
-});
+for (const result of [{ok:true, out:'?? engine/new.mjs'}, {ok:true, out:' M server.mjs'}, {ok:false, err:'status failed'}]) {
+  test('源码升级先保护现场 ' + (result.out || result.err), async () => {
+    const calls = [], res = fixture().response();
+    const handler = mod.createUpdateHandler({ root,
+      execute: async (file, args) => { calls.push(args.join(' ')); return result; },
+      scheduleRestart: () => calls.push('restart') });
+    await handler(res, {engine:true});
+    assert.equal(res.status, 409);
+    assert.equal(calls.length, 1);
+    assert.match(calls[0], /status --porcelain --untracked-files=normal/);
+  });
+}
 
 test('Windows npm commands use a hidden command interpreter, not execFile npm.cmd', async () => {
   const f = fixture({ platform: 'win32' }), res = f.response();
