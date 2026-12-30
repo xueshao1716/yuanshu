@@ -25,6 +25,9 @@ public class YuanshuPush {
     public void configure(String baseUrl, String token) {
         String base = baseUrl.trim().replaceAll("/+$", "");
         if (base.isEmpty() || token.trim().isEmpty()) return;
+        if (!base.equals(prefs.getString("baseUrl", "")) || !token.equals(prefs.getString("token", ""))) {
+            PhoneControl.revokeCapTickets();
+        }
         prefs.edit().putString("baseUrl", base).putString("token", token).remove(PushService.STOPPED).apply();
         kick();
     }
@@ -32,6 +35,7 @@ public class YuanshuPush {
     @JavascriptInterface
     public void clear() {
         prefs.edit().putBoolean(PushService.STOPPED, true).remove("baseUrl").remove("token").apply();
+        PhoneControl.revokeCapTickets();
         context.stopService(new Intent(context, PushService.class));
     }
 

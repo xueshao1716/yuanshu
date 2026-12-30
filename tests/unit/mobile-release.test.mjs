@@ -69,12 +69,12 @@ test('手势在主线程下发前复核原授权，超时清除未执行的动�
   assert.ok(java('PhoneCommands').includes('s.requireActive(grant)'))
 })
 
-test('重连时查询回执和占用指令在同一把锁内，未知的旧屏幕动作不得重做', () => {
+test('重连时查询回执和占用指令在同一把锁内，未知的旧受控动作不得重做', () => {
   const push = java('PushService')
   assert.ok(read('engine/phone/hub.mjs').includes('retry: true'))
   assert.match(push, /synchronized \(finished\) \{[^}]*finished\.get\(cid\)[^}]*running\.add\(cid\)/)
   assert.match(push, /synchronized \(finished\) \{[^}]*finished\.put\(id, reply\)[^}]*running\.remove\(id\)/)
-  assert.ok(push.includes('screenCommand && !"stop".equals(cmd) && j.optBoolean("retry")'))
+  assert.ok(push.includes('!cap.isEmpty() && !"stop".equals(cmd) && j.optBoolean("retry")'))
   const reject = push.indexOf('if (unknownRetry) throw')
   assert.ok(reject > 0 && reject < push.indexOf('commands.run('))
   assert.ok(access.includes('walk(grant, n.getChild(i)'))
@@ -89,11 +89,11 @@ test('停止指令先去重再立即撤销，排队的回执不得二次撤销',
   assert.ok(!java('PhoneCommands').includes('.revoke()'))
 })
 
-test('仅屏幕授权和关键点按随授权票失效，唤醒后移除对应通知及已打开的确认框', () => {
+test('屏幕与独立能力各绑定对应的授权票，唤醒后移除对应通知及已打开的确认框', () => {
   const commands = java('PhoneCommands')
   const screen = commands.slice(commands.indexOf('private Object screen('))
   assert.equal(screen.split('Confirmations.ask(ctx, grant,').length - 1, 2)
-  assert.equal(commands.split('Confirmations.ask(ctx, id,').length - 1, 3)
+  assert.equal(commands.split('Confirmations.ask(ctx, queuedGrant, id,').length - 1, 3)
   assert.ok(access.slice(access.indexOf('private void disconnect()')).split('}')[0].includes('revoke();'))
   const ask = java('Confirmations')
   const watch = ask.indexOf('ticket.watch(r.latch)')

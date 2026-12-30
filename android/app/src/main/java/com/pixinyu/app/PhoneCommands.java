@@ -67,6 +67,7 @@ final class PhoneCommands {
     Object run(String id, String cmd, JSONObject a, PhoneGrant.Ticket queuedGrant) throws Exception {
         String cap = capOf(cmd);
         if (!cmd.equals("stop") && !cap.isEmpty()) {
+            if (!cap.equals("screen")) queuedGrant.requireCurrent();
             if (!PhoneControl.switchedOn(ctx, cap)) throw new Exception("用户没有在元枢 App 的「手机控制」里打开这一项");
             if (!PhoneControl.permitted(ctx, cap)) throw new Exception("这一项的系统权限还没给（或无障碍/通知使用权没开），请用户在元枢 App 的「手机控制」里补上");
         }
@@ -95,7 +96,8 @@ final class PhoneCommands {
                 if (n == null) throw new Exception("通知使用权未连接，请在系统设置里重新打开元枢的通知使用权");
                 String key = a.getString("key"), text = a.getString("text");
                 JSONObject t = n.replyTarget(key);
-                Confirmations.ask(ctx, id, "元枢想回复" + t.optString("app"), "回复「" + t.optString("title") + "」：\n" + text, null, 85000);
+                Confirmations.ask(ctx, queuedGrant, id, "元枢想回复" + t.optString("app"), "回复「" + t.optString("title") + "」：\n" + text, null, 85000);
+                queuedGrant.requireCurrent();
                 n.reply(ctx, key, text);
                 return new JSONObject().put("ok", true).put("to", t);
             }
@@ -105,8 +107,8 @@ final class PhoneCommands {
             case "alarm_set": return alarm(a.getString("time"), a.optString("label", ""));
             case "timer_set": return timer(a.getInt("seconds"), a.optString("label", ""));
             case "contacts_search": return contacts(a.getString("query"));
-            case "call": return call(id, a.getString("number"));
-            case "sms": return sms(id, a.getString("number"), a.getString("text"));
+            case "call": return call(id, a.getString("number"), queuedGrant);
+            case "sms": return sms(id, a.getString("number"), a.getString("text"), queuedGrant);
             default: return screen(id, cmd, a, queuedGrant);
         }
     }
@@ -337,20 +339,24 @@ final class PhoneCommands {
 
     // ---------- 打电话 / 发短信：手机上点允许才执行 ----------
 
-    private JSONObject call(String id, String number) throws Exception {
+    private JSONObject call(String id, String number, PhoneGrant.Ticket queuedGrant) throws Exception {
         String n = number.replaceAll("[^0-9+*#]", "");
         if (n.isEmpty()) throw new Exception("号码无效");
-        Confirmations.ask(ctx, id, "元枢想拨打电话", "拨打 " + n + "\n点「允许」立即拨出。", act -> act.startActivity(new Intent(Intent.ACTION_CALL, Uri.parse("tel:" + Uri.encode(n)))), 85000);
+        Confirmations.ask(ctx, queuedGrant, id, "元枢想拨打电话", "拨打 " + n + "\n点「允许」立即拨出。", act -> {
+            queuedGrant.requireCurrent();
+            act.startActivity(new Intent(Intent.ACTION_CALL, Uri.parse("tel:" + Uri.encode(n))));
+        }, 85000);
         return new JSONObject().put("ok", true).put("dialed", n);
     }
 
     @SuppressWarnings("deprecation")
-    private JSONObject sms(String id, String number, String text) throws Exception {
+    private JSONObject sms(String id, String number, String text, PhoneGrant.Ticket queuedGrant) throws Exception {
         String n = number.replaceAll("[^0-9+]", "");
         if (n.isEmpty()) throw new Exception("号码无效");
-        Confirmations.ask(ctx, id, "元枢想发短信", "发给 " + n + "：\n" + text, null, 85000);
+        Confirmations.ask(ctx, queuedGrant, id, "元枢想发短信", "发给 " + n + "：\n" + text, null, 85000);
         SmsManager sm = Build.VERSION.SDK_INT >= 31 ? ctx.getSystemService(SmsManager.class) : SmsManager.getDefault();
         ArrayList<String> parts = sm.divideMessage(text);
+        queuedGrant.requireCurrent();
         sm.sendMultipartTextMessage(n, null, parts, null, null);
         return new JSONObject().put("ok", true).put("to", n).put("parts", parts.size());
     }

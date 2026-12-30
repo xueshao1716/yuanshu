@@ -53,6 +53,31 @@ public class PhoneGrantTest {
         assert !old.cancel() && control.active(replacement) && fresh.getCount() == 1 : "late cleanup killed newer grant";
         control.revoke();
         assert fresh.getCount() == 0;
+        boolean[] permitted = {true};
+        PhoneGrant contacts = new PhoneGrant(() -> permitted[0]);
+        PhoneGrant sms = new PhoneGrant(() -> true);
+        PhoneGrant.Ticket original = contacts.current();
+        PhoneGrant.Reply names = new PhoneGrant.Reply(original, screenshot, stopped);
+        PhoneGrant.Reply texts = new PhoneGrant.Reply(sms.current(), screenshot, stopped);
+        CountDownLatch prompt = new CountDownLatch(1);
+        assert original.watch(prompt);
+        assert names.bytes() == screenshot;
+        permitted[0] = false;
+        assert names.bytes() == stopped : "system permission lost before write";
+        assert prompt.getCount() == 0 : "permission loss cancels outstanding confirmation";
+        permitted[0] = true;
+        assert names.bytes() == stopped : "permission restored must not unmask cached data";
+        assert texts.bytes() == screenshot : "other capability remains authorized";
+        PhoneGrant.Ticket reopened = contacts.current();
+        PhoneGrant.Reply retry = new PhoneGrant.Reply(reopened, screenshot, stopped);
+        assert retry.bytes() == screenshot;
+        contacts.revoke();
+        assert retry.bytes() == stopped : "capability switched off after the first post";
+        assert new PhoneGrant.Reply(reopened, screenshot, stopped).bytes() == stopped : "late completion";
+        try {
+            reopened.requireCurrent();
+            throw new AssertionError("stale confirmation accepted");
+        } catch (IllegalStateException expected) { }
         System.out.println("PhoneGrant cancellation passed");
     }
 }

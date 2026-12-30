@@ -80,7 +80,32 @@ public final class PhoneControl {
 
     static boolean switchedOn(Context c, String cap) { return prefs(c).getBoolean("cap_" + cap, false); }
 
-    static void setSwitch(Context c, String cap, boolean on) { prefs(c).edit().putBoolean("cap_" + cap, on).apply(); }
+    // 非屏幕能力各自换票，撤销其中一项不影响其他能力和通知推送。
+    private static final Map<String, PhoneGrant> grants = new LinkedHashMap<>();
+
+    static PhoneGrant.Ticket capTicket(Context c, String cap) {
+        if (cap.isEmpty()) return null; // 电量和设备状态不需要独立授权
+        Context app = c.getApplicationContext();
+        PhoneGrant.Ticket ticket;
+        synchronized (PhoneControl.class) {
+            PhoneGrant grant = grants.computeIfAbsent(cap, key -> new PhoneGrant(
+                () -> !PushService.isStopped(app) && switchedOn(app, cap) && permitted(app, cap)));
+            ticket = grant.current();
+        }
+        ticket.stale(); // 入队时尚未授权的指令不能借用稍后获准的权限
+        return ticket;
+    }
+
+    static synchronized void revokeCapTickets() {
+        for (PhoneGrant grant : grants.values()) grant.revoke();
+    }
+
+    static synchronized void setSwitch(Context c, String cap, boolean on) {
+        boolean changed = switchedOn(c, cap) != on;
+        prefs(c).edit().putBoolean("cap_" + cap, on).apply();
+        PhoneGrant grant = grants.get(cap);
+        if (grant != null && (changed || !on)) grant.revoke();
+    }
 
     static boolean permitted(Context c, String cap) {
         String[] perms = CAPS.get(cap);

@@ -287,13 +287,15 @@ public class PushService extends Service {
         if (prev != null) { workers.submit(() -> postResult(via, base, token, prev)); return; }
         // 在排队前绑定原授权；忙碌时，旧指令也不能借用停止后新开的会话。
         String cmd = j.optString("cmd");
-        boolean screenCommand = "screen".equals(PhoneCommands.capOf(cmd));
+        String cap = PhoneCommands.capOf(cmd);
+        boolean screenCommand = "screen".equals(cap);
         // 服务重建或缓存淘汰后，重发的旧动作已无法证明属于当前授权。
-        boolean unknownRetry = screenCommand && !"stop".equals(cmd) && j.optBoolean("retry");
+        boolean unknownRetry = !cap.isEmpty() && !"stop".equals(cmd) && j.optBoolean("retry");
         YuanshuAccess access = screenCommand && !unknownRetry ? YuanshuAccess.instance : null;
         // 三个工作线程可能都在等用户确认。去重后立即停止，排队的只剩回执。
         if ("stop".equals(cmd) && access != null) access.revoke();
-        PhoneGrant.Ticket queuedGrant = access == null ? null : access.currentGrant();
+        PhoneGrant.Ticket queuedGrant = screenCommand
+            ? (access == null ? null : access.currentGrant()) : PhoneControl.capTicket(this, cap);
         workers.submit(() -> {
             String id = j.optString("id");
             JSONObject out = new JSONObject();
@@ -314,6 +316,16 @@ public class PushService extends Service {
             } catch (Throwable e) {
                 out.remove("data");
                 try { out.put("ok", false).put("error", e.getMessage() == null ? e.toString() : e.getMessage()); } catch (Exception ignored) { }
+            }
+            if (reply == null && !screenCommand && queuedGrant != null) {
+                // 错误详情也可能含隐私。首发、网络重试和缓存重发统一在写入时验票。
+                JSONObject denied = new JSONObject();
+                try {
+                    denied.put("deviceId", PhoneControl.deviceId(this)).put("id", id)
+                        .put("ok", false).put("error", "手机操作授权已变更，请重新发起");
+                } catch (Exception ignored) { }
+                byte[] stopped = encode(denied);
+                reply = new PhoneGrant.Reply(queuedGrant, encode(out), stopped);
             }
             if (reply == null) reply = new PhoneGrant.Reply(null, encode(out), null);
             synchronized (finished) {

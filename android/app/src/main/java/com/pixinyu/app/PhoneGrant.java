@@ -4,10 +4,16 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 /** 每次停止都换一张票；同一会话重新获准，也不能复用旧动作或迟到的确认。 */
 final class PhoneGrant {
-    /** 首发和重试共用同一份回执。撤销时只留下不含屏幕数据的错误回执。 */
+    private final BooleanSupplier permitted;
+
+    PhoneGrant() { this(() -> true); }
+    PhoneGrant(BooleanSupplier permitted) { this.permitted = permitted; }
+
+    /** 首发和重试共用同一份回执。撤销时只留下不含敏感数据的错误回执。 */
     static final class Reply {
         private final Ticket ticket;
         private final byte[] stopped;
@@ -30,7 +36,18 @@ final class PhoneGrant {
         private final Set<CountDownLatch> waiters = new HashSet<>();
         private Ticket(String session) { this.session = session; }
         boolean matches(String id) { return session != null && session.equals(id); }
-        boolean stale() { return state.get() != this; }
+        boolean stale() {
+            if (state.get() != this) return true;
+            try {
+                if (permitted.getAsBoolean()) return state.get() != this;
+            } catch (RuntimeException ignored) { /* 系统权限查询失败也不能放行 */ }
+            // 一旦观察到权限丢失，重开权限也不能恢复旧结果和旧确认。
+            replace(this, new Ticket(null));
+            return true;
+        }
+        void requireCurrent() {
+            if (stale()) throw new IllegalStateException("手机操作授权已变更，旧指令已取消");
+        }
 
         // 只在票上登记等待者，不持锁发通知或等待用户操作。
         synchronized boolean watch(CountDownLatch latch) {

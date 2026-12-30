@@ -60,6 +60,23 @@ test('Tauri 首次写入登录配置复用等待中的前台服务，换账号�
   assert.ok(push.includes('if (stopService) ctx.stopService('))
 })
 
+test('非屏幕能力按项撤销，排队、重发和长确认不能借用新授权', () => {
+  const control = read(shared+'PhoneControl.java')
+  const dispatch = service.split('private void dispatch(')[1].split('private static void postResult(')[0]
+  const beforeQueue = dispatch.split('workers.submit(() -> {')[0]
+  assert.ok(beforeQueue.includes('PhoneControl.capTicket(this, cap)'), '入队前必须绑定原能力')
+  assert.ok(dispatch.includes('new PhoneGrant.Reply(queuedGrant, encode(out), stopped)'))
+  assert.ok(control.includes('switchedOn(app, cap) && permitted(app, cap)'))
+  assert.ok(control.split('void setSwitch(')[1].split('boolean permitted(')[0].includes('grant.revoke()'))
+  const legacy = read(shared+'YuanshuPush.java')
+  assert.equal(legacy.split('PhoneControl.revokeCapTickets()').length - 1, 2, 'Capacitor 退出和换账号均需换票')
+  const commands = read(shared+'PhoneCommands.java')
+  for (const action of ['n.reply(ctx, key, text)', 'act.startActivity(new Intent(Intent.ACTION_CALL', 'sm.sendMultipartTextMessage(']) {
+    const before = commands.split(action)[0].split('Confirmations.ask(ctx, queuedGrant, id,').at(-1)
+    assert.ok(commands.includes(action) && before.includes('queuedGrant.requireCurrent();'), action)
+  }
+})
+
 test('两壳前台服务保留 Android 14+ specialUse 和低优先级常驻通知', () => {
   for (const path of [android, 'android/app/src/main/']) {
     const manifest = read(path+'AndroidManifest.xml')
