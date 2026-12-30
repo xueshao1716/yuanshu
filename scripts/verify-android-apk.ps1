@@ -17,14 +17,14 @@ if (!$badge.Contains("package: name='com.yuanshu.app' versionCode='$code' versio
 $manifest=(& "$tools/aapt2.exe" dump xmltree $apkPath --file AndroidManifest.xml) -join "\n"
 if ($LASTEXITCODE -ne 0) { throw 'Missing AndroidManifest' }
 $missing=@()
-foreach($item in @('YuanshuAccess','YuanshuNotifs','ConfirmActivity','AssistActivity','AssistWidgetProvider','YuanshuWidgetProvider','PushService','REQUEST_INSTALL_PACKAGES','BIND_ACCESSIBILITY_SERVICE','BIND_NOTIFICATION_LISTENER_SERVICE','FileProvider')) {
+foreach($item in @('YuanshuAccess','YuanshuNotifs','ConfirmActivity','AssistActivity','AssistWidgetProvider','YuanshuWidgetProvider','PushService','SET_ALARM','FOREGROUND_SERVICE_SPECIAL_USE','REQUEST_INSTALL_PACKAGES','BIND_ACCESSIBILITY_SERVICE','BIND_NOTIFICATION_LISTENER_SERVICE','FileProvider')) {
   if (!$manifest.Contains($item)) { $missing+=$item }
 }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip=[IO.Compression.ZipFile]::OpenRead($apkPath)
 try {
   if (!$zip.GetEntry('lib/arm64-v8a/libyuanshu_lib.so')) { throw 'Missing arm64 native library' }
-  $required=@('TauriActivity','PhoneConsent','setMoneyOnly','YuanshuBridge','YuanshuPush','YuanshuPhone','YuanshuDownloads','YuanshuDisplay','YuanshuFlash','YuanshuUpdate','yuanshu-phone-state','yuanshu-update','setCap','setBubble','openAccessibility','openNotificationAccess','installVersion','/api/phone/stream','/api/phone/result','/api/app/apk','getPluginManager','PhoneCommands','PhoneGrant','directBase','textZoom','setPortrait','takePending','canAuthenticate')
+  $required=@('TauriActivity','explicitlyStopped','alarm_set','timer_set','PhoneConsent','setMoneyOnly','YuanshuBridge','YuanshuPush','YuanshuPhone','YuanshuDownloads','YuanshuDisplay','YuanshuFlash','YuanshuUpdate','yuanshu-phone-state','yuanshu-update','setCap','setBubble','openAccessibility','openNotificationAccess','installVersion','/api/phone/stream','/api/phone/result','/api/app/apk','getPluginManager','PhoneCommands','PhoneGrant','directBase','textZoom','setPortrait','takePending','canAuthenticate')
   foreach ($entry in $zip.Entries) {
     if ($entry.FullName -notmatch '^classes\d*\.dex$') { continue }
     $reader=[IO.BinaryReader]::new($entry.Open())

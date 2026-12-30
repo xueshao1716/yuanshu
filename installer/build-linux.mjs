@@ -15,6 +15,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { installerFiles, assertRuntimeFiles, BUILD_INFO, writeBuildInfo } from '../engine/install-update.mjs';
+import { checkRelease, assertBundle } from '../scripts/release-integrity.mjs';
 
 if (process.platform !== 'linux') { console.error('请在 Linux（含 WSL）里运行：原生依赖按当前平台安装。'); process.exit(1); }
 
@@ -113,6 +114,7 @@ const STEPS = {
   },
 
   app() {
+    const { commit } = checkRelease(REPO);
     const dst = path.join(STAGE, 'app');
     rm(dst); mk(dst);
     const gitList = (a) => execFileSync('git', ['-c', 'safe.directory=*', '-c', 'core.quotepath=off', 'ls-files', '-z', ...a], { cwd: REPO, encoding: 'utf8', maxBuffer: 64 << 20 }).split('\0').filter(Boolean);
@@ -120,7 +122,7 @@ const STEPS = {
     let n = 0;
     for (const f of files) {
       const s = path.join(REPO, f);
-      if (!fs.existsSync(s)) continue;
+      if (!fs.existsSync(s)) throw new Error('清单文件缺失: ' + f);
       mk(path.dirname(path.join(dst, f)));
       fs.copyFileSync(s, path.join(dst, f));
       n++;
@@ -128,9 +130,6 @@ const STEPS = {
     log('源码文件', n);
     assertFrontendVersion(dst);
     assertRuntimeFiles(dst);
-    const git = (a) => execFileSync('git', ['-c', 'safe.directory=*', ...a], { cwd: REPO, encoding: 'utf8' }).trim();
-    const commit = git(['rev-parse', 'HEAD']);
-    if (git(['status', '--porcelain', '--untracked-files=no'])) log('⚠ 工作区有未提交改动，包里的文件可能与提交', commit.slice(0, 7), '不一致');
     const stamp = writeBuildInfo(dst, commit);
     if (!stamp.ok) throw new Error('写入安装构建标记失败 ' + stamp.reason);
     fs.writeFileSync(path.join(CACHE, 'app-manifest.json'), JSON.stringify(files));
@@ -186,6 +185,10 @@ function pack() {
   if (stray) log('清理非源码文件', stray);
   assertRuntimeFiles(appDir);
   if (!fs.existsSync(path.join(appDir, BUILD_INFO))) throw new Error(`stage/app 缺 ${BUILD_INFO}，先 --force=app`);
+  const release = checkRelease(REPO);
+  if (JSON.parse(fs.readFileSync(path.join(appDir, BUILD_INFO), 'utf8')).commit !== release.commit)
+    throw Error('缓存安装目录不是本次提交，请重新构建 app');
+  assertBundle(manifest, f => fs.readFileSync(path.join(appDir,f),'utf8'), release.version);
   fs.chmodSync(path.join(STAGE, 'install.sh'), 0o755);
   fs.chmodSync(path.join(STAGE, 'uninstall.sh'), 0o755);
 
@@ -216,7 +219,7 @@ exit $?
   // SKIP = 头部行数 + 1；头部行数不随 SKIP 数字位数变化，两遍即可
   const lines = header(0).split('\n').length - 1;
   const out = path.join(CACHE, `元枢-离线安装包-${VERSION}-linux-x64.run`);
-  fs.writeFileSync(out, Buffer.concat([Buffer.from(header(lines + 1)), fs.readFileSync(tarball)]));
+  fs.writeFileSync(out, Buffer.concat([Buffer.from(header(lines + 1)), fs.readFileSync(tarball)]), {flag:'wx'});
   fs.chmodSync(out, 0o755);
   log('安装包', out, (fs.statSync(out).size / 1048576).toFixed(1) + 'MB');
 }

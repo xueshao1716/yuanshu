@@ -13,6 +13,8 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
+import { assertAcceptance, checkRelease } from "./release-integrity.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const APK_DIR = process.env.YUANSHU_APK_DIR || (fs.existsSync("E:/元枢/安装包") ? "E:/元枢/安装包" : "D:/pi-workspace/安装包");
@@ -42,6 +44,14 @@ function findApk() {
 
 // 发行版标签指向这个版本的那次提交；找不到就停下，不拿别的提交凑数
 function commitFor(version) {
+  if (publish) {
+    const release = checkRelease(ROOT);
+    if (version !== release.version) throw Error("禁止跨版本发布 APK");
+    const sha256 = createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+    const receipt = JSON.parse(fs.readFileSync(file + '.acceptance.json', 'utf8'));
+    assertAcceptance(receipt, { version, commit: release.commit, sha256 });
+    return release.commit;
+  }
   const hash = execFileSync("git", ["log", "-1", "--format=%H", "--fixed-strings", `--grep=v${version}`], { cwd: ROOT, encoding: "utf8" }).trim();
   if (!hash) throw new Error(`git 记录里找不到 v${version} 的提交`);
   return hash;

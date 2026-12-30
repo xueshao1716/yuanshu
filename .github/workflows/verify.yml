@@ -30,6 +30,7 @@ jobs:
             frontend/package-lock.json
       - run: npm ci
       - run: npm ci --prefix frontend
+      - run: node scripts/release-integrity.mjs
       - run: npm run verify
       - name: Upload check results
         if: always()

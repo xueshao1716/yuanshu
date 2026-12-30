@@ -40,8 +40,7 @@ export function assertRuntimeFiles(root) {
 
 export function installerFiles(gitList, root) {
   assertRuntimeFiles(root);
-  const dist = gitList(['--others', '--exclude-standard', '--', 'frontend/dist']);
-  return [...new Set([...gitList([]), ...dist, ...runtimeModules])].filter(keepRepoFile);
+  return [...new Set([...gitList([]), ...runtimeModules])].filter(keepRepoFile);
 }
 
 export function sparsePatterns() {

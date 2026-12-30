@@ -16,6 +16,9 @@ import zlib from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { installerFiles, assertRuntimeFiles, BUILD_INFO, writeBuildInfo } from '../engine/install-update.mjs';
+import { checkRelease, assertBundle } from '../scripts/release-integrity.mjs';
+import { createHash } from 'node:crypto';
+const desktopHash = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..');
@@ -134,17 +137,17 @@ const NPM_CLI = path.join(RT, 'node', 'node_modules', 'npm', 'bin', 'npm-cli.js'
 const STEPS = {
   // 1. 元枢源码 + 生产依赖
   app() {
+    const { commit } = checkRelease(REPO);
     const dst = path.join(STAGE, 'app');
     rm(dst); mk(dst);
     const gitList = (args) => execFileSync('git', ['-c', 'core.quotepath=off', 'ls-files', '-z', ...args], { cwd: REPO, encoding: 'utf8', maxBuffer: 64 << 20 })
       .split('\0').filter(Boolean);
-    // 前端产物常常是新 build 出来还没提交的：只拷已跟踪文件会把旧版 chunk 打进包（2.124 装出来显示 123 的根因）。
-    // 所以 frontend/dist 下未跟踪（但未被 ignore）的产物也一并带上。
+    // 入口、运行模块和指纹文件必须先进入提交，不能靠开发机补文件。
     const files = installerFiles(gitList, REPO);
     let n = 0;
     for (const f of files) {
       const s = path.join(REPO, f);
-      if (!fs.existsSync(s)) continue;
+      if (!fs.existsSync(s)) throw new Error('清单文件缺失: ' + f);
       mk(path.dirname(path.join(dst, f)));
       fs.copyFileSync(s, path.join(dst, f));
       n++;
@@ -153,9 +156,6 @@ const STEPS = {
     assertFrontendVersion(dst);
     assertRuntimeFiles(dst);
     // 装机后的「检测更新」靠它知道自己是哪个提交；第一次在线更新时据此把 app/ 变成 git 仓库
-    const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).trim();
-    const dirty = execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], { cwd: REPO, encoding: 'utf8' }).trim();
-    if (dirty) log('⚠ 工作区有未提交改动，包里的文件可能与提交', commit.slice(0, 7), '不一致');
     const stamp = writeBuildInfo(dst, commit);
     if (!stamp.ok) throw new Error('写入安装构建标记失败 ' + stamp.reason);
     fs.writeFileSync(path.join(CACHE, 'app-manifest.json'), JSON.stringify(files));
@@ -248,37 +248,20 @@ const STEPS = {
     const dst = path.join(STAGE, 'desktop');
     rm(dst); mk(dst);
     const nsisDir = path.join(CACHE, 'cargo', 'release', 'bundle', 'nsis');
-    // 找最新的 setup.exe
-    let srcExe = null;
-    if (fs.existsSync(nsisDir)) {
-      const setups = fs.readdirSync(nsisDir)
-        .filter(f => f.endsWith('_x64-setup.exe'))
-        .map(f => ({ f, t: fs.statSync(path.join(nsisDir, f)).mtimeMs }))
-        .sort((a, b) => b.t - a.t);
-      if (setups.length) srcExe = path.join(nsisDir, setups[0].f);
-    }
-    if (!srcExe) {
-      // 没有缓存就触发 Tauri 构建（同时产出 NSIS setup）
-      log('未找到 Tauri NSIS setup，正在构建…');
-      const env = {
-        ...process.env,
-        CARGO_TARGET_DIR: path.join(CACHE, 'cargo'),
-        CARGO_HOME: path.join(CACHE, 'cargo-home'),
-      };
-      run(process.execPath,
-        [path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js'),
-          'run', 'tauri', '--', 'build', '--bundles', 'nsis', '--ci'],
-        { cwd: path.join(REPO, 'app'), env });
-      const setups = fs.existsSync(nsisDir)
-        ? fs.readdirSync(nsisDir).filter(f => f.endsWith('_x64-setup.exe'))
-            .map(f => ({ f, t: fs.statSync(path.join(nsisDir, f)).mtimeMs }))
-            .sort((a, b) => b.t - a.t)
-        : [];
-      if (!setups.length) throw new Error(`Tauri 构建失败，找不到 NSIS setup：${nsisDir}`);
-      srcExe = path.join(nsisDir, setups[0].f);
-    }
+    const { commit } = checkRelease(REPO);
+    // Cargo 可以增量编译，但不得直接复用磁盘上时间最新的旧版安装包。
+    const started = Date.now();
+    const env = { ...process.env, CARGO_TARGET_DIR: path.join(CACHE, 'cargo'), CARGO_HOME: path.join(CACHE, 'cargo-home') };
+    run(process.execPath,
+      [path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+        'run', 'tauri', '--', 'build', '--bundles', 'nsis', '--ci'],
+      { cwd: path.join(REPO, 'app'), env });
+    const srcExe = path.join(nsisDir, `元枢_${VERSION}_x64-setup.exe`);
+    if (!fs.existsSync(srcExe) || fs.statSync(srcExe).mtimeMs < started)
+      throw Error('未生成本次同版本桌面安装包，拒绝复用旧包');
     // 复制为固定名，方便 NSIS 脚本引用
     fs.copyFileSync(srcExe, path.join(dst, 'yuanshu-desktop.exe'));
+    fs.writeFileSync(path.join(CACHE, 'desktop-build.json'), JSON.stringify({commit, sha256:desktopHash(srcExe)}));
     log('桌面端 NSIS setup', (fs.statSync(srcExe).size / 1048576).toFixed(1) + 'MB');
   },
 
@@ -335,6 +318,14 @@ const STEPS = {
     // 没有它装好的元枢检测不到更新、也没法第一次在线更新
     assertRuntimeFiles(appDir);
     if (!fs.existsSync(path.join(appDir, BUILD_INFO))) throw new Error(`stage/app 缺 ${BUILD_INFO}，先跑 --force=app`);
+    const release = checkRelease(REPO);
+    const desktopStamp = JSON.parse(fs.readFileSync(path.join(CACHE, 'desktop-build.json'), 'utf8'));
+    if (desktopStamp.commit !== release.commit ||
+        desktopStamp.sha256 !== desktopHash(path.join(STAGE, 'desktop', 'yuanshu-desktop.exe')))
+      throw Error('桌面安装包与发布提交不匹配，先重新构建 desktop');
+    if (JSON.parse(fs.readFileSync(path.join(appDir, BUILD_INFO), 'utf8')).commit !== release.commit)
+      throw Error('缓存安装目录不是本次提交，请重新构建 app');
+    assertBundle(manifest, f => fs.readFileSync(path.join(appDir,f),'utf8'), release.version);
     // 安装目录前缀最长：C:\Users\ (9) + 用户名 (Windows 上限 20) + \AppData\Local\Programs\Yuanshu\ (32) = 61；
     // 相对路径 ≤ 195 → 全路径 ≤ 256 < MAX_PATH 260。自选更深的安装目录可能超限（README 已注明）
     const MAX_REL = 195;
@@ -354,7 +345,7 @@ const STEPS = {
     // 2026-10-08 nsi 改用英文临时输出名，避免中文路径按 ANSI 解码导致 CRC 失败，构建完成后再 rename
     const outTmp = path.join(STAGE, 'yuanshu-setup-out.exe');
     if (fs.existsSync(outTmp)) fs.rmSync(outTmp);
-    if (fs.existsSync(out)) fs.rmSync(out);
+    if (fs.existsSync(out)) throw Error('同版本安装包已存在，请保留旧包并使用独立候选目录: ' + out);
     // -V4 写到日志文件：终端不刷 4 万行，又能用行数看进度（读文件阶段 CPU 很低，只看 CPU 会误判卡死）
     const nsisLog = path.join(CACHE, 'makensis.log');
     log('makensis 详细日志', nsisLog, '（读文件约 5~10 分钟，压缩约 20 分钟）');
@@ -412,7 +403,7 @@ if (!FULL && (!ONLY.length || ONLY.includes('nsis'))) for (const d of ['ffmpeg',
 for (const step of order) {
   if (ONLY.length && !ONLY.includes(step)) continue;
   // app 每次都重做：它装的是当前源码，跳过就会把上次打包时的旧代码装进新版本号（2.215.0 全量包就带着 11-05 的代码）
-  const always = step === 'app' || step === 'launcher' || step === 'nsis';
+  const always = step === 'app' || step === 'desktop' || step === 'launcher' || step === 'nsis';
   if (!always && !FORCE.includes(step) && !ONLY.includes(step) && fs.existsSync(marker(step))) { log('跳过（已完成）', step); continue; }
   log('==>', step);
   const t = Date.now();
