@@ -17,6 +17,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { readPatchState } from "./autopatch-reconcile.mjs";
 
 export const FILE = path.join("记忆", "运行时", "能力提案.json");
 export const MAX_PROPOSALS = 20;
@@ -196,9 +197,28 @@ function effectFor(area) {
   }[area] || "少一类重复问题";
 }
 
-export function readProposals(wsRoot) {
-  try { return JSON.parse(fs.readFileSync(path.join(String(wsRoot), FILE), "utf8")); }
-  catch { return { v: 1, updatedAt: 0, items: [] }; }
+export function readProposals(wsRoot, { strict = false } = {}) {
+  try {
+    const data = JSON.parse(fs.readFileSync(path.join(String(wsRoot), FILE), "utf8"));
+    if (strict && !Array.isArray(data?.items)) throw new Error("能力提案格式异常");
+    return data;
+  } catch (err) {
+    if (strict && err.code !== "ENOENT") throw new Error("能力提案读取失败");
+    return { v: 1, updatedAt: 0, items: [] };
+  }
+}
+
+/** 只用于展示；写入路径始终用 readProposals，不能把旧对账结论带进下一轮。 */
+export function readReconciledProposals(wsRoot) {
+  const data = readProposals(wsRoot);
+  const { reconciliation } = readPatchState(wsRoot);
+  const items = data.items.map(p => {
+    const patchReview = reconciliation.find(r => r.id === p.id && r.proposalState === p.state &&
+      r.branch === (p.patchBranch || "") && r.commit === (p.patchCommit || "") &&
+      r.version === (p.version || "") && r.releaseCommit === (p.commit || "") && r.test === (p.test || ""));
+    return patchReview ? { ...p, patchReview } : p;
+  });
+  return { ...data, items };
 }
 
 export function writeProposals(wsRoot, data) {
@@ -241,9 +261,13 @@ export function markProposal(wsRoot, id, patch = {}) {
 
 /** job_status 里的那一行。 */
 export function proposalsLine(wsRoot, { now = Date.now() } = {}) {
-  const { items = [] } = readProposals(wsRoot);
+  const { items = [] } = readReconciledProposals(wsRoot);
   const proposed = items.filter((p) => p.state === "proposed");
-  const ready = items.filter((p) => p.state === "patch_ready");
+  const reviews = items.filter(p => p.patchReview?.needsReview);
+  if (reviews.length) return `【长能力】${reviews.length} 条补丁待复评：${reviews[0].title || reviews[0].id}（${reviews[0].patchReview.reason}）；另有 ${proposed.length} 条待评估`;
+  const ready = items.filter(p => p.patchReview?.state === "ready");
+  const pending = items.filter(p => p.state === "patch_ready" && !p.patchReview);
+  if (pending.length) return `【长能力】${pending.length} 个自动补丁待核对分支和提交；另有 ${proposed.length} 条待评估`;
   if (!proposed.length && !ready.length) return "";
   if (ready.length) return `【长能力】${ready.length} 个自动补丁已就绪（分支 ${ready[0].patchBranch}）等人审；另有 ${proposed.length} 条待评估`;
   const top = proposed.slice(0, 2).map((p) => p.title).join("；");
