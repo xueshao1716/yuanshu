@@ -71,6 +71,13 @@ test('selected media is emitted as SSE and persisted in SDK-safe history with pr
     assert.ok(f.res.writableEnded);
   }
 });
+test('界面选中的绘图模型与 Banana 要求冲突时不扣费', async () => {
+  const { runSelectedMedia } = await load();
+  const f = fixture({ message: '用 Banana Pro 画猫' });
+  await runSelectedMedia(f.options);
+  assert.equal(f.requests(), 0);
+  assert.match(f.events().find(e => e.type === 'error').data.message, /Banana/);
+});
 test('upstream rejection is visible and releases busy state', async () => {
   const { runSelectedMedia } = await load();
   const f = fixture({ generateImage: async () => { throw new Error('429 额度不足'); } });

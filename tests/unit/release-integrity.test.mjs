@@ -4,6 +4,14 @@ import fs from 'node:fs';
 import { installerFiles } from '../../engine/install-update.mjs';
 import { assertBundle, assertAcceptance } from '../../scripts/release-integrity.mjs';
 
+test('Banana 发布检查拒绝空报告、部分通过和跳过', async () => {
+  const { assertBananaReport } = await import('../../scripts/release-integrity.mjs');
+  const ok = '# tests 6\n# pass 6\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n';
+  for (const bad of ['', ok.replaceAll('6','0'), ok.replace('pass 6','pass 5'), ok.replace('skipped 0','skipped 1')])
+    assert.throws(() => assertBananaReport(bad), /Banana/);
+  assertBananaReport(ok);
+});
+
 const files = {
   'server.mjs': "import './engine/a.mjs';",
   'engine/a.mjs': "export { x } from './b.mjs';",

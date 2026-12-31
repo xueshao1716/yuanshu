@@ -309,7 +309,7 @@ export async function runYuanshuToolRound({
   taskStage = null,
 } = {}) {
   const schemas = toolSchemaIndex(toolDefs);
-  const { enqueueImage, ...executorContext } = executionContext || {};
+  const { enqueueImage, imageRequestText, ...executorContext } = executionContext || {};
   const knownNames = toolNameList(toolDefs);
   // 2026-12-13：参数非法不是"整轮失败"，而是"带着具体原因让它重发这一个调用"。
   // 每个工具一轮最多重试 1 次；第二次仍非法就明确告诉它"别再重发同一调用"，
@@ -347,12 +347,14 @@ export async function runYuanshuToolRound({
       };
       const denial = blocked();
       if (denial) return denial;
-      const dispatch = (toolName, params, context) => blocked() || execute(toolName, params, { ...executorContext, ...context, signal });
+      const dispatch = (toolName, params, context) => blocked() || execute(toolName, params, {
+        ...executorContext, ...context, signal, ...(toolName === 'generate_image' ? { imageRequestText } : {}),
+      });
       const raw = taskStage
         ? taskStage.isControl(name)
           ? taskStage.control(name, args, toolContext.effectKey)
           : await taskStage.execute(name, args, dispatch, toolContext)
-        : await execute(name, args, { signal, ...executorContext, ...(name === 'generate_image' && enqueueImage ? { enqueueImage } : {}) });
+        : await execute(name, args, { signal, ...executorContext, ...(name === 'generate_image' ? { imageRequestText, enqueueImage } : {}) });
       const out = raw && typeof raw === "object" ? raw : { text: String(raw || ""), isError: true };
       if ((name === "read" || name === "write" || name === "edit") && args?.path) {
         try {

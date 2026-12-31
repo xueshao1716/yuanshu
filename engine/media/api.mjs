@@ -12,6 +12,7 @@ import { currentColorCard } from "../color-prefs.mjs";
 import { resolveImageRequest } from './request.mjs';
 import { verifyImageDimensions, imageVerificationNotice } from './dimensions.mjs';
 import { imageCandidates, runImageCandidates } from './routing.mjs';
+import { bananaModel } from '../../shared/model-capabilities.mjs';
 import { checkImageCatalog } from './image-catalog.mjs';
 import { generateProviderImage, imageProviderSize } from './provider-adapters.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -339,7 +340,9 @@ export async function generateMediaAsync(intent, prompt, observations = {}) {
     if (intent.type === "image") {
       const candidates = imageCandidates(_getModelList(), intent, observations.requestText ?? prompt);
       const drawnPrompt = varyImagePrompt(prompt);
-      intent = { ...intent, ...resolveImageRequest(intent, prompt) };
+      const modelId = candidates[0].id;
+      const layout = bananaModel(modelId) && observations.requestText || prompt;
+      intent = { ...intent, ...resolveImageRequest({ ...intent, modelId }, layout) };
       const result = await runImageCandidates(candidates, m => generateImage(m.provider, m.id, drawnPrompt, intent.size, undefined, { onRequest: observations.onImageRequest }));
       // 出图侧「不落盘就不交付」：先下载进 生成物/图片/，再返回本地地址；下不下来按失败回报。
       const delivered = await deliverImageResult(result, { prompt: drawnPrompt, requestedSize: intent.size || "1024x1024", aspectRatio: intent.aspectRatio });

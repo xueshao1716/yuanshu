@@ -1,10 +1,15 @@
 // Name-based inference is a catalog hint, never proof of upstream availability.
 const specialized = ['image', 'video', 'tts', 'asr', 'realtime'];
+// Match model IDs, not arbitrary names containing "banana" (e.g. banana-chat).
+export function bananaModel(id = '') {
+  const m = String(id).match(/(?:^|\/)(?:gemini-)?(?:nano[-_ ]?)?banana(?:[-_ ]?(pro|2(?:\.1)?|3))?(?:[-_ ]([124])k)?$/i);
+  return m && { variant: m[1]?.toLowerCase(), tier: Number(m[2]) || undefined };
+}
 export function modelCapabilities(id = '') {
   const name = String(id);
   const caps = {
     chat: true,
-    image: /image|(?:^|[\/._-])flux(?:[\/._-]|$)|seedream|stable-diffusion|dall-e|recraft/i.test(name),
+    image: !!bananaModel(name) || /image|(?:^|[\/._-])flux(?:[\/._-]|$)|seedream|stable-diffusion|dall-e|recraft/i.test(name),
     video: /video|(?:^|[\/._-])(?:wan\d|sora(?:[._-]|$)|veo(?:[._-]|$))|[ti]2v/i.test(name),
     tts: /tts/i.test(name),
     asr: /asr|whisper|transcribe/i.test(name),
@@ -24,6 +29,10 @@ export function effectiveCapabilities(model, infer = modelCapabilities) {
   const explicit = Array.isArray(raw) ? Object.fromEntries(raw.filter(k => typeof k === 'string').map(k => [k, true]))
     : Object.fromEntries(Object.entries(raw || {}).filter(([, value]) => typeof value === 'boolean'));
   const caps = { ...infer(model?.id), ...explicit };
+  // Repair only stale auto-detection, never an operator's capability override.
+  if (model?.capabilitySource === 'inferred' && bananaModel(model.id) && explicit.image === false) {
+    Object.assign(caps, { image: true, chat: false, reference: true, seed: true });
+  }
   if (!Object.hasOwn(explicit, 'chat') && specialized.some(kind => caps[kind])) caps.chat = false;
   return caps;
 }

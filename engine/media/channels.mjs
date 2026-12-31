@@ -1,6 +1,8 @@
 // 宿主密文通道：对话模型不见明文密钥，但能用已配置的图/视频/配音干活。
 // 密钥仍只活在 resolveAuth / generateMediaAsync 里。
 import { resolveImageRequest } from './request.mjs';
+import { bananaRequest } from './banana.mjs';
+import { imageCandidates } from './routing.mjs';
 import { imageVerificationNotice } from './dimensions.mjs';
 
 export const MEDIA_TOOL_SCHEMAS = [
@@ -49,7 +51,7 @@ export const MEDIA_TOOL_SCHEMAS = [
     type: "function",
     function: {
       name: "generate_image",
-      description: "宿主代持密钥出图。先 list_channels；用户指定 OpenAI/GPT Image 或其他模型时，必须传对应 provider 和 modelId，不能仍用默认通道。未指定时自动选路，限流/服务不可用最多换一个通道，按返回 attempts 和 model 如实说明。画幅必须传 aspect_ratio 或 size；按实际像素汇报，不能裁剪冒充原生成功。不要读密钥或自己 POST /api/image。",
+      description: "宿主代持密钥出图。先 list_channels；用户指定 Banana（香蕉、Nano Banana、香蕉二代、Banana Pro）、OpenAI/GPT Image 或其他模型时，必须传匹配的 provider 和 modelId，不能换模型。Banana 指定 1K/2K/4K 时选对应后缀并传 aspect_ratio。未指定时自动选路，按返回 attempts 和 model 如实说明。画幅必须传 aspect_ratio 或 size；按实际像素汇报，不能裁剪冒充原生成功。不要读密钥或自己 POST /api/image。",
       parameters: {
         type: "object",
         properties: {
@@ -138,7 +140,17 @@ export function createMediaToolExecutor(deps = {}) {
     if (type === 'image') {
       if (args.provider) intent.provider = args.provider;
       if (args.modelId) intent.modelId = args.modelId;
-      try { Object.assign(intent, resolveImageRequest(args, prompt)); }
+      try {
+        // Pin before prompt rewriting can lose the user's selector. Never persist the full turn in a batch.
+        const original = ctx.imageRequestText || args.prompt || prompt;
+        const requested = bananaRequest(original);
+        if (requested) {
+          const [selected] = imageCandidates(getModelList(), intent, original);
+          intent.provider = selected.provider;
+          intent.modelId = selected.id;
+        }
+        Object.assign(intent, resolveImageRequest({ ...args, ...intent }, requested ? original + '\n' + prompt : prompt));
+      }
       catch (e) { return { text: e.message, isError: true }; }
       if (ctx.enqueueImage && !args.wait_for_result) {
         const batch = await ctx.enqueueImage({ ...intent, prompt, count: args.count ?? 1 }, ctx);

@@ -45,6 +45,14 @@ export function assertAcceptance(receipt, build) {
     throw Error('缺少与本次提交和 APK 一致的真机验收回执，禁止正式发布');
 }
 
+export function assertBananaReport(tap) {
+  const counts = Object.fromEntries([...tap.matchAll(/^# (tests|pass|fail|cancelled|skipped|todo) (\d+)\r?$/gm)]
+    .map(([, key, count]) => [key, Number(count)]));
+  if (!(counts.tests >= 6 && counts.pass === counts.tests &&
+    ['fail','cancelled','skipped','todo'].every(key => counts[key] === 0)))
+    throw Error('Banana 绘图回归不完整，禁止打包');
+}
+
 export function checkRelease(repo = root) {
   const git = (...args) => execFileSync('git', args, { cwd:repo, encoding:'utf8', maxBuffer:64 << 20 });
   const tracked = git('ls-files','-z').split('\0').filter(Boolean);
@@ -60,6 +68,11 @@ export function checkRelease(repo = root) {
       throw Error('客户端资源未同步：' + dest);
   }
   if (git('status','--porcelain','--untracked-files=normal').trim()) throw Error('发布工作树有未提交文件，禁止打包');
+  const suite = 'tests/unit/banana-routing.test.mjs';
+  if (!tracked.includes(suite)) throw Error('缺少 Banana 绘图回归，禁止打包');
+  const report = execFileSync(process.execPath, ['--test','--test-reporter=tap',suite],
+    {cwd:repo, encoding:'utf8', windowsHide:true, timeout:30000});
+  assertBananaReport(report);
   return {version, entry, commit:git('rev-parse','HEAD').trim()};
 }
 

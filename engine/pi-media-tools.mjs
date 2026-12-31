@@ -1,5 +1,6 @@
 // pi 主驾的宿主媒体工具：和统一通道同一套密文执行器，首轮就能出片。
 import { MEDIA_TOOL_SCHEMAS, createMediaToolExecutor } from "./media/channels.mjs";
+import { getTeamToolContext } from './team-tool-context.mjs';
 
 export const PI_MEDIA_TOOL_NAMES = MEDIA_TOOL_SCHEMAS.map((s) => s.function.name);
 
@@ -26,7 +27,7 @@ export function createPiMediaTools({ Type, generateMediaAsync, getModelList } = 
       description: s.function.description,
       parameters: Type.Object(fields),
       async execute(_id, params) {
-        const r = await exec(name, params || {});
+        const r = await exec(name, params || {}, { imageRequestText: getTeamToolContext()?.emotionInput?.message });
         return {
           content: [{ type: "text", text: String(r?.text || "") }],
           details: r?.media ? { media: r.media } : undefined,

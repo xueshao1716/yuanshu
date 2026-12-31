@@ -62,10 +62,10 @@ export function createImageBatches({root,file,workspace,enabled=true,models,can,
        (b.position!=null&&!validId(b.position)) || (b.image!=null && typeof b.image!=='string')) error(400,'请检查出图输入')
     let model,size,others
     try {
-      const candidates=imageCandidates(models(),b,b.prompt)
+      const candidates=imageCandidates(models(),b,source==='retry'?'':b.prompt)
       model=candidates[0]
       others=b.image || source==='retry' ? [] : candidates.slice(1).map(m=>({provider:m.provider,modelId:m.id}))
-      size=resolveImageRequest(b,b.prompt).size||'1024x1024'
+      size=resolveImageRequest({...b,modelId:model.id},b.prompt).size||'1024x1024'
     } catch { error(400,'请检查绘图模型和画幅设置') }
     return queue.submit(actor,{requestId:b.requestId,source,position:b.position,provider:model.provider,
       modelId:model.id,prompt:b.prompt,size,count:b.count??1,image:b.image},others)

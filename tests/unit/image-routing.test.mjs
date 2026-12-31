@@ -21,21 +21,32 @@ const models = [
   { provider: 'agnes', id: 'agnes-image-2.5-flash', capabilities: { image: true } },
   { provider: 'relay', id: 'gpt-image-1', capabilities: { image: true } },
 ];
-async function fixture(t, status = 200) {
+async function fixture(t, status = 200, catalog = models, bodies = []) {
   const calls = [];
   const server = http.createServer(async (req, res) => {
     let raw = ''; for await (const b of req) raw += b;
-    const body = JSON.parse(raw); calls.push(body.model);
+    const body = JSON.parse(raw); calls.push(body.model); bodies.push(body);
     const code = body.model.startsWith('agnes') ? status : 200;
     res.writeHead(code, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(code === 200 ? { data: [{ b64_json: PNG_1X1 }] } : { error: 'fixture failure' }));
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   t.after(() => { server.closeAllConnections(); server.close(); });
-  initMediaApi({ getModelList: () => models, readJsonFile: () => ({}),
+  initMediaApi({ getModelList: () => catalog, readJsonFile: () => ({}),
     resolveAuth: () => ({ key: 'fixture', baseUrl: `http://127.0.0.1:${server.address().port}/v1` }) });
   return calls;
 }
+test('Banana 原始选择、横屏画幅和像素到达本地模拟接口，不暴露原话', async t => {
+  const bodies = [];
+  const catalog = [...models, {provider:'relay',id:'banana-pro-2k'}];
+  const calls = await fixture(t, 200, catalog, bodies);
+  const exec = createMediaToolExecutor({getModelList:()=>catalog,generateMediaAsync});
+  const result = await exec('generate_image',{prompt:'cat'},{imageRequestText:'用 Banana Pro 2K 画猫，16:9'});
+  assert.deepEqual(calls,['banana-pro-2k']);
+  assert.equal(bodies[0].size,'2048x1152');
+  assert.ok(!bodies[0].prompt.includes('画猫'));
+  assert.equal(result.media.model,'relay/banana-pro-2k');
+});
 test('explicit image model reaches the selected provider, never default Agnes', async t => {
   const calls = await fixture(t);
   const r = await generateMediaAsync({ type: 'image', provider: 'relay', modelId: 'gpt-image-1' }, 'a leaf');
@@ -122,7 +133,7 @@ test('automatic selection is bounded and skips disabled or edit-only backups', (
   assert.ok(!candidates.some(m => m.provider === 'off' || m.provider === 'edit'));
 });
 
-test('automatic routing ranks 2.6 above 2.5 and keeps a bounded provider chain', () => {
+test('automatic routing ranks GPT Image 2.6 above 2.5 without jumping ahead of Agnes', () => {
   const pool = [
     { provider: 'agnes', id: 'agnes-image-2.5-flash', capabilities: { image: true } },
     { provider: 'relay', id: 'gpt-image-2.5-flare', capabilities: { image: true } },
@@ -132,8 +143,8 @@ test('automatic routing ranks 2.6 above 2.5 and keeps a bounded provider chain',
   ];
   const candidates = imageCandidates(pool);
   assert.deepEqual(candidates.map(m => `${m.provider}/${m.id}`), [
-    'aieyra/gpt-image-2.6-flare',
     'agnes/agnes-image-2.5-flash',
+    'aieyra/gpt-image-2.6-flare',
     'relay/gpt-image-2.5-flare',
   ]);
 });

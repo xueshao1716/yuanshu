@@ -1608,7 +1608,8 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   const runMediaEffect = async (intent, index) => {
     const effectStore = runContext?.effects;
     const runId = runContext?.runId;
-    if (!effectStore || !runId) return generateMediaAsync(intent, mediaPrompt);
+    const observations = { requestText: emotionInput.message || message };
+    if (!effectStore || !runId) return generateMediaAsync(intent, mediaPrompt, observations);
     const key = canonicalStepKey(`media:${intent.type}`, { intent, prompt: mediaPrompt }, { turn: 0, index });
     const reservation = effectStore.begin(runId, key, {
       toolName: `media:${intent.type}`,
@@ -1623,7 +1624,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
       return { type: intent.type === "tts" ? "audio" : intent.type, error: "上次媒体任务状态不确定，请确认上游任务后再重试", uncertain: true };
     }
     try {
-      const result = await generateMediaAsync(intent, mediaPrompt);
+      const result = await generateMediaAsync(intent, mediaPrompt, observations);
       const decorated = result
         ? { ...result, __effectKey: key }
         : { type: intent.type === "tts" ? "audio" : intent.type, error: "媒体模型未返回结果", __effectKey: key };
@@ -1938,6 +1939,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     resumeCheckpointKind: !creativeClarification && runContext?.resume ? runContext.checkpoint?.checkpointKind : null,
     resumeToolPlan: !creativeClarification && runContext?.resume && runContext.checkpoint?.checkpointKind === "tool_plan" ? runContext.checkpoint?.toolPlan : null,
     executionContext: { runId: runContext?.runId, executionIdentity: runContext?.executionIdentity, sessionId: runContext?.sessionId, attempt: runContext?.attempt, onEvent: runContext?.onEvent, aibodyContext: runContext?.aibodyContext, history,
+      imageRequestText: emotionInput.message || message,
       enqueueImage: taskStage ? undefined : runContext?.enqueueImage },
   };
   // 2026-11-04：主对话也要能换通道。

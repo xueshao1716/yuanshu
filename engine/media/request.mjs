@@ -1,3 +1,4 @@
+import { bananaModel } from '../../shared/model-capabilities.mjs';
 // 尺寸属于请求参数，不是提示词魔法。此表是默认请求尺寸，并非上游能力声明。
 const SIZES = { '1:1': '1024x1024', '2:3': '1024x1536', '3:2': '1536x1024',
   '3:4': '960x1280', '4:3': '1280x960', '4:5': '1024x1280', '5:4': '1280x1024',
@@ -25,12 +26,24 @@ export function resolveImageRequest(args = {}, prompt = '') {
   if (!size && !ratio) {
     const pixels = String(prompt).match(/\b(\d{2,4})\s*[xX×*]\s*(\d{2,4})\s*(?:pixels?\b|px\b|像素)/i);
     if (pixels && +pixels[1] >= 64 && +pixels[2] >= 64 && +pixels[1] <= 8192 && +pixels[2] <= 8192) {
-      return { size: `${+pixels[1]}x${+pixels[2]}` };
+      return resolveImageRequest({ ...args, size: `${+pixels[1]}x${+pixels[2]}` });
     }
     const explicit = String(prompt).match(/\b(\d{1,2})\s*[:：]\s*(\d{1,2})\b/);
     if (explicit && +explicit[1] && +explicit[2] && SIZES[ratioKey(explicit[0])]) ratio = ratioKey(explicit[0]);
     else if (/横版|横屏|宽屏|宽幅|landscape/i.test(prompt)) ratio = '16:9';
     else if (/竖版|竖屏|纵版|长图|vertical|portrait/i.test(prompt)) ratio = '9:16';
+  }
+  const tier = bananaModel(args.modelId)?.tier;
+  if (tier) {
+    const edge = tier * 1024;
+    if (size && Math.max(...size.split('x').map(Number)) !== edge)
+      throw Error(`Banana ${tier}K 型号与请求像素 ${size} 冲突，请核对尺寸`);
+    if (!size) {
+      const [w,h] = (ratio || '1:1').split(':').map(Number);
+      const scale = edge / Math.max(w,h);
+      if (Math.min(w,h)*scale < 64) throw Error('Banana 画幅过窄');
+      size = Math.round(w*scale)+'x'+Math.round(h*scale);
+    }
   }
   if (ratio && !size && !SIZES[ratio]) throw new Error(`暂未配置比例 ${ratio} 的默认尺寸，请明确传 size（宽x高）`);
   if (size && ratio) {

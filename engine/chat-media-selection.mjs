@@ -1,4 +1,6 @@
 import { effectiveCapabilities } from '../shared/model-capabilities.mjs';
+import { bananaRequest, matchBanana } from './media/banana.mjs';
+import { resolveImageRequest } from './media/request.mjs';
 import { canonicalStepKey } from './run-effects.mjs';
 import { mediaDeliveryKey } from './media/embed.mjs';
 import { persistYuanshuUser, persistYuanshuAssistant, resumePersistenceState } from './yuanshu-session.mjs';
@@ -75,10 +77,13 @@ export async function runSelectedMedia({ req, res, entry, generation, model, kin
     if (decision.action === 'blocked') throw new Error('上次媒体请求结果尚未确认，已阻止重复生成；请检查已有产物或上游任务');
     let media = decision.result;
     if (decision.action === 'execute') {
+      const request = kind === 'image' && bananaRequest(message);
+      if (request) matchBanana([model], request);
+      const size = kind === 'image' ? resolveImageRequest({modelId:model.id}, message).size : undefined;
       started = true;
       emit('note', { text: `正在使用 ${model.provider}/${model.id} 生成${kind === 'image' ? '图片' : '视频'}…` });
       const result = await bounded(() => kind === 'image'
-        ? generateImage(model.provider, model.id, message, undefined, undefined, { signal })
+        ? generateImage(model.provider, model.id, message, size, undefined, { signal })
         : generateVideo(model.provider, model.id, message, { signal }));
       const url = kind === 'image' ? result : result?.video;
       if (!url) throw new Error(result?.error || '所选模型没有返回媒体结果');

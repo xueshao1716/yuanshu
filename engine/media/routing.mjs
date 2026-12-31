@@ -1,13 +1,17 @@
 import { effectiveCapabilities } from '../../shared/model-capabilities.mjs';
+import { bananaRequest, matchBanana } from './banana.mjs';
 
 export function imageCandidates(models, intent = {}, prompt = '') {
   let hits = models.filter(m => m.enabled !== false && effectiveCapabilities(m).image);
   const provider = String(intent.provider || '').trim();
   const modelId = String(intent.modelId || '').trim();
   let explicit = !!(provider || modelId);
+  const banana = bananaRequest(prompt);
   if (explicit) {
     hits = hits.filter(m => (!provider || m.provider === provider) && (!modelId || m.id === modelId));
-  } else {
+  }
+  if (banana) return [matchBanana(hits, banana)];
+  if (!explicit) {
     // Only an instruction prefix selects a family; descriptive/quoted prompt content is not a selector.
     const prefix = String(prompt).trim();
     const named = hits.filter(m => prefix.startsWith(`用 ${m.id} `) || prefix.startsWith(`用${m.id}画`) || prefix.startsWith(`使用 ${m.id} `));
@@ -16,26 +20,21 @@ export function imageCandidates(models, intent = {}, prompt = '') {
       hits = hits.filter(m => /^gpt-image-/i.test(m.id)); explicit = true;
     }
   }
+  if (!modelId) hits = hits.filter(m => !/(?:^|[-_:])(edit|upscale|batch)(?:[-_:]|$)/i.test(m.id));
   if (!hits.length) throw new Error(explicit ? '指定的绘图模型未配置或不存在，请用 list_channels 核对 provider / modelId' : '未配置可用绘图模型');
-  // Parse the highest numeric model version instead of maintaining a brittle list
-  // of special cases (2.6 must naturally outrank 2.5, 2.0, and 1.x).
-  const versionOf = id => {
-    const versions = [...String(id).matchAll(/(?:^|[-_.])([0-9]+)(?:\.([0-9]+))?(?=[-_.]|$)/g)];
-    if (!versions.length) return -1;
-    return Math.max(...versions.map(([, major, minor = '0']) => Number(`${major}.${minor}`)));
-  };
-  const rank = m => {
-    const id = String(m.id || '').toLowerCase();
-    return {
-      version: versionOf(id),
-      latest: id.includes('latest') ? 1 : 0,
-      pro: id.includes('pro') ? 1 : 0,
-    };
-  };
-  hits.sort((a, b) => {
-    const ar = rank(a), br = rank(b);
-    return br.version - ar.version || br.latest - ar.latest || br.pro - ar.pro;
+  // Preserve catalog slots across families; compare versions only within a family.
+  const groups = new Map();
+  const slots = hits.map(m => {
+    const id = m.id.toLowerCase().split('/').pop();
+    const version = /(?:^|[-_])v?(\d+(?:\.\d+)*)(?=[-_]|$)/.exec(id);
+    const family = version ? id.slice(0, version.index) : id;
+    if (!groups.has(family)) groups.set(family, []);
+    const group = groups.get(family);
+    group.push({ model:m, version:version?.[1] || '' });
+    return group;
   });
+  for (const group of groups.values()) group.sort((a,b) => b.version.localeCompare(a.version,'en',{numeric:true}));
+  hits = slots.map(group => group.shift().model);
   // Explicit selection must never silently become another model. Auto uses a
   // short, provider-diverse chain so one unhealthy provider cannot dominate.
   if (explicit) return [hits[0]];
