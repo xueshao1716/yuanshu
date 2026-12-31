@@ -11,6 +11,8 @@
 // 产出：记忆/运行时/今日建议.json（当天有效），采纳的进 lingxi（牵挂）台账，成为可追踪的目标。
 import fs from "node:fs";
 import path from "node:path";
+import { readGoals, recordGoal } from './idea-goals.mjs';
+export { readGoals, GOALS_FILE, completeStep } from './idea-goals.mjs';
 
 export const IDEAS_FILE = path.join("记忆", "运行时", "今日建议.json");
 /** 建议只在当天有意义；隔天不提示。 */
@@ -158,27 +160,18 @@ export function acceptIdea({ wsRoot, id, addLingXi, now = Date.now() } = {}) {
   if (!hit) return { ok: false, error: '没有这条建议（可能今天还没生成）' };
   if (typeof addLingXi !== 'function') return { ok: false, error: '牵挂台账未接入' };
   const steps = breakDownIdea(hit.text);
-  const r = addLingXi(wsRoot, {
-    text: String(hit.text).slice(0, 200), source: 'user',
-    note: `今日建议采纳（分 ${hit.score}）${steps.length ? ` · 拆成 ${steps.length} 步` : ''}`,
+  const result = recordGoal({
+    wsRoot, text: String(hit.text), steps, fromIdea: hit.id, score: hit.score, now,
+    addLingXi: () => addLingXi(wsRoot, {
+      text: String(hit.text).slice(0, 200), source: 'user',
+      note: `今日建议采纳（分 ${hit.score}）${steps.length ? ` · 拆成 ${steps.length} 步` : ''}`,
+    }),
   });
-  // 记进「目标执行」台账：采纳不是终点，要有可勾的步骤
-  try {
-    const goals = readGoals(wsRoot);
-    goals.push({
-      id: `goal:${now.toString(36)}`,
-      text: String(hit.text).slice(0, 200),
-      fromIdea: hit.id,
-      score: hit.score,
-      createdAt: now,
-      steps: steps.map((s, i) => ({ id: i + 1, text: s, done: false })),
-    });
-    writeGoals(wsRoot, goals);
-  } catch {}
+  if (!result.ok) return result;
   doc.items = (doc.items || []).filter((x) => x.id !== id);
   doc.acceptedAt = now;
   writeIdeas(wsRoot, doc);
-  return { ok: true, lingxi: r, steps };
+  return { ...result, steps };
 }
 
 /**
@@ -205,38 +198,6 @@ export function breakDownIdea(text) {
     else merged.push(p);
   }
   return merged.slice(0, 4).map((s) => s.slice(0, 120));
-}
-
-export const GOALS_FILE = path.join('记忆', '运行时', '目标执行.json');
-
-function goalsPath(wsRoot) { return path.join(String(wsRoot || '.'), GOALS_FILE); }
-
-export function readGoals(wsRoot) {
-  try {
-    const raw = JSON.parse(fs.readFileSync(goalsPath(wsRoot), 'utf8'));
-    return Array.isArray(raw?.items) ? raw.items : [];
-  } catch { return []; }
-}
-
-function writeGoals(wsRoot, items) {
-  const file = goalsPath(wsRoot);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify({ items: items.slice(-50) }, null, 2), 'utf8');
-  return items;
-}
-
-/** 勾掉某一步（让她做完一步就记一下，别整条目标模糊地"进行中"）。 */
-export function completeStep({ wsRoot, goalId, stepId, now = Date.now() } = {}) {
-  const goals = readGoals(wsRoot);
-  const g = goals.find((x) => x.id === goalId);
-  if (!g) return { ok: false, error: '没有这个目标' };
-  const s = (g.steps || []).find((x) => x.id === Number(stepId));
-  if (!s) return { ok: false, error: '没有这一步' };
-  s.done = true;
-  s.doneAt = now;
-  writeGoals(wsRoot, goals);
-  const left = (g.steps || []).filter((x) => !x.done).length;
-  return { ok: true, left };
 }
 
 /** 环境事实里的目标进度（有未完成步骤才说）。 */
