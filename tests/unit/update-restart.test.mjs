@@ -1,32 +1,112 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import net from 'node:net';
-import { createUpdateRestart, watchdogAlive } from '../../engine/update-restart.mjs';
+import { setTimeout as wait } from 'node:timers/promises';
+import { createUpdateRestart } from '../../engine/update-restart.mjs';
 
-// 2026-10-07 真机：另一台电脑更新后服务退出，没有守护拉起。
-test('no watchdog: spawn one detached before exiting', async () => {
-  const spawned = [], exits = [];
-  const r = createUpdateRestart({ root: 'D:/app', alive: async () => false, delayMs: 5, execPath: 'node',
-    spawn: (file, args, opts) => { spawned.push({ file, args, opts }); return { unref() {} }; }, exit: c => exits.push(c) });
-  assert.deepEqual(await r(), { guarded: false });
-  assert.equal(spawned.length, 1);
-  assert.match(spawned[0].args[0].split(String.fromCharCode(92)).join('/'), /D:\/app\/watchdog\.cjs$/);
-  assert.equal(spawned[0].opts.detached, true);
-  await new Promise(x => setTimeout(x, 20));
-  assert.deepEqual(exits, [0]);
+const root = 'D:\\元枢 Test\\app';
+const node = 'D:\\元枢 Test\\runtime\\node\\node.exe';
+const script = 'D:\\元枢 Test\\launcher\\service.cjs';
+function fixture() {
+  const runtime = {
+    platform: 'win32', pid: 33, ppid: 22, cwd: () => root, execPath: node,
+    argv: [node, root + '\\server.mjs'],
+    env: { YUANSHU_APP: root, YUANSHU_RUNTIME: 'D:\\元枢 Test\\runtime',
+      YUANSHU_CWD: 'E:\\数据', YUANSHU_LAN: '1' },
+  };
+  const evidence = {
+    servicePid: 11, state: 'Running', hostPath: 'D:\\元枢 Test\\launcher\\YuanshuServiceHost.exe',
+    parentPid: 22, parentHostPid: 11, parentPath: node, command: '"' + node + '" "' + script + '"',
+    hostStarted: 100, parentStarted: 110, serverStarted: 120,
+    guardOwner: 22, serverOwner: 33, address: '::',
+  };
+  const effects = [], logs = [];
+  const options = {
+    kind: 'install', root, runtime, inspect: async () => evidence,
+    exit: code => effects.push(['exit', code]), delayMs: 1, log: line => logs.push(line),
+    // Tripwires for the old port-only / detached-spawn fallback.
+    alive: async () => true, spawn: () => effects.push(['spawn']),
+  };
+  return { options, evidence, runtime, effects, logs };
+}
+
+test('任务托管、未知、源码均留在原进程，不拉起守护，即使守护端口碰巧开放', async () => {
+  for (const kind of ['git', undefined, 'task', 'install']) {
+    const { options, evidence, effects, logs } = fixture();
+    options.kind = kind;
+    evidence.parentHostPid = 99; // wscript, not the running SCM service
+    if (kind === 'git') options.alive = async () => false;
+    const result = await createUpdateRestart(options)();
+    await wait(10);
+    assert.deepEqual(effects, []);
+    assert.equal(result, false);
+    assert.match(logs.join(''), /手动重启|人工重启/);
+  }
 });
-test('watchdog present: just exit, never start a second one', async () => {
-  let spawned = 0; const exits = [];
-  const r = createUpdateRestart({ root: 'D:/app', alive: async () => true, delayMs: 5, spawn: () => { spawned++; }, exit: c => exits.push(c) });
-  assert.deepEqual(await r(), { guarded: true });
-  await new Promise(x => setTimeout(x, 20));
-  assert.equal(spawned, 0); assert.deepEqual(exits, [0]);
+
+test('安装目录、服务链、日志工作区、监听归属或探测结果有疑点时均拒绝退出', async () => {
+  const cases = [
+    f => { f.options.kind = 'git'; },
+    f => { f.options.kind = undefined; },
+    f => { f.runtime.platform = 'linux'; },
+    f => { f.runtime.cwd = () => 'C:\\other'; },
+    f => { f.runtime.argv[1] = 'C:\\other\\server.mjs'; },
+    f => { f.runtime.execPath = 'C:\\node.exe'; },
+    f => { f.runtime.env.YUANSHU_APP = 'C:\\other'; },
+    f => { f.runtime.env.YUANSHU_RUNTIME = 'C:\\other'; },
+    f => { f.runtime.env.YUANSHU_CWD = 'relative'; },
+    f => { f.runtime.env.YUANSHU_PORT = '8888'; },
+    f => { delete f.runtime.env.YUANSHU_LAN; },
+    f => { f.evidence.state = 'Stopped'; },
+    f => { f.evidence.hostPath = 'C:\\other\\launcher\\YuanshuServiceHost.exe'; },
+    f => { f.evidence.command += ' --other'; },
+    f => { f.evidence.command = '"' + node + '" "C:\\other\\launcher\\service.cjs"'; },
+    f => { f.evidence.parentPath = 'C:\\node.exe'; },
+    f => { f.evidence.parentPid = 99; },
+    f => { f.evidence.hostStarted = '1'; },
+    f => { f.evidence.parentStarted = null; },
+    f => { f.evidence.hostStarted = 111; },
+    f => { f.evidence.parentStarted = 121; },
+    f => { f.evidence.guardOwner = 44; },
+    f => { f.evidence.serverOwner = 44; },
+    f => { f.evidence.address = '127.0.0.1'; },
+    f => { f.options.inspect = async () => { throw new Error('access denied'); }; },
+    f => { f.options.inspect = async () => null; },
+  ];
+  await Promise.all(cases.map(async mutate => {
+    const f = fixture();
+    mutate(f);
+    assert.equal(await createUpdateRestart(f.options)(), false, String(mutate));
+    await wait(10);
+    assert.deepEqual(f.effects, [], String(mutate));
+  }));
 });
-test('watchdogAlive detects a listener on the singleton port', async () => {
-  const srv = net.createServer().listen(0, '127.0.0.1');
-  await new Promise(x => srv.once('listening', x));
-  const port = srv.address().port;
-  assert.equal(await watchdogAlive({ port }), true);
-  await new Promise(x => srv.close(x));
-  assert.equal(await watchdogAlive({ port }), false);
+
+test('仅交还已核实的同目录安装版服务守护，保留显式本机监听、工作区和日志', async () => {
+  for (const host of ['::', '127.0.0.1']) {
+    const { options, effects, runtime, evidence } = fixture();
+    if (host === '127.0.0.1') runtime.env.YUANSHU_HOST = host;
+    evidence.address = host;
+    Object.freeze(runtime.env);
+    assert.equal(await createUpdateRestart(options)(), true);
+    assert.deepEqual(effects, []);
+    await wait(10);
+    assert.deepEqual(effects, [['exit', 0]]);
+  }
+});
+
+test('等待响应发出时守护消失，退出前复核失败仍保留原进程', async () => {
+  const { options, evidence, effects, logs } = fixture();
+  assert.equal(await createUpdateRestart(options)(), true);
+  evidence.guardOwner = null;
+  await wait(10);
+  assert.deepEqual(effects, []);
+  assert.match(logs.join(''), /手动重启|人工重启/);
+});
+
+test('等待退出时工作区或日志目标变化也不能交给原守护', async () => {
+  const { options, runtime, effects } = fixture();
+  assert.equal(await createUpdateRestart(options)(), true);
+  runtime.env.YUANSHU_CWD = 'E:\\其他工作区';
+  await wait(10);
+  assert.deepEqual(effects, []);
 });
