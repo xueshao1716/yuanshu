@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import vm from 'node:vm';
+import { requiresCodeRoot } from '../../engine/repo-root.mjs';
 import { once } from 'node:events';
 import { json, readBody } from '../../engine/http-utils.mjs';
 import { verifyTicket, ticketScopeForPath } from '../../engine/media-ticket.mjs';
@@ -33,7 +34,8 @@ async function serve(t) {
   const run = store.create({ sessionId: 's1', clientRequestId: 'r1', message: 'fixture only', backgroundRecovery: { scope: wsRoot } });
   store.update(run.id, { status: 'failed', error: 'fixture failure' });
   const service = createBehaviorExperiments({ wsRoot, rootDir });
-  const context = vm.createContext({ URL, observeHttpRequest, respondHttpError, reactStatic: null, console: { log() {}, warn() {} },
+  const context = vm.createContext({
+    requiresCodeRoot, URL, observeHttpRequest, respondHttpError, reactStatic: null, console: { log() {}, warn() {} },
     CONFIG: { token: 'fixture-token' }, corsPolicy: { headers: () => ({}) }, WORKSHOP_PAGES: {}, json,
     // AUTH-003：checkAuth 的票据分支用真实实现
     verifyTicket, ticketScopeForPath,

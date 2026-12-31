@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import vm from 'node:vm';
+import { requiresCodeRoot } from '../../engine/repo-root.mjs';
 import path from 'node:path';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
@@ -189,6 +190,7 @@ async function serve(t, routes) {
   configureTicketKey(TOKEN);
   const warnings = [];
   const context = vm.createContext({
+    requiresCodeRoot,
     URL, observeHttpRequest, respondHttpError,
     console: { log() {}, warn: (...args) => warnings.push(args.join(' ')) },
     CONFIG: { token: TOKEN },

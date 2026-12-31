@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import vm from 'node:vm';
+import { requiresCodeRoot } from '../../engine/repo-root.mjs';
 import { once } from 'node:events';
 import { createStaticServer } from '../../lib/static.mjs';
 import { json } from '../../engine/http-utils.mjs';
@@ -32,6 +33,7 @@ async function serve(t) {
     fs.writeFileSync(path.join(root, file), 'fixture');
   }
   const context = vm.createContext({
+    requiresCodeRoot,
     URL, observeHttpRequest, respondHttpError, console: { log() {}, warn() {} }, CONFIG: { token: 'cache-test-token' },
     // AUTH-003：checkAuth 的票据分支（实测实现，不是替身）
     verifyTicket, ticketScopeForPath,

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import vm from 'node:vm';
+import { requiresCodeRoot } from '../../engine/repo-root.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
@@ -22,6 +23,7 @@ const auth = source.slice(source.indexOf('function checkAuth(req)'), source.inde
 
 export async function serveProductionCallback(t, routes, overrides = {}) {
   const context = vm.createContext({
+    requiresCodeRoot,
     URL, observeHttpRequest, respondHttpError, console: { log() {}, warn() {} }, CONFIG: { token: 'route-test-token' },
     // AUTH-003：checkAuth 会查票据（ticketScopeForPath/verifyTicket 是 engine/media-ticket.mjs 的实测实现）
     verifyTicket, ticketScopeForPath,
@@ -51,6 +53,23 @@ export async function serveProductionCallback(t, routes, overrides = {}) {
   t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
   return `http://127.0.0.1:${server.address().port}`;
 }
+
+test('authenticated code operations fail closed when no source is configured; ledger is still readable', async t => {
+  let writes = 0;
+  const routes = [
+    ['POST', '/api/selfchange/apply', res => { writes++; json(res, 200, {}); }],
+    ['GET', '/api/self-change/admissions', res => json(res, 200, { items: [] })],
+  ];
+  const base = await serveProductionCallback(t, routes, { repoProblem: () => '未配置独立开发仓' });
+  const headers = { Authorization: 'Bearer route-test-token' };
+  const denied = await fetch(base + '/api/selfchange/apply', { headers, method: 'POST' });
+  assert.equal(denied.status, 409);
+  assert.equal((await denied.json()).code, 'code_root_unavailable');
+  assert.equal(writes, 0);
+  const ledger = await fetch(base + '/api/self-change/admissions', { headers });
+  assert.equal(ledger.status, 200);
+  assert.deepEqual(await ledger.json(), { items: [] });
+});
 
 test('production HTTP requests never grow or replace the registered route table', async t => {
   const routes = [['GET', '/probe', res => json(res, 200, { ok: true })]];
