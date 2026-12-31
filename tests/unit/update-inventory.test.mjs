@@ -110,6 +110,37 @@ for (const [reason, change, expected] of [
   assert.equal(f.run('rev-parse', 'HEAD'), f.initial.target);
 });
 
+for (const [kind, reason, change] of [
+  ['source', '新版新增技能', f => f.put('skills/new/SKILL.md', 'new')],
+  ['install', '新版深层懒加载缺包', f => f.put('frontend/dist/assets/lazy.js', 'import("./missing.js")')],
+]) test('受检回滚只以旧目标为基线：' + reason, async t => {
+  const f = fixture(t, kind);
+  change(f);
+  const { target: targetSha } = f.target();
+  f.run('switch', '-q', '--detach', targetSha);
+  const state = { kind, targetSha, previousSha: f.initial.target, previousVersion: '1.0.0' };
+  const args = { ...f.initial, state };
+  await assert.rejects(preflight(f.initial), /skills\/new|missing\.js/);
+  const snapshot = await preflight(args);
+  f.put('engine/state.mjs', 'user edit');
+  await assert.rejects(preflight(args), /engine\/state\.mjs/);
+  f.put('engine/state.mjs', 'export const ready = true');
+  f.run('switch', '-q', '--detach', args.target);
+  await verify({ ...args, snapshot });
+  f.remove('node_modules/ws/package.json');
+  await assert.rejects(verify({ ...args, snapshot }), /ws/);
+  await preflight({ ...args, state: { ...state, rollbackStarted: true } });
+});
+
+test('受检回滚仍拒绝不匹配的留档和旧目标深层缺包', async t => {
+  const f = fixture(t);
+  f.put('frontend/dist/assets/lazy.js', 'import("./lost.js")');
+  const args = f.target();
+  const state = { kind: args.kind, targetSha: f.initial.target, previousSha: args.target, previousVersion: '1.0.0' };
+  await assert.rejects(preflight({ ...args, state: { ...state, previousSha: state.targetSha } }), /留档/);
+  await assert.rejects(preflight({ ...args, state }), /lost\.js/);
+});
+
 test('源码核对开发工具、命令垫片和全部跟踪文件；缺失 MCP 可以补装但不可带病重启', async t => {
   const { remove, put, initial } = fixture(t);
   const sdk = 'mcp-server/node_modules/@modelcontextprotocol/sdk/package.json';

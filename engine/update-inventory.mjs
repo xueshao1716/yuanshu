@@ -38,7 +38,7 @@ async function disk(root, git, ref, files) {
   }
 }
 
-async function inventory({ root, kind, git }, ref, files, current) {
+async function inventory({ root, kind, git }, ref, files, current, deep = !current) {
   // 候选版本只读有变化的清单、核心模块与主包。不能对数千份文件逐个启动 Git。
   async function read(file) {
     if (!files.has(file)) throw Error('提交缺少文件：' + file);
@@ -53,7 +53,7 @@ async function inventory({ root, kind, git }, ref, files, current) {
   if (!version) throw Error('缺少版本信息');
   const deps = await dependencies(view, version);
   const features = await capabilities(view);
-  const ui = await frontend(view, version, !current);
+  const ui = await frontend(view, version, deep);
   return { ref, version, files, deps, features, ui };
 }
 
@@ -64,12 +64,23 @@ function compare(before, after) {
     if (!after.deps.features.has(name)) throw Error('依赖或命令缺失：' + name);
 }
 
-export async function preflight({ root, kind, git, target }) {
+export async function preflight({ root, kind, git, target, state }) {
   if (!['source', 'install'].includes(kind) || !/^[0-9a-f]{40}$/.test(target)) throw Error('清单目标不明确');
   const ref = (await output(git, ['rev-parse', 'HEAD'])).trim();
   if (!/^[0-9a-f]{40}$/.test(ref)) throw Error('无法确认当前提交');
   const files = await tree(git, ref, kind);
   await disk(root, git, ref, files);
+  // 回滚处理器已核验留档与分支。坏版本仍须工作树干净，但不能要求它可运行，
+  // 也不能要求旧版拥有新版新增的功能。切换前就深查旧目标，切换后再核实落盘。
+  if (state !== undefined) {
+    if (state?.kind !== kind || state.previousSha !== target ||
+        (ref !== state.targetSha && !(ref === target && state.rollbackStarted === true)))
+      throw Error('回滚留档与清单不匹配');
+    const expected = await inventory({ root, kind, git }, target,
+      ref === target ? files : await tree(git, target, kind), files, true);
+    if (expected.version !== state.previousVersion) throw Error('回滚留档与目标版本不匹配');
+    return { root, kind, before: null, expected, pending: await checkInstalled(root, expected.deps) };
+  }
   const before = await inventory({ root, kind, git }, ref, files);
   const expected = ref === target ? before :
     await inventory({ root, kind, git }, target, await tree(git, target, kind), files);
@@ -86,7 +97,7 @@ export async function verify({ root, kind, git, target, snapshot }) {
   const files = snapshot.expected.files;
   await disk(root, git, ref, files);
   const actual = await inventory({ root, kind, git }, ref, files);
-  compare(snapshot.before, actual);
+  if (snapshot.before) compare(snapshot.before, actual);
   compare(snapshot.expected, actual);
   const missing = await checkInstalled(root, actual.deps);
   if (missing.length) throw Error('依赖或命令未就绪：' + missing.slice(0, 5).join('、'));
