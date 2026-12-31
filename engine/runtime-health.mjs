@@ -23,12 +23,16 @@ export function assessRuntime({now=Date.now(),admission,knowledge,cultivation,ba
     issue('backup','最近备份缺失、不完整或超过七天，请在数据保护里检查本机备份。');
   const status=now-Math.max(dream?.at||0,startedAt)>7*hour?'overdue':
     !dream?'waiting':!dream.ok?'error':dream.eligible===0?'needs-evidence':'ok';
-  if(['error','overdue'].includes(status)) issue('dream','做梦周期执行异常或已超过七小时未运行。');
+  if(status==='error') issue('dream','做梦周期采集或执行失败，请检查最近一轮日志。');
+  if(status==='overdue') issue('dream','超过七小时没有新的做梦周期记录，请检查调度和日志。');
+  // 重启后可能读回上一次的摘要。提示随本次判定重算，不能覆盖后来的故障。
+  const dreamReport={...dream,status};
+  delete dreamReport.hint;
+  if(status==='needs-evidence') dreamReport.hint='周期已完成，暂无可评分的技能样本。在「应用 → 进化引擎 → 真实任务验收」核对实际交付；合格时只勾选认可的成功调用技能，填写验收说明后点「标记合格」。未勾选技能只验收任务。';
   if(stalls.count>=3 || stalls.maxMs>=30000) issue('stall',`近期事件循环超过 5 秒的停顿有 ${stalls.count} 次，最长 ${stalls.maxMs}ms。`);
   return {at:now,issues,admission:admission?.state||'unavailable',
     knowledge:{queued:queued.length,paused,lastCommit},cultivation,
     schedule:{unconfirmed,active:tasks?.filter(t=>t.state==='active').length},
     watch:{active:duties?.filter(t=>t.state==='active').length,deferred:duties?.reduce((n,w)=>n+(w.pendingDeferred||0),0)},
-    backupAt,stalls,dream:{...dream,status,...(status==='needs-evidence'?{
-      hint:'应用 → 任务验收：请核对有成功技能调用的交付，人工认可技能后才能用于学习。'}:{})}};
+    backupAt,stalls,dream:dreamReport};
 }

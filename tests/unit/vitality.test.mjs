@@ -14,7 +14,7 @@ import {
   MECHANISMS, auditVitality, auditOne, summarize, countStates, stateLabel,
   resolveThreshold, toMs, pick, rowMatches, globMatchName, formatTime, humanAge,
 } from "../../engine/vitality.mjs";
-import { parseArgs, exitCodeFor, renderTable } from "../../scripts/vitality.mjs";
+import { parseArgs, exitCodeFor, renderTable, renderFindings } from "../../scripts/vitality.mjs";
 
 const DAY = 86400000;
 const mkWs = () => fs.mkdtempSync(path.join(os.tmpdir(), "vitality-"));
@@ -188,7 +188,7 @@ describe("never 与 unknown 的界线：从没写过 vs 文件都没有", () => 
       mechanisms: [{ id: "g", name: "报告", kind: "glob", paths: ["记忆/运行时"], pattern: "报告-*.md", staleAfterMs: DAY, criterion: "", note: "" }],
     }).items[0];
     assert.equal(it.state, "never");
-    assert.match(it.detail, /一份都没写出来/);
+    assert.match(it.detail, /未找到 报告/);
   });
 });
 
@@ -400,7 +400,67 @@ describe("summarize 的措辞", () => {
     assert.match(bg.issues[0].look, /后台定时驱动/);
     assert.match(bg.issues[0].look, /策略层/);
     const manual = summarize(mkAudit([{ id: "c", name: "丙", state: "never", count: 0, detail: "", code: "", cadence: "manual" }]));
-    assert.match(manual.issues[0].look, /手动驱动/);
+    assert.deepEqual(manual.issues, []);
+    assert.match(manual.onDemand[0].look, /按需/);
+  });
+
+  test("按需三项保留原始记录、时间和自证失败，缺失和过期都不触发自动告警", () => {
+    const wsRoot = mkWs(), now = Date.now();
+    writeJsonl(wsRoot, "记忆/运行时/自证记录.jsonl", [{ at: now - 16 * DAY, ok: false, reason: "校验失败" }]);
+    writeJson(wsRoot, "记忆/运行时/关系.json", { lastAt: now, interactions: 1 });
+    const audit = auditVitality({ wsRoot, now, mechanisms: MECHANISMS.filter(m => m.cadence === "manual" || m.id === "relationship") });
+    const s = summarize(audit);
+    assert.deepEqual(audit.counts, { total: 4, fresh: 1, stale: 1, never: 1, unknown: 1 });
+    assert.equal(audit.ok, true);
+    assert.deepEqual(s.counts, audit.counts);
+    assert.deepEqual(s.automaticCounts, { total: 1, fresh: 1, stale: 0, never: 0, unknown: 0 });
+    assert.equal(s.needsAttention, 0);
+    assert.equal(s.ok, true);
+    assert.deepEqual(s.issues, []);
+    assert.deepEqual(s.unknown, []);
+    assert.deepEqual(s.onDemand.map(i => [i.id, i.state]), [["forget-report", "never"], ["self-proof", "stale"], ["admission", "unknown"]]);
+    assert.equal(s.onDemand[1].lastAt, now - 16 * DAY);
+    assert.match(s.flags[0].note, /校验失败/);
+    assert.match(s.line, /按需/);
+    assert.doesNotMatch(s.line, /要处理/);
+    assert.equal(exitCodeFor(s, true), 0);
+    assert.match(renderTable(audit), /按需/);
+    assert.match(renderFindings(s), /按需[\s\S]*遗忘[\s\S]*自证[\s\S]*准入/);
+    assert.doesNotMatch(renderFindings(s), /从没跑过|一次都没被调用|要处理/);
+  });
+
+  test("自动项不可判仍受 strict 约束，不能归因于未跑；停更照常报错", () => {
+    const missing = summarize(mkAudit([
+      { name: "后台", cadence: "background", state: "unknown", evidence: "test.json" },
+      { name: "手动", cadence: "manual", state: "fresh" },
+    ]));
+    assert.doesNotMatch(missing.unknown[0].look, /没被调用|全挡了|没跑过/);
+    assert.match(missing.unknown[0].look, /权限/);
+    assert.equal(exitCodeFor(missing), 0);
+    assert.equal(exitCodeFor(missing, true), 2);
+    assert.equal(missing.onDemand[0].state, "fresh");
+    const mixed = summarize(mkAudit([
+      { name: "后台", cadence: "background", state: "stale" },
+      { name: "手动", cadence: "manual", state: "never" },
+    ]));
+    assert.equal(mixed.needsAttention, 1);
+    assert.equal(exitCodeFor(mixed), 2);
+  });
+
+  test("台账全是坏行时不可判，不等于台账为空", () => {
+    const ws = mkWs();
+    writeJsonl(ws, "记忆/运行时/探针.jsonl", ["非 JSON"]);
+    const it = auditOneOf(ws);
+    assert.equal(it.state, "unknown");
+    assert.match(it.detail, /坏行 1/);
+  });
+
+  test("部分坏行不掩盖有可读记录但未命中的自动项", () => {
+    const ws = mkWs();
+    writeJsonl(ws, "记忆/运行时/探针.jsonl", ["非 JSON", { tool: "bash", at: Date.now() }]);
+    const it = auditOneOf(ws, { cadence: "turn", match: { field: "tool", equals: "verify_check" } });
+    assert.equal(it.state, "never");
+    assert.match(it.detail, /坏行 1/);
   });
 });
 

@@ -13,7 +13,7 @@
 //
 // ---- 四种状态（定义是这份模块的核心，别混）----
 //   fresh   证据源在，最后一次产出在阈值内          → 机制确实在产出
-//   stale   证据源在，最后产出已超阈值              → 以前能产出，现在停了
+//   stale   证据源在，最后产出已超阈值              → 手动机制仅作记录，不计自动健康
 //   never   证据源在，但**从来没有过一条匹配的产出** → 载体建起来了，一次账都没落过
 //   unknown 证据源本身不存在 / 读不到 / 解析不了     → 没有证据可判，**永远不许当 fresh**
 //
@@ -59,7 +59,7 @@ const FUTURE_GRACE_MS = 5 * 60000;
  *   cadence      驱动方式："turn" 对话轮末才写 / "background" 后台定时 / "manual" 人要主动跑
  *                —— 判红之后第一个该问的是"它有没有机会产出"，cadence 就是这个问题的答案：
  *                对话轮驱动的机制在"今天一轮都没聊"时是 never/unknown 完全正常；
- *                后台驱动的机制在同样情况下，就是策略层把它全挡住了。两者处置完全不同。
+ *                后台驱动的机制需核对调度、产出条件和落盘情况。
  *   lastRowFlag  （可选）jsonl 最后一条的额外判词：返回字符串则附进 detail
  *
  * 阈值取值理由写在各 note 里。总的原则：按**这机制本来的节奏**定，
@@ -91,7 +91,7 @@ export const MECHANISMS = Object.freeze([
     countPath: "interactions",
     staleAfterMs: 3 * DAY,
     criterion: "lastAt ≤3 天 且 interactions > 0",
-    note: "每轮对话轮末记一次互动（unified-chat 收轮处）。文件由第一次互动创建，所以'文件都没有'就是一次互动都没记成。",
+    note: "每轮对话轮末记一次互动（unified-chat 收轮处）。无记录时请核对工作区、读取权限及落盘情况。",
     code: "engine/relationship.mjs",
   },
   {
@@ -153,7 +153,7 @@ export const MECHANISMS = Object.freeze([
     pattern: "遗忘报告-*.md",
     staleAfterMs: 30 * DAY,
     criterion: "最近一份 遗忘报告-*.md ≤30 天",
-    note: "手动 CLI（scripts/forget-scan.mjs --apply）才写报告，没接任何自动流程。按设计可能从来没有过——真没有就是 unknown；有但超 30 天，说明这习惯没立起来。",
+    note: "按需清理后核对遗忘报告。报告时间仅供参考，不代表需要再次清理。",
     code: "engine/memory-forget.mjs",
   },
   {
@@ -165,7 +165,7 @@ export const MECHANISMS = Object.freeze([
     timeField: "at",
     staleAfterMs: 14 * DAY,
     criterion: "最后一条自证 ≤14 天",
-    note: "改自己代码前跑 verify 才落一条。它只能证明'有人试着自证过'，不能证明'改动入库了'——那看下一项。",
+    note: "按需核对自改验证结果。自证记录不代表改动已获准入。",
     code: "engine/self-change-admit.mjs",
     lastRowFlag: (row) => (row && row.ok === false
       ? `最后一条自证是失败的（${String(row.reason || "见记录").slice(0, 60)}）`
@@ -180,7 +180,7 @@ export const MECHANISMS = Object.freeze([
     timeField: "at",
     staleAfterMs: 14 * DAY,
     criterion: "最后一条准入 ≤14 天",
-    note: "和自证分开：自证跑过 ≠ 准入通过。合在一起会把'自证跑了一次失败'读成'准入在工作'。这条 0 行 = 一次改动都没真进库。",
+    note: "按需核对自改准入记录。缺少记录无法判断改动是否入库。",
     code: "engine/self-change-admit.mjs",
   },
   {
@@ -279,7 +279,7 @@ function probeJsonl(file, item) {
   const lines = text.split(/\r?\n/);
   let total = 0;      // 非空行数（用来区分"文件空着"和"行不少但一条都不匹配"）
   let rows = 0;      // 命中 match 的行数
-  let bad = 0;       // 坏行（解析不了）——不影响判定，只进 detail
+  let bad = 0;       // 坏行（解析不了）——全部不可读时无法判定
   let timestamps = 0; // 命中行里带得出时间的条数
   let lastAt = null;
   let lastRow = null;
@@ -360,10 +360,10 @@ export function auditOne(item, { wsRoot = "", now = Date.now(), thresholds = {} 
     const dir = path.join(root, String((item.paths && item.paths[0]) || "."));
     const g = probeGlob(dir, item.pattern || "*");
     if (g.dirMissing) {
-      return { ...base, state: "unknown", detail: `证据目录不存在：${relOf(dir, root) || "."}` };
+      return { ...base, state: "unknown", detail: `证据目录不存在或不可读：${relOf(dir, root) || "."}` };
     }
     if (!g.count) {
-      return { ...base, state: "never", detail: `${relOf(dir, root)} 下没有任何 ${item.pattern}（目录在，一份都没写出来）` };
+      return { ...base, state: "never", detail: `${relOf(dir, root)} 下未找到 ${item.pattern}` };
     }
     return finish(base, { count: g.count, lastAt: g.lastAt, now, threshold, extra: `命中 ${g.count} 份` });
   }
@@ -376,18 +376,21 @@ export function auditOne(item, { wsRoot = "", now = Date.now(), thresholds = {} 
     return {
       ...base,
       state: "unknown",
-      detail: `证据源缺失：${paths.map((p) => relOf(p, root)).join(" / ")}（文件不存在，无法判断机制有没有产出）`,
+      detail: `证据源缺失或不可读：${paths.map((p) => relOf(p, root)).join(" / ")}（无法判断是否执行）`,
     };
   }
 
   let count = 0;
   let lastAt = null;
   let timeFieldEmpty = false; // json 型：文档在，但声明的时间字段一条都没写
+  let totalRows = 0, badRows = 0;
   const notes = [];
   try {
     for (const file of existing) {
       if (item.kind === "jsonl") {
         const r = probeJsonl(file, item);
+        totalRows += r.total;
+        badRows += r.bad;
         count += r.rows;
         if (r.lastAt != null && (lastAt == null || r.lastAt > lastAt)) lastAt = r.lastAt;
         // 0 命中时把"全文多少行"报出来：区分"文件是空的"和"行不少但它一条都没写"
@@ -419,7 +422,8 @@ export function auditOne(item, { wsRoot = "", now = Date.now(), thresholds = {} 
 
   // ③ 载体在、却一条匹配产出都没有 → never
   if (count === 0) {
-    return { ...base, state: "never", count: 0, detail: notes.join("；") };
+    const unreadable = totalRows > 0 && totalRows === badRows;
+    return { ...base, state: unreadable ? "unknown" : "never", count: 0, detail: notes.join("；") };
   }
 
   // ③b 单文档 json 的时间字段为空 → 机制建了壳但一次都没推进过 → never
@@ -481,7 +485,7 @@ export function resolveThreshold(item, thresholds = {}) {
  * @param {number} [o.now]      当前时间（测试注入用）
  * @param {object} [o.thresholds] 阈值覆盖，见 resolveThreshold
  * @param {Array}  [o.mechanisms] 换成别的清单（测试/子集用）
- * @returns {{wsRoot:string, now:number, items:Array, counts:object, ok:boolean}}
+ * @returns {{wsRoot:string, now:number, items:Array, counts:object, automaticCounts:object, ok:boolean}}
  */
 export function auditVitality({ wsRoot = "", now = Date.now(), thresholds = {}, mechanisms = MECHANISMS } = {}) {
   const at = Number.isFinite(+now) ? +now : Date.now();
@@ -493,16 +497,19 @@ export function auditVitality({ wsRoot = "", now = Date.now(), thresholds = {}, 
       // 兜底：清单写错了也不该让看板崩
       return {
         id: String(item?.id || "?"), name: String(item?.name || "?"), code: String(item?.code || ""),
-        evidence: "", criterion: String(item?.criterion || ""), note: String(item?.note || ""),
+        cadence: item?.cadence || "", evidence: "", criterion: String(item?.criterion || ""), note: String(item?.note || ""),
         thresholdMs: Number(item?.staleAfterMs) || 0, thresholdDays: 0, defaultDays: 0,
         state: "unknown", lastAt: null, lastAtIso: null, ageMs: null, count: 0,
         detail: `审计时抛错：${shortErr(e)}`,
       };
     }
   });
-  const counts = countStates(items);
-  return { wsRoot, now: at, items, counts, ok: counts.stale === 0 && counts.never === 0 && counts.unknown === 0 };
+  // counts/items 保留全部原始证据。审计 ok 沿用严格判据，手动项不参与。
+  const automaticCounts = countStates(items.filter(isAutomatic));
+  return { wsRoot, now: at, items, counts: countStates(items), automaticCounts, ok: automaticCounts.fresh === automaticCounts.total };
 }
+
+const isAutomatic = (item) => item.cadence !== "manual";
 
 export function countStates(items = []) {
   const counts = { fresh: 0, stale: 0, never: 0, unknown: 0, total: 0 };
@@ -514,8 +521,10 @@ export function countStates(items = []) {
 }
 
 const STATE_LABELS = Object.freeze({ fresh: "新鲜", stale: "停更", never: "从未产出", unknown: "无证据" });
+const MANUAL_LABELS = Object.freeze({ fresh: "有近期记录", stale: "记录较早", never: "暂无记录", unknown: "不可判" });
 
-export function stateLabel(state) {
+export function stateLabel(state, cadence) {
+  if (cadence === "manual") return MANUAL_LABELS[state] || "未知";
   return STATE_LABELS[state] || String(state || "未知");
 }
 
@@ -526,8 +535,8 @@ export function stateLabel(state) {
  */
 export function cadenceHint(cadence) {
   if (cadence === "turn") return "。对话轮驱动：先确认最近有没有真正跑过对话轮（看 记忆/运行时/动作审计.jsonl 的最后时间），一轮没聊时它不产出是正常的";
-  if (cadence === "background") return "。后台定时驱动：进程活着却不产出，是策略层/守卫把它全挡了，不是没到时候";
-  if (cadence === "manual") return "。手动驱动：要人显式跑一次才有产出，从来没产出 = 从没跑过";
+  if (cadence === "background") return "。后台定时驱动：核对调度、策略层限制和产出条件";
+  if (cadence === "manual") return "手动按需记录，缺少证据无法判断是否执行。";
   return "";
 }
 
@@ -540,17 +549,24 @@ export function cadenceHint(cadence) {
 export function summarize(audit = {}) {
   const items = Array.isArray(audit.items) ? audit.items : [];
   const counts = audit.counts || countStates(items);
-  const red = items.filter((i) => i.state === "stale" || i.state === "never");
-  const grey = items.filter((i) => i.state === "unknown");
+  const automatic = items.filter(isAutomatic);
+  const automaticCounts = countStates(automatic);
+  const onDemand = items.filter(i => !isAutomatic(i)).map(i => ({
+    ...i, label: stateLabel(i.state, i.cadence), why: i.detail, look: i.note || cadenceHint(i.cadence),
+  }));
+  const red = automatic.filter((i) => i.state === "stale" || i.state === "never");
+  const grey = automatic.filter((i) => i.state === "unknown");
   // 状态绿但内容有事（例如"自证跑过一次、那次是失败的"）：不能让它在表格里绿着没人提
   const flagged = items.filter((i) => Array.isArray(i.flags) && i.flags.length);
 
-  const head = `${counts.total} 项机制：${counts.fresh ?? 0} 新鲜／${counts.stale ?? 0} 停更／`
-    + `${counts.never ?? 0} 从未产出／${counts.unknown ?? 0} 无证据`;
+  const head = `自动机制 ${automaticCounts.total} 项：${automaticCounts.fresh} 新鲜／${automaticCounts.stale} 停更／`
+    + `${automaticCounts.never} 从未产出／${automaticCounts.unknown} 无证据`;
 
   const nameOf = (i) => `${i.name}(${stateLabel(i.state)})`;
   let line;
-  if (red.length) {
+  if (!automatic.length) {
+    line = "本次未检查自动机制";
+  } else if (red.length) {
     const names = red.slice(0, 6).map(nameOf).join("、");
     line = `${head}；要处理：${names}${red.length > 6 ? ` 等 ${red.length} 项` : ""}`;
   } else {
@@ -559,8 +575,11 @@ export function summarize(audit = {}) {
   if (grey.length) {
     const names = grey.slice(0, 6).map((i) => i.name).join("、");
     line += `；另有 ${grey.length} 项无证据（${names}${grey.length > 6 ? " 等" : ""}），需确认机制是否真的接上了盘`;
-  } else if (!red.length) {
+  } else if (automatic.length && !red.length) {
     line += "，且每一项都有证据";
+  }
+  if (onDemand.length) {
+    line += `；手动按需 ${onDemand.length} 项：${onDemand.map(i => `${i.name}（${i.label}）`).join("、")}`;
   }
   if (flagged.length) {
     line += `；提词：${flagged.map((i) => `${i.name}—${i.flags[0]}`).join("；")}`;
@@ -586,15 +605,17 @@ export function summarize(audit = {}) {
   const unknown = grey.map((i) => ({
     id: i.id, name: i.name, state: i.state, label: stateLabel(i.state),
     why: i.detail, code: i.code, cadence: i.cadence,
-    look: `确认 ${i.evidence} 这个路径对不对；路径对就是机制一次都没被调用${cadenceHint(i.cadence)}`,
+    look: `核对 ${i.evidence || "证据源"} 的路径、读取权限和内容格式；无法据此判断是否执行`,
   }));
 
   return {
     line,
     counts,
+    automaticCounts,
+    onDemand,
     issues,     // stale + never：真红项
     unknown,    // 不可判项，单独列，不跟红项混
-    flags: flagged.map((i) => ({ id: i.id, name: i.name, state: i.state, label: stateLabel(i.state), note: i.flags[0], code: i.code })),
+    flags: flagged.map((i) => ({ id: i.id, name: i.name, state: i.state, label: stateLabel(i.state, i.cadence), note: i.flags[0], code: i.code })),
     needsAttention: red.length,
     ok: red.length === 0,
   };

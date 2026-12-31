@@ -10,8 +10,8 @@
 //   node scripts/vitality.mjs --strict             # 无证据(unknown)也算挂，可接 CI
 //
 // 退出码：
-//   0  没有 stale / never 项（unknown 不算，除非 --strict）
-//   2  有 stale 或 never 项（可接 CI / 定时任务）
+//   0  自动机制没有 stale / never 项（unknown 不算，除非 --strict）
+//   2  自动机制有 stale 或 never 项（手动按需项仅展示）
 //   1  参数错误或执行失败
 //
 // 为什么 unknown 默认不判死：unknown 是"没有证据"，不是"有证据说它坏了"。
@@ -69,7 +69,7 @@ export function parseArgs(argv = []) {
 
 /** 退出码：0 绿 / 2 有红项 / 1 出错。--strict 时 unknown 也算红。 */
 export function exitCodeFor(summary = {}, strict = false) {
-  const s = summary.counts || {};
+  const s = summary.automaticCounts || summary.counts || {};
   if ((s.stale || 0) + (s.never || 0) > 0) return 2;
   if (strict && (s.unknown || 0) > 0) return 2;
   return 0;
@@ -88,7 +88,7 @@ export function renderTable(audit = {}) {
   const overridden = (i) => (i.defaultDays && i.defaultDays !== i.thresholdDays ? `（本轮阈值 ${i.thresholdDays} 天）` : "");
   const rows = items.map((i) => ({
     机制: i.name,
-    状态: `${GLYPH[i.state] || "?"} ${stateLabel(i.state)}`,
+    状态: `${i.cadence === "manual" ? "按需" : GLYPH[i.state] || "?"} ${stateLabel(i.state, i.cadence)}`,
     最后产出: i.lastAtIso ? `${formatTime(i.lastAt)}（${humanAge(audit.now - i.lastAt)}前）` : "—",
     计数: String(i.count ?? 0),
     判据: `${i.criterion || ""}${overridden(i)}`,
@@ -118,6 +118,10 @@ export function renderFindings(summary = {}) {
       out.push(`      ↳ 查：${it.look}`);
     }
   }
+  if (summary.onDemand?.length) {
+    out.push("手动按需（不计入自动健康）：");
+    for (const it of summary.onDemand) out.push(`  · ${it.name}（${it.label}）— ${it.why}。 ${it.look}`);
+  }
   if (summary.flags?.length) {
     out.push("提词（状态不算红，但证据本身有话要说）：");
     for (const it of summary.flags) out.push(`  ! ${it.name} — ${it.note}`);
@@ -132,7 +136,8 @@ const HELP = `元枢机制产出新鲜度体检
 
 默认工作区：按 yuanshu-space / pi-workspace 顺序认（Windows 先看 D:/E:/C:）
 
-退出码  0 全绿 / 2 有停更或从未产出 / 1 参数或执行出错
+退出码  0 自动机制无红项 / 2 自动机制停更或从未产出 / 1 参数或执行出错
+        --strict 也将自动机制无证据计为红项；手动按需项仅展示。
 判据    只看盘上的产出（mtime、行数、字段时间），不看进程、不看日志里的"成功"。`;
 
 function main(argv) {
@@ -166,9 +171,9 @@ function main(argv) {
   console.log(summary.line);
   const findings = renderFindings(summary);
   if (findings) { console.log(""); console.log(findings); }
-  if (cfg.strict && (audit.counts.unknown || 0) > 0) {
+  if (cfg.strict && summary.automaticCounts.unknown > 0) {
     console.log("");
-    console.log(`（--strict）${audit.counts.unknown} 项无证据按挂处理`);
+    console.log(`（--strict）${summary.automaticCounts.unknown} 项自动机制无证据按挂处理`);
   }
   return exitCodeFor(summary, cfg.strict);
 }
