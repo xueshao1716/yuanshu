@@ -47,7 +47,7 @@ export function isImportant(localVersion, meta) {
  *   isIdle()  → 现在能不能重启（没有对话在跑、最近一段时间没人用）
  *   dirty()   → 源码目录有没有未提交改动（开发机不自动拉）
  */
-export function createAutoUpdater({ check, apply, isIdle, dirty = async () => false, log = () => {},
+export function createAutoUpdater({ check, apply, isIdle, classify, dirty = async () => false, log = () => {},
   env = process.env, retryMs = 2 * 60_000 } = {}) {
   let busy = false;
   let pending = null; // 已确认要装、在等空闲
@@ -56,9 +56,14 @@ export function createAutoUpdater({ check, apply, isIdle, dirty = async () => fa
     if (busy) return { skipped: "busy" };
     busy = true;
     try {
+      if (pending && classify && classify() !== 'install') {
+        pending = null;
+        return { skipped: 'manual' };
+      }
       if (!pending) {
         const r = await check();
         if (!r?.ok || r.upToDate) return { skipped: "up-to-date" };
+        if (r.manualOnly || (classify && classify() !== 'install')) return { skipped: 'manual' };
         // 只在「确实落后」时自动装；分叉/未知交给人（分叉时 apply 会 reset，不能悄悄做）
         if (r.relation !== "behind") return { skipped: "relation-" + (r.relation || "unknown") };
         if (r.important) return { skipped: "important" };
@@ -69,7 +74,7 @@ export function createAutoUpdater({ check, apply, isIdle, dirty = async () => fa
       const target = pending;
       pending = null;
       log(`[自动更新] 空闲，开始静默更新到 ${target.remoteVersion || target.remote?.sha || "新版"}`);
-      const res = await apply();
+      const res = await apply(target);
       if (!res?.ok) log(`[自动更新] 失败：${res?.error || "未知原因"}`);
       return { applied: !!res?.ok, error: res?.error };
     } catch (e) {

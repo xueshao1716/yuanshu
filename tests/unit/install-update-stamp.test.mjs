@@ -45,6 +45,7 @@ test('快进失败时不改标记（不能把没升成功的版本标成新的�
   writeBuildInfo(root, '2'.repeat(40))
   const git = async (args) => {
     if (args[0] === 'fetch') return { ok: true, out: '', err: '' }
+    if (args[0] === 'rev-parse') return { ok:true, out: SHA }
     if (args[0] === 'merge') return { ok: false, out: '', err: 'boom' }
     return { ok: true, out: '', err: '' }
   }

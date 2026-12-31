@@ -42,7 +42,7 @@ test('第一次更新：就地 init 成稀疏浅仓库，Gitee 优先，快进�
   assert.ok(flat.some((c) => c.includes('core.sparseCheckout true')));
   assert.ok(flat.some((c) => c.includes('core.longpaths true')));
   assert.ok(flat.some((c) => c.includes('fetch --depth=256 --filter=blob:none origin main')));
-  assert.ok(flat.some((c) => c.includes('merge --ff-only --no-overwrite-ignore FETCH_HEAD')));
+  assert.ok(flat.some((c) => c.includes('merge --ff-only --no-overwrite-ignore ' + 'b'.repeat(40))));
   assert.ok(!flat.some(c => c.includes('--hard')));
   const npm = r.calls.filter((c) => c[0] === 'npm');
   assert.equal(npm.length, 1, '没有 mcp-server 锁文件就只装根目录');
@@ -69,10 +69,11 @@ test('Gitee 连不上回退 GitHub；两轮都失败时报清楚、不检出、o
   assert.ok(flaky.calls.some((c) => c.join(' ').includes('http.lowSpeedTime=20')), '卡住不出数据要主动放弃，别挂满超时');
 });
 
-test('更新入口：有构建信息走安装版路径，且不做 npm -g 引擎升级', async (t) => {
+test('更新入口：已确认安装版路径不做 npm -g 引擎升级', async (t) => {
   const root = tmpApp(t), r = recorder();
   const events = [];
   const handler = createUpdateHandler({ root, platform: 'linux', updateSources: ['https://gitee.com/x/y.git'],
+    classify:()=> 'install', lock:{busy:false}, preflight:async()=>({}), verify:async()=>{},
     execute: async (file, args, o) => (file === 'git' ? r.git(args.slice(2 + 4)) : r.npm(args, o.cwd)),
     scheduleRestart: () => events.push('restart') });
   const res = { writeHead(c) { this.status = c; }, end(s) { this.body = JSON.parse(s); events.push('response'); } };
@@ -81,7 +82,7 @@ test('更新入口：有构建信息走安装版路径，且不做 npm -g 引擎
   assert.match(res.body.message, /来源 gitee\.com/);
   assert.ok(!r.calls.some((c) => c.includes('-g')), '安装版引擎在 runtime/node，不能 npm -g');
   assert.ok(!r.calls.some((c) => c.includes('pull')), '安装版不走 pull --ff-only');
-  assert.deepEqual(events, ['response', 'restart']);
+  assert.deepEqual(events, ['restart', 'response']);
 });
 
 test('检测更新：没有 .git 时用构建提交号，不同即落后，可点更新', async (t) => {

@@ -10,7 +10,8 @@ const read = (p) => fs.readFileSync(new URL(`../../${p}`, import.meta.url), 'utf
 test('/api/health 带版本和实例指纹，指纹=代码目录小写的 sha256 前 12 位', () => {
   const s = read('server.mjs');
   assert.match(s, /APP_DIR_ID = crypto\.createHash\("sha256"\)\.update\(__dirname\.toLowerCase\(\)\)\.digest\("hex"\)\.slice\(0, 12\)/);
-  assert.match(s, /"\/api\/health", \(res\) => json\(res, 200, \{ ok: true, version: APP_VERSION, instance: APP_DIR_ID \}\)/);
+  assert.ok(s.includes('const APP_BOOT_ID = crypto.randomUUID()'));
+  assert.ok(s.includes('"/api/health", (res) => json(res, 200, { ok: true, version: APP_VERSION, instance: APP_DIR_ID, boot: APP_BOOT_ID })'));
   assert.equal(crypto.createHash('sha256').update('d:\\pi-web').digest('hex').slice(0, 12), 'd2c5c28b43e4');
 });
 

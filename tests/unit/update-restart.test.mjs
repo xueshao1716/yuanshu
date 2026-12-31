@@ -96,9 +96,12 @@ test('仅交还已核实的同目录安装版服务守护，保留显式本机�
 
 test('等待响应发出时守护消失，退出前复核失败仍保留原进程', async () => {
   const { options, evidence, effects, logs } = fixture();
+  let cancelled = 0;
+  options.onCancel = () => { cancelled++; };
   assert.equal(await createUpdateRestart(options)(), true);
   evidence.guardOwner = null;
   await wait(10);
+  assert.equal(cancelled,1);
   assert.deepEqual(effects, []);
   assert.match(logs.join(''), /手动重启|人工重启/);
 });
@@ -109,4 +112,17 @@ test('等待退出时工作区或日志目标变化也不能交给原守护', as
   runtime.env.YUANSHU_CWD = 'E:\\其他工作区';
   await wait(10);
   assert.deepEqual(effects, []);
+});
+
+test('退出前新任务开始或检查失败时取消重启并解锁', async () => {
+  for (const check of [() => false, () => { throw Error('状态不可读'); }]) {
+    const { options, effects } = fixture();
+    let idle = true;
+    options.isIdle = () => idle || check();
+    options.onCancel = () => effects.push('cancelled');
+    assert.equal(await createUpdateRestart(options)(), true);
+    idle = false;
+    await wait(12);
+    assert.deepEqual(effects, ['cancelled']);
+  }
 });

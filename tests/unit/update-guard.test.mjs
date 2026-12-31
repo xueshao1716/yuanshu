@@ -48,7 +48,9 @@ test('接线契约：手动 /api/update/apply 与自动更新都会先查 update
   const read = rel => fs.readFileSync(new URL(rel, import.meta.url), 'utf8');
   const server = read('../../server.mjs');
   assert.ok(server.includes('activeWorkReasons'));
-  assert.ok(server.includes('let updateBusySnapshot = () => []'));
+  assert.ok(server.includes('let updateBusySnapshot = () => { throw'));
+  assert.ok(server.includes('isIdle: () => updateBusySnapshot().length === 0'));
+  assert.ok(!server.includes('const pick = fn => { try { return fn(); } catch { return []; } }'));
   assert.ok(server.includes('updateBusySnapshot = () =>'));
   assert.ok(server.includes('relayJobs: pick(() => relayStore.listJobs'));
   assert.ok(server.includes('autonomyRuns: pick(() => autonomyStore.listRuns'));

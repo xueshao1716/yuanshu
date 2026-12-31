@@ -4,6 +4,7 @@
 // 第一次更新用安装时的提交建立稀疏索引，不覆盖已有文件。后续只允许无冲突快进。
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { atomicWriteJson } from './atomic-io.mjs';
 
 export const BUILD_INFO = '.yuanshu-build.json';
@@ -66,7 +67,39 @@ export function writeBuildInfo(root, commit, at = new Date()) {
   } catch (e) { return { ok: false, reason: String(e?.message || e).slice(0, 80) }; }
 }
 
-export const isInstalledApp = (root) => !!readBuildInfo(root);
+// 构建章描述交付版本，不描述安装形态。源码部署也会盖章。
+export function classifyUpdateRoot(root) {
+  try {
+    const stat = file => fs.lstatSync(path.join(root, file), { throwIfNoEntry: false });
+    const repo = stat('.git');
+    if (repo?.isFile()) return 'development'; // linked worktree / submodule
+    if (repo && !repo.isDirectory()) return 'unknown';
+    const git = (...args) => execFileSync('git', ['-C', root, ...args], {
+      encoding:'utf8', windowsHide:true, timeout:5000, stdio:'pipe',
+    }).trim();
+    const sparse = repo && git('config','--bool','--default','false','core.sparseCheckout') === 'true';
+    const dev = ['frontend/package.json','frontend/src','installer/build.mjs','AGENTS.md','tests'];
+    const files = ['server.mjs','version.json','package.json','package-lock.json','frontend/dist/index.html','engine/install-update.mjs'];
+    if (!files.every(f => stat(f)?.isFile())) return 'unknown';
+    const stamp = stat(BUILD_INFO);
+    const valid = stamp?.isFile() && /^[a-f0-9]{40}$/.test(readBuildInfo(root)?.commit || '');
+    if (stamp && !valid) return 'unknown';
+    if (repo && !sparse) {
+      if (git('symbolic-ref','-q','HEAD') !== 'refs/heads/main') return 'development';
+      if (stat('.git/info/sparse-checkout') || stat('.git/shallow')) return 'unknown';
+      return dev.every(f => ['frontend/src','tests'].includes(f) ? stat(f)?.isDirectory() : stat(f)?.isFile())
+        ? 'source' : 'unknown';
+    }
+    if (!valid || dev.some(f => stat(f))) return 'unknown';
+    if (repo) {
+      const patterns = fs.readFileSync(path.join(root,'.git/info/sparse-checkout'),'utf8');
+      if (patterns.replaceAll('\r\n','\n') !== sparsePatterns()) return 'unknown';
+      if (!['refs/heads/main','refs/heads/master'].includes(git('symbolic-ref','-q','HEAD'))) return 'development';
+    }
+    return 'install';
+  } catch { return 'unknown'; }
+}
+export const isInstalledApp = root => classifyUpdateRoot(root) === 'install';
 
 // 稀疏检出下，即使 merge --ff-only --no-overwrite-ignore 也可能覆盖未跟踪文件。
 // 逐层检查以拦截文件与目录互换或本地符号链接；不追踪链接访问目录外的数据。
@@ -88,7 +121,7 @@ function conflictsWithAddition(root, relative) {
  * git/npm 由调用方注入（和 online-update.mjs 共用执行器与超时）。
  * 返回 { ok, source? , error?, stage? }，不负责响应和重启。
  */
-export async function updateInstalledApp({ root, git, npm, sources = UPDATE_SOURCES }) {
+export async function updateInstalledApp({ root, git, npm, sources = UPDATE_SOURCES, guard }) {
   const bootstrap = path.join(root, '.git', 'yuanshu-first-update');
   const blocked = error => ({ ok: false, stage: 'preflight', error });
   const base = readBuildInfo(root)?.commit;
@@ -106,11 +139,15 @@ export async function updateInstalledApp({ root, git, npm, sources = UPDATE_SOUR
       ['config', 'remote.origin.partialclonefilter', 'blob:none'],
     ]) {
       const r = await git(args);
-      if (!r.ok) { fs.rmSync(path.join(root, '.git'), { recursive: true, force: true }); return { ok: false, stage: 'init', error: '初始化更新仓库失败: ' + r.err }; }
+      if (!r.ok) return { ok: false, stage: 'init', error: '初始化更新仓库失败，已保留现场: ' + r.err };
     }
     fs.mkdirSync(path.join(root, '.git', 'info'), { recursive: true });
     fs.writeFileSync(path.join(root, '.git', 'info', 'sparse-checkout'), sparsePatterns());
     fs.writeFileSync(bootstrap, base);
+  }
+  if (!fs.existsSync(bootstrap)) {
+    const status = await git(['status', '--porcelain', '--untracked-files=no']);
+    if (!status.ok || status.out.trim()) return blocked('安装目录有本地改动或状态未知，未拉取更新');
   }
   const errors = [];
   let source = '';
@@ -145,9 +182,12 @@ export async function updateInstalledApp({ root, git, npm, sources = UPDATE_SOUR
   // 安装版的令牌、依赖和标记本身就是未跟踪文件；只阻止冲突，不阻止正常运行数据。
   const status = await git(['status', '--porcelain', '--untracked-files=no']);
   if (!status.ok || status.out.trim()) return blocked('无法确认安装目录干净，请先备份并核对本地改动');
-  const ancestor = await git(['merge-base', '--is-ancestor', 'HEAD', 'FETCH_HEAD']);
+  const fetched = await git(['rev-parse','--verify','FETCH_HEAD']);
+  const target = fetched.out?.trim();
+  if (!fetched.ok || !/^[a-f0-9]{40}$/.test(target)) return blocked('无法确认远端提交');
+  const ancestor = await git(['merge-base', '--is-ancestor', 'HEAD', target]);
   if (!ancestor.ok) return blocked('无法证明是快进更新，请先核对本地提交与远端历史');
-  const added = await git(['diff', '--name-status', '-z', '--no-renames', '--diff-filter=A', 'HEAD', 'FETCH_HEAD', '--']);
+  const added = await git(['diff', '--name-status', '-z', '--no-renames', '--diff-filter=A', 'HEAD', target, '--']);
   if (!added.ok) return blocked('无法核对新增文件，请稍后重试');
   const entries = added.out.split('\0');
   for (let i = 0; i < entries.length - 1; i += 2) {
@@ -155,7 +195,8 @@ export async function updateInstalledApp({ root, git, npm, sources = UPDATE_SOUR
     if (entries[i] !== 'A' || !file || (keepRepoFile(file) && conflictsWithAddition(root, file)))
       return blocked('新增路径与本地文件冲突，请先备份并核对安装目录: ' + file);
   }
-  const merged = await git(['merge', '--ff-only', '--no-overwrite-ignore', 'FETCH_HEAD']);
+  await guard?.before(target);
+  const merged = guard ? await guard.merge() : await git(['merge', '--ff-only', '--no-overwrite-ignore', target]);
   if (!merged.ok) return { ok: false, stage: 'checkout', error: '检出新版本失败: ' + merged.err };
   for (const dir of [root, path.join(root, 'mcp-server')]) {
     if (!fs.existsSync(path.join(dir, 'package-lock.json'))) continue;
@@ -163,8 +204,10 @@ export async function updateInstalledApp({ root, git, npm, sources = UPDATE_SOUR
     const r = await npm(['install', '--omit=dev', '--no-save', '--no-audit', '--no-fund', `--registry=${NPM_MIRROR}`], dir);
     if (!r.ok) return { ok: false, stage: 'dependencies', codeUpdated: true, error: `依赖安装失败，源码已更新但未重启，请重试: ${r.err}` };
   }
+  try { await guard?.after(); }
+  catch (e) { return { ok:false, stage:'verify', codeUpdated:true, error:'更新后核验失败，未重启，请核对或回滚：' + e.message }; }
   const head = await git(['rev-parse', 'HEAD']);
-  const stamp = head.ok && writeBuildInfo(root, head.out);
+  const stamp = head.ok && head.out.trim() === target && writeBuildInfo(root, head.out);
   if (!stamp?.ok) return { ok: false, stage: 'stamp', codeUpdated: true,
     error: '记录安装版本失败，未重启，请重试: ' + (stamp?.reason || head.err) };
   return { ok: true, source };

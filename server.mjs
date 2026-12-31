@@ -252,7 +252,10 @@ import { decorateEngineStatus, isCorePlugin } from "./engine/engine-panel.mjs";
 import { readPromptPlugins, savePromptPlugin, removePromptPlugin, promptPluginDef } from "./engine/prompt-plugins.mjs";
 import { createAppReleaseRoutes } from "./engine/app-release.mjs";
 import { createAutoUpdater, checkWithImportance, runsIdle, applyViaHandler, activeWorkReasons } from "./engine/auto-update.mjs";
-import { isInstalledApp } from "./engine/install-update.mjs";
+import { classifyUpdateRoot } from "./engine/install-update.mjs";
+import { updateLock } from "./engine/update-guard.mjs";
+import { preflight, verify as verifyUpdate } from "./engine/update-inventory.mjs";
+import { createUpdateRestart } from "./engine/update-restart.mjs";
 import { readLoopGoals, writeLoopGoals, createLoopGoal, updateLoopGoal, resolveInsight, executionPrompt, dueGoals, publicGoal, detailGoal, runLoopGoal, MAX_ACTIVE as GOAL_LOOP_MAX } from "./engine/goal-loop.mjs";
 import { createProjectRoutes } from "./engine/project-api.mjs";
 import { createHerViewRoutes } from "./engine/her-view-api.mjs";
@@ -326,7 +329,7 @@ import { gardenMemory, scanMemoryHealth, markReviewed, unmarkReviewed, dedupeLog
 import { upsertMemoryFact } from "./engine/memory/facts.mjs";
 import { readSubscriptionText } from "./engine/subscription-reminder.mjs";
 import { systemInfo as buildSystemInfo, loadNetworkConfig, saveNetworkConfig, checkUpdate } from "./engine/system-panel.mjs";
-import { recordPreUpdate, createRollbackHandler } from "./engine/update-rollback.mjs";
+import { createRollbackHandler, readUpdateState } from "./engine/update-rollback.mjs";
 import { initTuiBridge } from "./engine/tui-bridge.mjs";
 import { createVoiceSessionReader } from './engine/chat-voice-context.mjs';
 import { createVoiceAdmission } from './engine/chat-voice-admission.mjs';
@@ -342,7 +345,8 @@ import { listLingXi, addLingXi, setLingXi, removeLingXi } from "./engine/lingxi.
 import { initDshKeys, dshResolveBin, handleDshStatus, handleDshWebStart, handleKeysStatus, loadPolicies, toolMatch, policyDecide, handleKeysApply, handleKeysPresets, refreshModelList, handleModelsManage, handleModelsAdd, handleModelsDiscover, handleModelsVerify, handleModelsCatalog, handleModelsSelect, KNOWN_PROVIDERS, PROVIDER_PRESETS, resolveAuth } from "./engine/dsh-keys.mjs";
 import { initStatsApi, handleGlobalStats, handleProviderStats, handleDailyStats, handleSubagentRuns, handleSubagentHistory, safeSessionStats, handleStats, handleCompact, listBuiltinSkills, handleSkills, listSkills, handleSkillRead, handleParseFile, escHtml, handleExport, resolveFsPath, handleFsList, handleFsRead, handleRename } from "./engine/stats-api.mjs";
 import { initModelClient, directChat, handleThink, handleDirectChat, maybeCompactHistory } from "./engine/model/client.mjs";
-import { initSelfHeal, createRepairCheckpoint, handleUpdateCheck, handleUpdateApply, handleRepair, handleDesignerGenerate, handleDesignerSave, handleCompare } from "./engine/self-heal.mjs";
+import { initSelfHeal, createRepairCheckpoint, handleUpdateCheck, handleRepair, handleDesignerGenerate, handleDesignerSave, handleCompare } from "./engine/self-heal.mjs";
+import { createUpdateHandler } from "./engine/online-update.mjs";
 import { frontendVersionPayload } from "./engine/frontend-version.mjs";
 import { withSamplingParams } from './engine/sampling-params.mjs';
 import { initImproveApi, analyzeImprovements, openImprovements, getImprovementDiagnostics, setImprovementStatus } from "./engine/improve-api.mjs";
@@ -710,7 +714,7 @@ const PUBLIC_DIR = path.join(__dirname, "public");
 
 // 时间引擎实例（启动时初始化；未初始化时相关 API 返回友好错误）
 let timeEngine = null;
-let updateBusySnapshot = () => [];
+let updateBusySnapshot = () => { throw Error('任务状态尚未就绪'); };
 // 值班程序实例（启动时初始化；工具与 /api/watches 都通过它读写）
 let watchDuty = null;
 
@@ -1322,8 +1326,26 @@ const CRLF = "\r\n";
 // ── 模块化拆分接线（2026-08-29 #7 红线治理）：workspace杂项API / model-keys / session-bus / model-session ──
 const modelKeysApi = createModelKeys({ readJsonFile, getAgentDir, getModelList: () => modelList });
 const { saveSessionModelKey, loadSessionModelKey, saveLastModel } = modelKeysApi;
-// 在线更新回滚（2026-10-12）：recordPreUpdate 在 apply 前记锚点；回滚=reset+依赖重装+安全重启
-const handleUpdateRollback = createRollbackHandler({ root: __dirname });
+const scheduleUpdateRestart = () => createUpdateRestart({
+  root: __dirname, kind: classifyUpdateRoot(__dirname), log: console.log,
+  isIdle: () => updateBusySnapshot().length === 0,
+  onCancel: () => { updateLock.busy = false; },
+})();
+const handleUpdateApply = createUpdateHandler({ root: __dirname, scheduleRestart: scheduleUpdateRestart });
+const handleUpdateRollback = createRollbackHandler({
+  root: __dirname, lock: updateLock, classify: classifyUpdateRoot, preflight, verify: verifyUpdate,
+  scheduleRestart: scheduleUpdateRestart,
+});
+async function checkInstallationUpdate() {
+  const result = await checkWithImportance(() => checkUpdate(__dirname), APP_VERSION);
+  const kind = classifyUpdateRoot(__dirname);
+  const state = readUpdateState(__dirname);
+  const pendingUpdate = state?.pending === true && state.kind === kind && !state.rollbackStarted;
+  const manualOnly = pendingUpdate || kind !== 'install' || process.env.YUANSHU_AUTO_UPDATE === '0';
+  return { ...result, kind, manualOnly, pendingUpdate, important: manualOnly || result.important,
+    retryable: pendingUpdate && !!result.remote?.sha && state.targetSha?.startsWith(result.remote.sha),
+    blocked: !['install','source'].includes(kind) };
+}
 
 const miscApi = createMiscApi({ json, readJsonFile, writeJsonFile, getAgentDir, authPath: AUTH_PATH, modelsPath: MODELS_PATH, openSession, ensureAgent, cloneSessionFromEntry, getDefaultModel: () => defaultModel, refreshModelList, scanSessionFiles, extractText, parseSessionFile, cwd: CONFIG.cwd, gitCwd: __dirname, scanExclude: /(^|[\\/])(node_modules|\.git|\.cache|backups?|temp|tmp|\.token)([\\/]|$)/i });
 const { scanRecentArtifacts, handlePrompts, handleSessionTree, handleSessionBranch, handleSessionBranchSession, handleModelsRemove, handleSearch, handleAIBody, runGit, handleGitStatus, handleGitDiff, handleGitReview } = miscApi;
@@ -4907,6 +4929,7 @@ const APP_VERSION = (() => {
 })();
 // 实例指纹：代码目录（小写）的 sha256 前 12 位。重启脚本用同样算法比对，认出端口上是不是自己。
 const APP_DIR_ID = crypto.createHash("sha256").update(__dirname.toLowerCase()).digest("hex").slice(0, 12);
+const APP_BOOT_ID = crypto.randomUUID();
 
 // 分镜轨迹要落在工作区（不是进程 cwd）：显式注入，免得又写进产品仓库
 try { initStoryTrace({ wsRoot: WS_ROOT }); } catch {}
@@ -7113,7 +7136,7 @@ const API_ROUTES = [
     if (r.error) return json(res, 400, { error: r.error });
     json(res, 200, { ok: true, domains: r.domains });
   }],
-  ["GET", "/api/system/check-update", async (res) => json(res, 200, await checkWithImportance(() => checkUpdate(__dirname), APP_VERSION))],
+  ["GET", "/api/system/check-update", async (res) => json(res, 200, await checkInstallationUpdate())],
   // 可选组件：基本安装包不带 ffmpeg/抠图/pandas/PDF，按需联网安装（后台任务，轮询进度）
   ["GET", "/api/system/addons", async (res) => json(res, 200, { addons: await listAddons(), jobs: addonJobs() })],
   // 2026-11-19：外部智能体（Claude Code / Codex）开关，设置页用
@@ -7527,7 +7550,7 @@ const API_ROUTES = [
   // 2026-11-20：真假李鬼——安装版服务抢占了 8787，开发仓库启动失败，/api/health 照样 200，
   // 重启脚本就报「就绪」，手机连的其实是旧版。现在带上版本和实例目录指纹（不暴露路径），
   // 调用方据此确认「回应的就是我刚启动的那份代码」。
-  ["GET", "/api/health", (res) => json(res, 200, { ok: true, version: APP_VERSION, instance: APP_DIR_ID })],
+  ["GET", "/api/health", (res) => json(res, 200, { ok: true, version: APP_VERSION, instance: APP_DIR_ID, boot: APP_BOOT_ID })],
   // 2026-11-20 直连握手（免令牌）：手机试局域网/Tailscale 地址时先要这个证明，对得上才把令牌发过来
   ["GET", "/api/net/hello", (res, _req, url) => {
     const proof = routeProof(WS_ROOT, CONFIG.token, url.searchParams.get("kid"), url.searchParams.get("nonce"));
@@ -7779,12 +7802,15 @@ const API_ROUTES = [
       try {
         const busy = updateBusySnapshot();
         if (busy.length) return json(res, 409, { error: `还有任务正在执行，先等它们跑完再更新重启：${busy.map(b => b.label).join("、")}`, busy });
-      } catch {}
-      // 动代码前先记"上一个好版本"，给 /api/update/rollback 留锚点（记录失败不拦更新）
-      try { recordPreUpdate(__dirname) } catch {}
+      } catch { return json(res,409,{error:'无法确认运行任务状态，已停止更新'}); }
       return handleUpdateApply(res, await readBody(req));
     }],
-  ["POST", "/api/update/rollback", async (res, req) => handleUpdateRollback(res, await readBody(req, 2).catch(() => ({})))],
+  ["POST", "/api/update/rollback", async (res) => {
+    try {
+      if (updateBusySnapshot().length) return json(res,409,{error:'还有任务正在执行，请稍后回滚'});
+    } catch { return json(res,409,{error:'无法确认运行任务状态，已停止回滚'}); }
+    return handleUpdateRollback(res);
+  }],
   // ── 设计器 ──
   ["POST", "/api/designer/generate", async (res, req) => handleDesignerGenerate(res, await readBody(req))],
   ["POST", "/api/designer/save", async (res, req) => handleDesignerSave(res, await readBody(req))],
@@ -8875,13 +8901,19 @@ const boardApi = createBoardApi({
 
   // 2026-12-20（3.2.0）：更新/重启前的“正在执行”快照（对话 + 多端接力 + 自主工作 + 例行任务 + 后台作业）
   updateBusySnapshot = () => {
-    const pick = fn => { try { return fn(); } catch { return []; } };
+    const pick = fn => {
+      const list = fn();
+      if (!Array.isArray(list)) throw Error('任务列表不可用');
+      return list;
+    };
+    const running = jobPool.summary().running;
+    if (!Number.isInteger(running) || running < 0) throw Error('后台作业状态未知');
     return activeWorkReasons({
       runs: pick(() => runManager.list()),
       relayJobs: pick(() => relayStore.listJobs({ kind: "host", id: "host", name: "这台电脑" }, { limit: 100 })),
       autonomyRuns: pick(() => autonomyStore.listRuns({ limit: 100 })),
       timeTasks: pick(() => (timeEngine ? timeEngine.list() : [])),
-      backgroundRunning: (() => { try { return Number(jobPool?.summary?.().running) || 0; } catch { return 0; } })(),
+      backgroundRunning: running,
     });
   };
 
@@ -10162,25 +10194,18 @@ try {
 // 但**正在跑的对话也一起卡住了**——只看"失败够久"就杀，会把用户跑到一半的轮次杀掉。
 // 心跳回答的是"冻住之前它有没有在干活"：有，就多等一段（见 lib/watchdog-limits.cjs）。
 // 只在有活动轮次时写（空闲不刷盘），活动归零时补写一条 0。
-// 小更新静默装（2026-11-23）：每小时查一次；远端没标「要提醒」的小版本，等空闲（没对话在跑、10 分钟没动静）
-// 自动拉取并重启，页面自己刷新。大更新仍由界面弹窗让用户点。源码目录有未提交改动（开发机）不自动拉。
+// 每小时检查；源码仅检测，只有确认是安装版的小更新允许空闲时自动应用。
 // 关掉：环境变量 YUANSHU_AUTO_UPDATE=0。
 try {
   const autoUpdater = createAutoUpdater({
-    check: () => checkWithImportance(() => checkUpdate(__dirname), APP_VERSION),
-    apply: async () => {
+    check: checkInstallationUpdate,
+    classify: () => classifyUpdateRoot(__dirname),
+    apply: async target => {
       const busy = updateBusySnapshot();
       if (busy.length) return { ok: false, error: `还有任务正在执行：${busy.map(b => b.label).join("、")}` };
-      try { recordPreUpdate(__dirname) } catch {}
-      return applyViaHandler(handleUpdateApply, {});
+      return applyViaHandler(handleUpdateApply, {automatic:true, expectedSha:target.remote?.sha});
     },
     isIdle: () => runsIdle(typeof runManager?.list === "function" ? runManager.list() : []) && updateBusySnapshot().length === 0,
-    dirty: async () => {
-      // 安装目录含未跟踪的运行数据，由安装版自己的检出前检查判定。
-      if (isInstalledApp(__dirname)) return false;
-      try { return execFileSync("git", ["status", "--porcelain", "--untracked-files=normal"], { cwd: __dirname, timeout: 5000, windowsHide: true }).toString().trim() !== "" }
-      catch { return true }
-    },
     log: m => console.log(m),
   });
   const loop = async () => {

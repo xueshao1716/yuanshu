@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, Download, RefreshCw, X } from 'lucide-react'
 import { useApp } from '../../store'
 import { SystemApi } from '../../api'
+import { runningServer, waitForRestart } from '../../lib/update-health'
 import { PRODUCT_VERSION } from '../../lib/artifact-name'
 import { toast } from './Toast'
 
@@ -17,6 +18,9 @@ type UpdateInfo = {
   checkable?: boolean
   relation?: string
   remoteVersion?: string
+  manualOnly?: boolean
+  blocked?: boolean
+  pendingUpdate?: boolean
   important?: boolean // 2026-11-23：中间有没有标了「大更新」的版本；false = 小更新，服务端空闲时自己装
 }
 
@@ -66,7 +70,7 @@ export default function UpdateNotice() {
   const [message, setMessage] = useState('')
   // 2026-10-19 修：更新完只显示"正在重启"，既不知道成没成功、也没有刷新入口。
   // 现在分四态：applying → waiting（轮询等它回来）→ done / failed。
-  const [phase, setPhase] = useState<'idle' | 'applying' | 'waiting' | 'done' | 'failed'>('idle')
+  const [phase, setPhase] = useState<'idle' | 'applying' | 'waiting' | 'manual' | 'done' | 'failed'>('idle')
   const [newVersion, setNewVersion] = useState('')
 
   const check = useCallback(async (force = false) => {
@@ -81,7 +85,7 @@ export default function UpdateNotice() {
     try {
       const result = await SystemApi.checkUpdate() as UpdateInfo
       // 小更新且确实落后：服务端会挑空闲时自己装，这里不打扰
-      const quiet = result?.important === false && result?.relation === 'behind'
+      const quiet = result?.blocked || result?.pendingUpdate || (!result?.manualOnly && result?.important === false && result?.relation === 'behind')
       if (!quiet && !result?.upToDate && result?.checkable !== false && result?.remote?.sha) {
         let dismissed = ''
         try { dismissed = localStorage.getItem(DISMISSED_KEY) || '' } catch {}
@@ -103,12 +107,18 @@ export default function UpdateNotice() {
 
   const apply = async () => {
     if (busy) return
-    if (!window.confirm('更新会拉取代码并重启服务；如果有任务正在执行，会先拦住等它们跑完再更新。确定继续吗？')) return
+    if (!window.confirm('确认安装所示版本？更新将核对文件和依赖。无法确认原守护时，需要按原方式手动重启。')) return
     setBusy(true); setPhase('applying'); setMessage('正在拉取更新并准备重启…')
     try {
-      const result = await SystemApi.applyUpdate()
+      const previous = await runningServer()
+      const result = await SystemApi.applyUpdate({expectedSha:update?.remote?.sha})
+      if (result?.restartScheduled === false) {
+        setPhase('manual')
+        setMessage(result.message)
+        return
+      }
       setPhase('waiting'); setMessage(result?.message || '服务正在重启，等待它回来…')
-      const version = await waitForServer()
+      const version = await waitForRestart(previous, result?.version)
       if (version) {
         setNewVersion(version)
         setPhase('done')
@@ -117,7 +127,7 @@ export default function UpdateNotice() {
         window.setTimeout(() => window.location.reload(), 8000)
       } else {
         setPhase('failed')
-        setMessage('等了 2 分钟服务还没回来。请到「系统」页检查，或手动重启元枢。')
+        setMessage('尚未确认新版本已启动。请核对原服务和日志，避免重复启动。')
       }
     } catch (e: any) {
       setPhase('failed')
@@ -125,20 +135,6 @@ export default function UpdateNotice() {
     } finally {
       setBusy(false)
     }
-  }
-
-  // 轮询等重启完成：拿到 version 就说明服务回来了
-  const waitForServer = async (timeoutMs = 120000): Promise<string> => {
-    const start = Date.now()
-    await new Promise(r => setTimeout(r, 3000)) // 先给它时间真的开始重启
-    while (Date.now() - start < timeoutMs) {
-      try {
-        const info = await SystemApi.info()
-        if (info?.version) return String(info.version)
-      } catch { /* 还在重启，继续等 */ }
-      await new Promise(r => setTimeout(r, 2000))
-    }
-    return ''
   }
 
   if (!update) return null
@@ -161,7 +157,7 @@ export default function UpdateNotice() {
               <button type="button" className="btn-primary text-xs px-3 py-1.5 inline-flex items-center gap-1.5" onClick={() => window.location.reload()}>
                 <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />立即刷新
               </button>
-            ) : (
+            ) : phase === 'manual' ? null : (
               <button type="button" className="btn-primary text-xs px-3 py-1.5 inline-flex items-center gap-1.5" disabled={busy} onClick={() => void apply()}>
                 <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} aria-hidden="true" />{busy ? '更新中…' : '立即更新'}
               </button>
@@ -174,7 +170,7 @@ export default function UpdateNotice() {
           {message && <p className="mt-2 text-[11px] text-pi-dim2" role="status">{message}</p>}
           {phase === 'done' && <p className="mt-1 text-[11px] text-pi-dim2">8 秒后自动刷新，也可以点「立即刷新」</p>}
           {phase === 'waiting' && <p className="mt-1 text-[11px] text-pi-dim2 inline-flex items-center gap-1"><RefreshCw className="w-3 h-3 animate-spin" aria-hidden="true" />等待服务重启…</p>}
-          {!message && <p className="mt-2 text-[11px] text-pi-warning inline-flex items-center gap-1"><AlertTriangle className="w-3 h-3" aria-hidden="true" />更新会重启服务，正在进行的流式任务会中断</p>}
+          {!message && <p className="mt-2 text-[11px] text-pi-warning inline-flex items-center gap-1"><AlertTriangle className="w-3 h-3" aria-hidden="true" />{update.manualOnly ? '仅自动检测，经你确认才会安装。' : '请在任务结束后更新，安装后需要重启服务。'}</p>}
         </div>
       </div>
     </section>

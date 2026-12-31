@@ -3,6 +3,7 @@ import { RefreshCw, CheckCircle2, AlertTriangle, Plus, Trash2, Save, Copy,
   Server, GitBranch, Timer, Wifi, KeyRound, Shield } from 'lucide-react'
 import useSWR from 'swr'
 import { SystemApi } from '../api'
+import { runningServer, waitForRestart } from '../lib/update-health'
 import PageHeader from '../components/PageHeader'
 import SectionHeader from '../components/SectionHeader'
 import StatusTile from '../components/run/StatusTile'
@@ -61,20 +62,16 @@ export default function System() {
   const rollingRef = useRef(false)
   const rollbackUpdate = async () => {
     if (rollingRef.current) return
-    if (!window.confirm('回滚到上一次更新前的版本：代码会退回、依赖重装、服务重启，未完成的任务将中断。确定吗？')) return
+    if (!window.confirm('回滚会恢复上版代码和依赖，旧版本可能自动更新。请先备份并确认原启动方式。确定回滚吗？')) return
     rollingRef.current = true; setApplying(true); setApplyMsg('正在回滚到上一版本…')
     try {
+      const previous = await runningServer()
       const r = await SystemApi.rollbackUpdate()
       setApplyMsg(r?.message || '回滚已提交，服务正在重启…')
-      await new Promise(res => setTimeout(res, 4000))
-      const deadline = Date.now() + 120000
-      let back = false
-      while (Date.now() < deadline) {
-        try { const h = await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(3000) }); if (h.ok) { back = true; break } } catch {}
-        await new Promise(res => setTimeout(res, 2000))
-      }
+      if (r?.restartScheduled === false) return
+      const back = await waitForRestart(previous, r?.version)
       if (back) { setApplyMsg('服务已重启（回滚完成），正在刷新…'); window.location.reload(); return }
-      setApplyMsg('回滚已执行；服务尚未响应，请稍后手动刷新')
+      setApplyMsg('尚未确认旧版本已启动。请核对原服务和日志，避免重复启动。')
     } catch (e: any) { setApplyMsg(e?.error || e?.message || '回滚失败') } finally { rollingRef.current = false; setApplying(false) }
   }
   const checkUpdate = async () => {
@@ -82,22 +79,17 @@ export default function System() {
     try { setUpdate(await SystemApi.checkUpdate()) } catch (e: any) { setUpdate({ ok: false, error: e?.message || String(e) }) } finally { setChecking(false) }
   }
   const applyUpdate = async () => {
-    if (applying || !update?.ok || update.upToDate) return
-    if (!window.confirm('将拉取远端代码并重启服务；如果有任务正在执行，会先拦住等它们跑完再更新。确定继续吗？')) return
+    if (applying || !update?.ok || (update.upToDate && !update.retryable)) return
+    if (!window.confirm('确认安装所示版本？如无法核实原守护，请在更新后按原方式手动重启。')) return
     setApplying(true); setApplyMsg('正在拉取更新…')
     try {
-      const r = await SystemApi.applyUpdate()
+      const previous = await runningServer()
+      const r = await SystemApi.applyUpdate({expectedSha:update.remote?.sha})
       setApplyMsg(r?.message || '更新已提交，服务正在重启…')
-      await new Promise(r => setTimeout(r, 4000))
-      const deadline = Date.now() + 120000
-      let back = false
-      while (Date.now() < deadline) {
-        try { const h = await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(3000) }); if (h.ok) { back = true; break } } catch {}
-        setApplyMsg(`服务正在重启…（已等 ${Math.round((Date.now() - deadline + 120000) / 1000) + 4} 秒）`)
-        await new Promise(r => setTimeout(r, 2000))
-      }
+      if (r?.restartScheduled === false) return
+      const back = await waitForRestart(previous, r?.version)
       if (back) { setApplyMsg('服务已重启，正在刷新页面…'); window.location.reload(); return }
-      setApplyMsg('更新已装好，但服务两分钟内没有自动起来。请从桌面「元枢」图标重新打开一次；仍不行请把安装目录 app\\watchdog.log 发给我。')
+      setApplyMsg('尚未确认新版本已启动。请检查原服务和日志，避免重复启动。')
     } catch (e: any) {
       setApplyMsg(e?.message || '更新失败：请检查本地是否有未提交修改')
     } finally { setApplying(false) }
@@ -264,7 +256,9 @@ export default function System() {
               ) : (
                 <div className="space-y-2.5">
                   <div className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-pi-md text-xs font-medium ${update.upToDate ? 'bg-pi-success/15 text-pi-success' : 'bg-pi-warning/15 text-pi-warning'}`}>
-                    {update.checkable === false
+                    {update?.pendingUpdate
+                      ? <><AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />上次更新尚未验收，请补装核验或回滚。</>
+                      : update.checkable === false
                       ? <><AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />暂时无法确认本机版本</>
                       : update.upToDate && update.relation === 'ahead'
                       ? <><CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />本地领先远端{update.ahead ? ` ${update.ahead} 个提交` : ''}，待推送</>
@@ -272,21 +266,25 @@ export default function System() {
                       ? <><CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />已是最新（{update.source} · {update.localSha}）</>
                       : <><AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />有更新：{update.localSha} → {update.remote?.sha}</>}
                   </div>
+                  {update.blocked ? <p className="text-xs text-pi-warning">开发工作树或目录形态不明，已禁止在线更新和回滚。</p>
+                    : update.manualOnly && <p className="text-xs text-pi-dim">自动检测更新，安装需手动确认。请按原方式重启服务。</p>}
                   {!update.upToDate && update.remote?.message && (
                     <p className="text-[12px] text-pi-dim">远端最新：{update.remote.message}</p>
                   )}
                   <div className="flex items-center gap-2 flex-wrap">
-                    {!update.upToDate && update.checkable !== false && (
+                    {!update.blocked && (update.retryable || (!update.pendingUpdate && !update.upToDate && update.checkable !== false)) && (
                       <button type="button" className="btn-primary text-[11px] !px-2.5 !py-1" disabled={applying} onClick={applyUpdate}>
-                        {applying ? '更新中…' : '更新并重启'}
+                        {applying ? '更新中…' : update.retryable ? '补装并继续核验' : '确认安装'}
                       </button>
                     )}
-                    <button type="button" className="btn-tool text-[11px] !px-2.5 !py-1 text-pi-warning" disabled={applying} onClick={rollbackUpdate} title="回到上一次更新前的版本">回滚上一版本</button>
                     <button type="button" className="btn-tool text-[11px] !px-2 !py-1" onClick={checkUpdate}>重新检测</button>
-                    {applyMsg && <span className="text-[11px] text-pi-dim2">{applyMsg}</span>}
                   </div>
                 </div>
               )}
+              <div className="mt-2 flex items-center gap-2 flex-wrap">
+                <button type="button" className="btn-tool text-[11px] !px-2.5 !py-1 text-pi-warning" disabled={applying || update?.blocked} onClick={rollbackUpdate} title="回到上一次更新前的版本">回滚上一版本</button>
+                {applyMsg && <span role="status" className="text-[11px] text-pi-dim2">{applyMsg}</span>}
+              </div>
             </div>
         </section>
 

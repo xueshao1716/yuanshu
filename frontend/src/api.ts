@@ -998,8 +998,8 @@ export const SystemApi = {
   doctor: () => api<{ checkedAt: string; summary: { ok: number; warn: number; fail: number }; items: { key: string; label: string; status: 'ok' | 'warn' | 'fail'; detail: string }[] }>('/api/system/doctor'),
   addons: () => api<{ addons: { id: string; label: string; size: string; use: string; installed: boolean }[]; jobs: Record<string, { state: 'running' | 'done' | 'error'; log: string[]; error: string }> }>('/api/system/addons'),
   installAddon: (id: string) => api<{ id: string; state: string }>(`/api/system/addons/${encodeURIComponent(id)}/install`, { method: 'POST', body: {} }),
-  applyUpdate: (body?: { engine?: boolean }) => api<any>('/api/update/apply', { method: 'POST', body: body || {}, timeoutMs: 190000 }),
-  rollbackUpdate: () => api<{ ok?: true; message?: string; error?: string }>('/api/update/rollback', { method: 'POST', body: {}, timeoutMs: 190000 }),
+  applyUpdate: (body?: { engine?: boolean; expectedSha?: string }) => api<any>('/api/update/apply', { method: 'POST', body: body || {}, timeoutMs: 1200000 }),
+  rollbackUpdate: () => api<{ ok?: true; message?: string; error?: string; restartScheduled?: boolean; version?: string }>('/api/update/rollback', { method: 'POST', body: {}, timeoutMs: 1200000 }),
   token: () => api<{ token: string; tokenFile: string }>('/api/system/token'),
   // 2026-11-19：外部智能体（Claude Code / Codex）开关
   externalAgents: () => api<ExternalAgentsStatus>('/api/system/external-agents'),

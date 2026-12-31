@@ -11,18 +11,41 @@ const mod = await import('../../engine/online-update.mjs').catch(error => {
 });
 const root = path.resolve(import.meta.dirname, '../..');
 
+const mockSource = () => ({ classify:()=> 'source', lock:{busy:false}, preflight:async()=>({}), verify:async()=>{}, record:()=>true });
+const output = args => args.includes('rev-parse') ? 'b'.repeat(40) : '';
+test('快进失败撤销本轮留档，盖章核验失败不能重启', async () => {
+  for (const failMerge of [true, false]) {
+    let moved = false;
+    const anchor = {}, events = [];
+    const handle = mod.createUpdateHandler({ ...mockSource(), root, record:()=>anchor,
+      discard: (_root, state) => { assert.equal(state,anchor); events.push('discard'); return true; },
+      confirm: () => { events.push('confirm'); return false; },
+      execute: async (_,args) => {
+        if (args.includes('merge')) {
+          if (failMerge) return {ok:false,err:'conflict'};
+          moved = true;
+        }
+        return {ok:true,out:args.includes('rev-parse') && args.at(-1)==='HEAD' && !moved ? 'a'.repeat(40) : output(args)};
+      },scheduleRestart:()=>events.push('restart') });
+    const res = fixture().response();
+    await handle(res,{});
+    assert.deepEqual(events,failMerge ? ['discard'] : ['confirm']);
+    assert.equal(res.body.codeUpdated,!failMerge);
+    assert.equal(res.body.restartScheduled,false);
+  }
+});
 function fixture({ fail = '', platform = 'linux', pause } = {}) {
   assert.equal(typeof mod.createUpdateHandler, 'function');
   const calls = [], events = [];
-  const handler = mod.createUpdateHandler({ root, platform,
+  const handler = mod.createUpdateHandler({ ...mockSource(), root, platform,
     execute: async (file, args, options) => {
       const command = args.join(' ');
       calls.push({ file, args, options });
       events.push(command);
       if (pause) await pause(command);
-      return command.includes(fail) && fail ? { ok: false, err: 'injected failure' } : { ok: true, out: '' };
+      return command.includes(fail) && fail ? { ok: false, err: 'injected failure' } : { ok: true, out: output(args) };
     },
-    scheduleRestart: () => events.push('restart'),
+    scheduleRestart: () => { events.push('restart'); return true; },
   });
   const response = () => ({
     writeHead(status) { this.status = status; },
@@ -31,36 +54,36 @@ function fixture({ fail = '', platform = 'linux', pause } = {}) {
   return { handler, calls, events, response };
 }
 
-test('update installs root and frontend dependencies before success and restart', async () => {
+test('update installs root, frontend and MCP dependencies before success and restart', async () => {
   const f = fixture(), res = f.response();
   await f.handler(res, {});
   assert.equal(res.status, 200);
   const installs = f.calls.filter(c => c.file === 'npm');
-  assert.deepEqual(installs.map(c => c.options.cwd), [root, path.join(root, 'frontend')]);
+  assert.deepEqual(installs.map(c => c.options.cwd), [root, path.join(root, 'frontend'),path.join(root,'mcp-server')]);
   for (const call of installs) {
     assert.deepEqual(call.args, ['install', '--no-save', '--no-audit', '--no-fund', '--include=dev']);
     assert.equal(call.options.windowsHide, true);
     assert.ok(call.options.timeout >= 180000);
   }
   assert.ok(f.events[0].includes('status --porcelain --untracked-files=normal'));
-  assert.ok(f.events[2].includes('pull --ff-only origin main'));
-  assert.deepEqual(f.events.slice(-2), ['response', 'restart']);
+  assert.ok(f.events.some(c => c.includes('merge --ff-only --no-overwrite-ignore ' + 'b'.repeat(40))));
+  assert.deepEqual(f.events.slice(-2), ['restart', 'response']);
 });
 
-for (const failedStage of ['fetch', 'pull', 'root', 'frontend', 'engine']) {
+for (const failedStage of ['fetch', 'merge', 'root', 'frontend', 'engine']) {
   test(`${failedStage} failure never reports success or schedules restart`, async () => {
-    const f = fixture({ fail: failedStage === 'engine' ? '-g' : ['fetch', 'pull'].includes(failedStage) ? failedStage : '' });
+    const f = fixture({ fail: failedStage === 'engine' ? '-g' : ['fetch', 'merge'].includes(failedStage) ? failedStage : '' });
     let installs = 0;
-    const handler = ['root', 'frontend'].includes(failedStage) ? mod.createUpdateHandler({ root,
+    const handler = ['root', 'frontend'].includes(failedStage) ? mod.createUpdateHandler({ ...mockSource(), root,
       execute: async (file, args) => {
         f.calls.push({ file, args });
         if (file !== 'git' && ++installs === (failedStage === 'root' ? 1 : 2)) return { ok: false, err: 'injected failure' };
-        return { ok: true, out: '' };
+        return { ok: true, out: output(args) };
       }, platform: 'linux', scheduleRestart: () => f.events.push('restart'),
     }) : f.handler;
     const res = f.response();
     await handler(res, { engine: failedStage === 'engine' });
-    assert.equal(res.status, failedStage === 'pull' ? 409 : 500);
+    assert.equal(res.status, failedStage === 'merge' ? 409 : 500);
     assert.notEqual(res.body.ok, true);
     assert.equal(f.events.includes('restart'), false);
     assert.match(res.body.error, /injected failure/);
@@ -71,7 +94,7 @@ for (const failedStage of ['fetch', 'pull', 'root', 'frontend', 'engine']) {
 for (const result of [{ok:true, out:'?? engine/new.mjs'}, {ok:true, out:' M server.mjs'}, {ok:false, err:'status failed'}]) {
   test('源码升级先保护现场 ' + (result.out || result.err), async () => {
     const calls = [], res = fixture().response();
-    const handler = mod.createUpdateHandler({ root,
+    const handler = mod.createUpdateHandler({ ...mockSource(), root,
       execute: async (file, args) => { calls.push(args.join(' ')); return result; },
       scheduleRestart: () => calls.push('restart') });
     await handler(res, {engine:true});
@@ -86,7 +109,7 @@ test('Windows npm commands use a hidden command interpreter, not execFile npm.cm
   await f.handler(res, { engine: true });
   assert.equal(res.status, 200);
   const npmCalls = f.calls.filter(c => c.file !== 'git');
-  assert.equal(npmCalls.length, 3);
+  assert.equal(npmCalls.length, 4);
   for (const call of npmCalls) {
     assert.equal(call.file, 'cmd.exe');
     assert.deepEqual(call.args.slice(0, 3), ['/d', '/s', '/c']);
@@ -125,14 +148,14 @@ test('self-heal wires the dependency-aware handler to the actual repository root
 
 test('command exceptions report failure, release the guard and never restart', async () => {
   const events = [];
-  const handler = mod.createUpdateHandler({ root,
+  const handler = mod.createUpdateHandler({ ...mockSource(), root,
     execute: async () => { throw Error('spawn failed'); },
     scheduleRestart: () => events.push('restart'),
   });
   for (let i = 0; i < 2; i++) {
     const res = { writeHead(code) { this.status = code; }, end(text) { this.body = JSON.parse(text); } };
     await handler(res, {});
-    assert.equal(res.status, 500);
+    assert.equal(res.status, 409);
     assert.match(res.body.error, /spawn failed/);
   }
   assert.deepEqual(events, []);
@@ -146,7 +169,7 @@ test('real git and npm update an offline temporary checkout without changing loc
   git(['init', '--bare', origin]);
   git(['init', '-b', 'main', checkout]);
   const originals = new Map();
-  for (const [name, dir] of [['yuanshu-fixture', checkout], ['yuanshu-frontend-fixture', path.join(checkout, 'frontend')]]) {
+  for (const [name, dir] of [['yuanshu-fixture', checkout], ['yuanshu-frontend-fixture', path.join(checkout, 'frontend')], ['yuanshu-mcp',path.join(checkout,'mcp-server')]]) {
     fs.mkdirSync(dir, { recursive: true });
     const pkg = { name, version: '1.0.0', private: true };
     const lock = { ...pkg, lockfileVersion: 3, requires: true, packages: { '': pkg } };
@@ -156,12 +179,23 @@ test('real git and npm update an offline temporary checkout without changing loc
     }
     fs.writeFileSync(path.join(dir, '.npmrc'), 'offline=true\nupdate-notifier=false\n');
   }
+  for (const [file,content] of Object.entries({
+    'server.mjs':'export {}','version.json':'{"version":"1.0.0"}','frontend/src/App.tsx':'export {}',
+    'AGENTS.md':'fixture','tests/file':'fixture','installer/build.mjs':'export {}','mcp-server/index.mjs':'export {}',
+    'engine/install-update.mjs':'export function updateInstalledApp() {}',
+    'frontend/dist/index.html':'<script src="./assets/index-x.js"></script>',
+    'frontend/dist/assets/index-x.js':'const version = "1.0.0"',
+    '.gitignore':'node_modules/',
+  })) {
+    fs.mkdirSync(path.dirname(path.join(checkout,file)),{recursive:true});
+    fs.writeFileSync(path.join(checkout,file),content);
+  }
   git(['-C', checkout, 'add', '.']);
   git(['-C', checkout, '-c', 'user.name=Yuanshu test', '-c', 'user.email=test@localhost', '-c', 'commit.gpgsign=false', 'commit', '-m', 'fixture']);
   git(['-C', checkout, 'remote', 'add', 'origin', origin]);
   git(['-C', checkout, 'push', '-u', 'origin', 'main']);
   let restarted = false;
-  const handler = mod.createUpdateHandler({ root: checkout, scheduleRestart: () => { restarted = true; } });
+  const handler = mod.createUpdateHandler({ root: checkout, lock:{busy:false}, scheduleRestart: () => { restarted = true; } });
   const res = { writeHead(code) { this.status = code; }, end(text) { this.body = JSON.parse(text); } };
   await handler(res, {});
   assert.equal(res.status, 200, JSON.stringify(res.body));

@@ -66,20 +66,23 @@ async function ownedByService(root, runtime, inspect) {
   return !!args && same(args[1] || args[2], node) && same(args[3], launcher);
 }
 
-export function createUpdateRestart({ root, kind, runtime = process, inspect = inspectService,
+export function createUpdateRestart({ root, kind, runtime = process, inspect = inspectService, onCancel = () => {}, isIdle = () => true,
   exit = code => process.exit(code), delayMs = 1500, log = () => {} } = {}) {
   const workspace = runtime.env.YUANSHU_CWD;
   async function verified() {
     try {
       if (kind === 'install' && await ownedByService(root, runtime, inspect)
-        && same(workspace, runtime.env.YUANSHU_CWD)) return true;
+        && same(workspace, runtime.env.YUANSHU_CWD) && isIdle() === true) return true;
     } catch { /* 查询失败、超时或权限不足都不能当作守护已确认。 */ }
-    log('[更新] 未核实原安装版服务守护，已保留当前进程，请按原启动方式手动重启。');
+    log('[更新] 未核实原守护或任务空闲状态，已保留当前进程，请按原启动方式手动重启。');
     return false;
   }
   return async function scheduleRestart() {
     if (!await verified()) return false;
-    setTimeout(async () => { if (await verified()) exit(0); }, delayMs);
+    setTimeout(async () => {
+      if (await verified()) exit(0);
+      else onCancel();
+    }, delayMs);
     return true;
   };
 }
