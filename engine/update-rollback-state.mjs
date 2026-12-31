@@ -5,6 +5,8 @@ import { execFileSync } from 'node:child_process';
 import { atomicWriteJson } from './atomic-io.mjs';
 
 const NAME = '.yuanshu-update-state.json';
+// 只允许本次更新用原返回值撤销自己的留档；旧锚点不嵌套写入新记录。
+const pending = new WeakMap();
 const sha = value => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
 const version = value => typeof value === 'string' && /^\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/.test(value);
 const lstat = file => fs.lstatSync(file, { throwIfNoEntry: false });
@@ -65,19 +67,57 @@ export function recordPreUpdate(root, git, { kind, previousSha, targetSha } = {}
     previousSha ??= head;
     if (!sha(previousSha) || previousSha !== head || targetSha === head) return null;
     const readVersion = id => JSON.parse(run('show', id + ':version.json')).version;
-    const state = { kind, previousSha, targetSha, previousVersion: readVersion(head),
+    const state = { kind, previousSha, targetSha, pending: true, previousVersion: readVersion(head),
       targetVersion: readVersion(targetSha), branch: run('symbolic-ref', 'HEAD'), recordedAt: new Date().toISOString() };
     if (!validAnchor(state)) return null;
     const file = statePath(root);
+    let prior = null;
     if (lstat(file)) {
       const existing = parse(file);
       if (existing !== null && !validAnchor(existing)) return null;
+      if (existing?.pending && existing.targetSha === head) return null;
       if (existing && !existing.rollbackStarted && existing.previousSha === previousSha && existing.targetSha === targetSha
         && existing.branch === state.branch && existing.kind === kind) return existing;
+      if (existing?.targetSha === head && existing.targetVersion === state.previousVersion
+        && existing.branch === state.branch && existing.kind === kind && !existing.rollbackStarted) prior = existing;
     }
     atomicWriteJson(file, state);
+    pending.set(state, { file, prior, saved: JSON.stringify(state) });
     return state;
   } catch { return null; }
+}
+
+/** 快进失败后调用。若分支、HEAD 或留档已变化，保留现场交人工核对。 */
+export function discardFailedUpdate(root, state) {
+  try {
+    const entry = pending.get(state);
+    if (!entry || JSON.stringify(state) !== entry.saved || !lstat(path.join(root, '.git'))?.isDirectory()
+      || entry.file !== statePath(root) || gitSync(['-C', root, 'symbolic-ref', 'HEAD']) !== state.branch
+      || gitSync(['-C', root, 'rev-parse', 'HEAD']) !== state.previousSha) return false;
+    if (entry.prior) atomicWriteJson(checkAnchor(root, state), entry.prior);
+    else consumeAnchor(root, state);
+    pending.delete(state);
+    return true;
+  } catch { return false; }
+}
+
+/** 依赖安装、核验和盖章均成功才确认；同版重试可能没有产生锚点。 */
+export function confirmUpdate(root, targetSha) {
+  try {
+    if (!sha(targetSha) || !lstat(path.join(root, '.git'))?.isDirectory()
+      || gitSync(['-C', root, 'rev-parse', 'HEAD']) !== targetSha) return false;
+    const file = statePath(root);
+    const state = lstat(file) ? parse(file) : null;
+    if (state === null) return true;
+    if (!validAnchor(state) || state.targetSha !== targetSha || state.rollbackStarted
+      || gitSync(['-C', root, 'symbolic-ref', 'HEAD']) !== state.branch) return false;
+    if (state.pending) {
+      checkAnchor(root, state);
+      delete state.pending;
+      atomicWriteJson(file, state);
+    }
+    return true;
+  } catch { return false; }
 }
 
 export function checkAnchor(root, state) {

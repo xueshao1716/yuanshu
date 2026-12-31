@@ -6,8 +6,9 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { sparsePatterns, readBuildInfo, writeBuildInfo } from '../../engine/install-update.mjs';
 import { createRollbackHandler, readUpdateState, recordPreUpdate, statePath } from '../../engine/update-rollback.mjs';
+import * as archive from '../../engine/update-rollback-state.mjs';
 
-function fixture(t, kind = 'source') {
+function fixture(t, kind = 'source', confirm = true) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yuanshu rollback '));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const git = (...args) => execFileSync('git', [
@@ -47,6 +48,10 @@ function fixture(t, kind = 'source') {
   const anchor = recordPreUpdate(root, undefined, { kind, previousSha, targetSha });
   git('merge', '--ff-only', 'release');
   if (kind === 'install') writeBuildInfo(root, targetSha);
+  if (confirm) {
+    assert.equal(archive.confirmUpdate(root, targetSha), true);
+    delete anchor.pending;
+  }
   const restarts = [], installs = [], lock = { busy: false };
   const execute = (file, args, options) => {
     if (file === 'git') {
@@ -80,6 +85,50 @@ test('留档记录真实双版本和分支，留在 Git 元数据中，不污染
   assert.deepEqual(readUpdateState(f.root), f.anchor);
 });
 
+test('第二次快进冲突仍可回滚首次更新；分支、记录或 HEAD 变化则拒绝撤销', async t => {
+  const f = fixture(t, 'source', false);
+  assert.equal(f.anchor.pending, true);
+  f.git('switch', '-q', 'release');
+  f.put('version.json', '{"version":"3.18.4"}');
+  f.put('blocked.txt', 'remote');
+  f.git('add', '.');
+  f.git('commit', '-qm', 'third');
+  const targetSha = f.git('rev-parse', 'HEAD');
+  f.git('switch', '-q', 'main');
+  const save = () => recordPreUpdate(f.root, undefined, { kind: 'source', previousSha: f.targetSha, targetSha });
+  assert.equal(save(), null, '上次更新未确认，不得覆盖');
+  assert.equal(archive.confirmUpdate(f.root, targetSha), false);
+  assert.equal(archive.confirmUpdate(f.root, f.targetSha), true);
+  assert.equal(archive.confirmUpdate(f.root, f.targetSha), true);
+  const confirmed = readUpdateState(f.root);
+  assert.equal(confirmed.pending, undefined);
+  const pending = save();
+  assert.ok(pending);
+  assert.equal(archive.confirmUpdate(f.root, targetSha), false, '尚未快进');
+  assert.deepEqual(Object.keys(pending), Object.keys(f.anchor));
+  f.put('blocked.txt', 'local');
+  assert.throws(() => f.git('merge', '--ff-only', 'release'));
+  assert.equal(f.read('blocked.txt'), 'local');
+  assert.equal(f.git('rev-parse', 'HEAD'), f.targetSha);
+  assert.equal(typeof archive.discardFailedUpdate, 'function');
+  f.git('switch', '-qc', 'other');
+  assert.equal(archive.discardFailedUpdate(f.root, pending), false);
+  f.git('switch', '-q', 'main');
+  fs.writeFileSync(statePath(f.root), JSON.stringify(confirmed));
+  assert.equal(archive.discardFailedUpdate(f.root, pending), false);
+  fs.writeFileSync(statePath(f.root), JSON.stringify(pending));
+  assert.equal(archive.discardFailedUpdate(f.root, pending), true);
+  assert.deepEqual(readUpdateState(f.root), confirmed);
+  assert.equal(archive.discardFailedUpdate(f.root, pending), false);
+  fs.unlinkSync(path.join(f.root, 'blocked.txt'));
+  const next = save();
+  f.git('merge', '--ff-only', 'release');
+  assert.equal(archive.discardFailedUpdate(f.root, next), false);
+  assert.deepEqual(readUpdateState(f.root), next);
+  assert.equal((await request(f.handle())).status, 200);
+  assert.equal(f.git('rev-parse', 'HEAD'), f.targetSha);
+});
+
 test('真实默认执行器离线回滚、依赖安装、可再次快进，不宣称已自动重启', { timeout: 60000 }, async t => {
   const f = fixture(t);
   const res = await request(f.handle({ execute: undefined, platform: process.platform, scheduleRestart: () => false }));
@@ -106,6 +155,7 @@ test('源码依赖失败保留锚点，允许在旧 HEAD 重试；版本复核�
   });
   const failed = await request(handle);
   assert.equal(failed.body.stage, 'dependencies', failed.body.error);
+  assert.equal(archive.confirmUpdate(f.root, f.targetSha), false);
   assert.equal(failed.body.codeUpdated, true);
   assert.equal(f.restarts.length, 0);
   assert.equal(f.lock.busy, false);
