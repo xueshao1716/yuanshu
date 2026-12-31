@@ -189,6 +189,8 @@ export function sweepProactive({ wsRoot, detached = [], runs = [], docChanges = 
   try { if (wsRoot) journal = readOutreach(wsRoot) } catch {}
 
   for (const loop of loops) {
+    // 内部汇报只保留原记录，禁止为它再造提醒、消耗推送额度或登记假投递。
+    if (loop.kind === "report-unacked") { silent += 1; continue }
     // 每轮最多催 MAX_PER_SWEEP 条，其余留到下一轮（宁可慢，不要刷屏）
     if (nudged.length + escalated.length >= MAX_PER_SWEEP) { skipped += 1; continue }
     const rec = state.loops[loop.key] || { firstSeenAt: now, attempts: 0, lastActionAt: 0, lastAction: "", status: "open" };

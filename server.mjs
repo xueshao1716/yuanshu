@@ -275,7 +275,7 @@ import { initWorkspaceApi, WS_ROOT, findWorkspaceFiles, wsSafePath, saveArtifact
 import { configureMarkdownImages } from "./engine/media/markdown-images.mjs";
 
 // 2026-11-02：自改作用于代码仓库（引擎/前端源码在这），不是工作区。
-const SELF_CHANGE_ROOT = process.env.PI_CODE_ROOT || "D:\\pi-web";
+// 统一源码仓在工作数据路径初始化后解析；不允许回退到进程当前目录。
 // 2026-11-09：自改提案的四前提证据（进化闸门 evolution-gate.mjs 用）——
 // 台账取统一事件流，工具链取 UNIFIED_TOOLS 的真名字；不传这份 ctx 就只做边界校验（旧行为）。
 function selfChangeLoopCtx(files = []) {
@@ -490,7 +490,7 @@ import { recordFailure, recallFailures, recentFailures, failureLine, failureAttr
 import { handleToolSurfaceRoute } from "./engine/tool-surface-log.mjs";
 import { docChangesLine } from "./engine/doc-diff.mjs";
 // 2026-10-25：后台作业状态机（做完没汇报、坏在哪一步）
-import { collectJobs, summarizeJobs, syncReports, pendingReports, ackReports, autoAckByText, urgentReports } from "./engine/job-state.mjs";
+import { enqueueReport, reportSummary, collectJobs, summarizeJobs, syncReports, pendingReports, ackReports, autoAckByText, urgentReports } from "./engine/job-state.mjs";
 // 2026-10-25：自己找活——从承诺/牵挂/久未推进的任务/随口提过的事里长出候选目标
 import { curateIdeas, readIdeas, acceptIdea, dismissIdea, readGoals, completeStep } from "./engine/idea-curator.mjs";
 // 2026-10-25：交付前证据检查（响度/峰值/音画同步/时长），灵感来自 earshot
@@ -499,7 +499,7 @@ import { checkOutput, measureAudio, evidenceNote, probeMedia, avDriftSec } from 
 import { knowledgeJob } from "./engine/knowledge/job.mjs";
 import { feedbackJob } from "./engine/feedback-job.mjs";
 // 2026-10-26：知识长能力——从结构化信号挖代码级提案（带证据/测试/收益）
-import { readProposals, writeProposals, refreshProposals, markProposal, mineSignals } from "./engine/capability-proposal.mjs";
+import { readReconciledProposals, readProposals, writeProposals, refreshProposals, markProposal, mineSignals } from "./engine/capability-proposal.mjs";
 // 2026-10-26：accepted 之后自动产出改动计划 + 测试骨架（人只审阅和跑测试）
 import { planFor, materializeProposal } from "./engine/capability-plan.mjs";
 import { reconcileDanglingSessions } from "./engine/patch-guard.mjs";
@@ -508,7 +508,7 @@ import { listPatchBranches, diffOfBranch, mergeBranch, discardBranch } from "./e
 // 2026-10-26：无人值守补丁（生成 → 白名单 → 门禁 → 建分支提交；永不并 main）
 import { runQueue, pickEligible } from "./engine/patch-runner.mjs";
 // 2026-10-26：自动补丁必须在源码仓跑（服务本身从安装目录启动，__dirname 不是源码）
-import { resolveRepoRoot } from "./engine/repo-root.mjs";
+import { requiresCodeRoot, resolveRepoRoot } from "./engine/repo-root.mjs";
 // 2026-10-26：计划细化（失败样本 / 调用点 / 最小复现）
 import { buildRefinement, applyRefinementToPlanFile } from "./engine/plan-refine.mjs";
 import { pickGenerator } from "./engine/patch-generator.mjs";
@@ -4233,7 +4233,21 @@ const knowledgeRuntime = createKnowledgeRuntime({ wsRoot: WS_ROOT, runRoot: RUNS
   foregroundBusy: () => isForegroundBusy(),
 });
 // 2026-10-26：源码仓根（自动补丁与门禁都在这里跑；不是 git 仓就明确拒绝，而不是在安装包里瞎跑）
-const PATCH_REPO = resolveRepoRoot({ dirname: __dirname });
+const codeRepo = () => resolveRepoRoot({ dirname: __dirname, wsRoot: WS_ROOT });
+const PATCH_REPO = codeRepo();
+const SELF_CHANGE_ROOT = PATCH_REPO.root;
+function repoProblem() {
+  if (!SELF_CHANGE_ROOT) return PATCH_REPO.reason;
+  const current = codeRepo();
+  return current.root === SELF_CHANGE_ROOT ? null : current.reason || "源码仓已变化，请核实配置后重启";
+}
+function codeRepositoryStatus() {
+  const reason = repoProblem();
+  return { enabled: !reason, reason };
+}
+function proposalHistory() {
+  return [...listProposals(WS_ROOT), ...(SELF_CHANGE_ROOT ? listProposals(SELF_CHANGE_ROOT) : [])];
+}
 // 2026-10-28：服务是 SYSTEM，git 会因"仓库属主不是自己"拒绝工作（dubious ownership）。
 // 只在**本进程**的子 git 上放行这两个目录，不动系统全局 git 配置。
 try {
@@ -4247,7 +4261,7 @@ try {
     console.log("[git] 已放行 safe.directory:", safeDirs.join(", "));
   }
 } catch {}
-console.log("[autopatch] 源码仓:", PATCH_REPO.root || `未找到（试过 ${PATCH_REPO.tried.join(", ")}）`);
+console.log("[autopatch] 源码仓:", PATCH_REPO.root || PATCH_REPO.reason);
 
 // 2026-10-26：无人值守补丁的运行状态（异步，避免 HTTP 超时）
 let autopatchRunning = false;
@@ -4758,6 +4772,8 @@ function runVitalityAuditTick({ now = Date.now(), force = false } = {}) {
     line: verdict.line,
     counts: verdict.counts,
     healthy: verdict.ok,
+    automaticCounts: verdict.automaticCounts, onDemand: verdict.onDemand,
+    reports: reportSummary(WS_ROOT), codeRepository: codeRepositoryStatus(),
     needsAttention: verdict.needsAttention,
     issues: verdict.issues,
     unknown: verdict.unknown,
@@ -4765,7 +4781,7 @@ function runVitalityAuditTick({ now = Date.now(), force = false } = {}) {
   });
   if (verdict.needsAttention > 0) {
     const names = verdict.issues.slice(0, 3).map((i) => `${i.name}(${i.label})`).join("、");
-    console.log(`[vitality] ${verdict.counts.stale} 停更 / ${verdict.counts.never} 从未产出：${names}${verdict.issues.length > 3 ? ` 等 ${verdict.issues.length} 项` : ""}（明细见 ${VITALITY_AUDIT_REL}）`);
+    console.log(`[vitality] ${verdict.automaticCounts.stale} 停更 / ${verdict.automaticCounts.never} 从未产出：${names}${verdict.issues.length > 3 ? ` 等 ${verdict.issues.length} 项` : ""}（明细见 ${VITALITY_AUDIT_REL}）`);
   }
   return verdict;
 }
@@ -4780,7 +4796,7 @@ setInterval(() => {
   // 2026-11-02：自改触发（影子）——只记拟议，不改代码
   try {
     const evs = readEvoEvents(WS_ROOT, { limit: 800 });
-    const lastBy = (listProposals(SELF_CHANGE_ROOT) || []).reduce((acc, x) => { if (x?.target && x?.targetId) acc[`${x.target}:${x.targetId}`] = Date.parse(x.at) || 0; return acc }, {});
+    const lastBy = (proposalHistory() || []).reduce((acc, x) => { if (x?.target && x?.targetId) acc[`${x.target}:${x.targetId}`] = Date.parse(x.at) || 0; return acc }, {});
     const verdict = shouldPropose({ events: evs, lastByTarget: lastBy });
     if (verdict.should) {
       const prop = makeShadowProposal(verdict.spot, { reason: verdict.reason });
@@ -5367,7 +5383,7 @@ const API_ROUTES = [
   }],
   // 2026-11-02：脑区自调开关（默认开；关了就只按手调值跑）
   // 2026-11-02：L2 自改提案（只记录与校验；分支由她的 agent 循环创建）
-  ["GET", "/api/selfchange/proposals", (res) => json(res, 200, { ok: true, items: listProposals(SELF_CHANGE_ROOT), policy: POLICY })],
+  ["GET", "/api/selfchange/proposals", (res) => json(res, 200, { ok: true, items: proposalHistory(), policy: POLICY })],
   // 2026-11-03：结构化经验（可追溯，成功与否来自交付门）
   ["GET", "/api/learning/experiences", (res, req, url) => {
     const list = readExperiences(WS_ROOT, { limit: Math.min(500, Number(url.searchParams.get("limit")) || 100) });
@@ -5420,7 +5436,7 @@ const API_ROUTES = [
   }],
   ["POST", "/api/learning/skill/install", async (res, req) => {
     const b = await readBody(req);
-    const out = installSkill(WS_ROOT, { name: String(b?.name || ""), content: String(b?.content || ""), backupRoot: path.join(SELF_CHANGE_ROOT, "记忆", "运行时", "自改备份") });
+    const out = installSkill(WS_ROOT, { name: String(b?.name || ""), content: String(b?.content || ""), backupRoot: path.join(WS_ROOT, "记忆", "运行时", "技能备份") });
     if (out.ok) { try { appendEvoEvent(WS_ROOT, { kind: "observation", target: "skill", targetId: String(b?.name || ""), verdict: "applied", by: "skill-author" }) } catch {} }
     return json(res, out.ok ? 200 : 400, out);
   }],
@@ -5449,7 +5465,7 @@ const API_ROUTES = [
     const content = String(b?.content || c.draft || "");
     const name = String(b?.name || c.draftName || "").trim();
     if (!content) return json(res, 400, { ok: false, error: "还没起草" });
-    const out = installSkill(WS_ROOT, { name, content, backupRoot: path.join(SELF_CHANGE_ROOT, "记忆", "运行时", "自改备份") });
+    const out = installSkill(WS_ROOT, { name, content, backupRoot: path.join(WS_ROOT, "记忆", "运行时", "技能备份") });
     if (!out.ok) return json(res, 400, out);
     updateSkillCandidate(WS_ROOT, c.id, { status: "installed", installedName: name });
     try { appendEvoEvent(WS_ROOT, { kind: "observation", target: "skill", targetId: name, verdict: "applied", by: "skill-candidate" }) } catch {}
@@ -5634,11 +5650,11 @@ const API_ROUTES = [
       if (sync?.alert) push("handoff", "工作交接需要处理", [{id:"handoff",title:sync.message,at:sync.since}], "#/tasks");
     } catch {}
     try {
-      const props = (readEvoProposals(SELF_CHANGE_ROOT) || []).filter((x) => x.status === "PROPOSED" || x.status === "AWAITING_APPROVAL");
+      const props = (readEvoProposals(WS_ROOT) || []).filter((x) => x.status === "PROPOSED" || x.status === "AWAITING_APPROVAL");
       push("evolution", "进化提案", props.map((x) => ({ id: x.id, title: String(x.reason || x.targetId || "提案").slice(0, 60), at: x.at })), "#/gateway");
     } catch {}
     try {
-      const self = (listProposals(SELF_CHANGE_ROOT) || []).filter((x) => x.shadow || x.status === undefined);
+      const self = (proposalHistory() || []).filter((x) => x.shadow || x.status === undefined);
       push("selfchange", "自改提案", self.map((x) => ({ id: x.id, title: String(x.reason || x.targetId || "自改").slice(0, 60), at: x.at })), "#/gateway");
     } catch {}
     return json(res, 200, out);
@@ -5735,13 +5751,15 @@ const API_ROUTES = [
     const files = Array.isArray(b?.files) ? b.files : [];
     const id = String(b?.id || `promote${Date.now().toString(36)}`);
     if (!files.length) return json(res, 400, { ok: false, error: "没有文件" });
+    const bound = checkChange({ files });
+    if (!bound.ok || !/^[\w-]+$/.test(id)) return json(res, 400, {ok:false,error:"文件或备份编号不合法"});
     // 旁路留痕：promote 只备份不验证（绕过自证准入），写之前先记一行；不拦、不改返回值
     try { recordBypass({ wsRoot: WS_ROOT, route: "selfchange.promote", files, note: `从 WS_ROOT 拷入主树，只备份不验证（未走自证准入）${b?.reason ? "：" + String(b.reason).slice(0, 150) : ""}`, extra: { id } }) } catch {}
     const backupDir = path.join(SELF_CHANGE_ROOT, "记忆", "运行时", "自改备份", id);
     fs.mkdirSync(backupDir, { recursive: true });
     const manifest = { id, at: new Date().toISOString(), files: [] };
     const done = [];
-    for (const f of files) {
+    for (const f of bound.files) {
       const src = path.join(WS_ROOT, f);
       const dst = path.join(SELF_CHANGE_ROOT, f);
       if (!fs.existsSync(src)) continue;
@@ -5760,20 +5778,20 @@ const API_ROUTES = [
   ["POST", "/api/selfchange/snapshot/begin", async (res) => {
     // 旁路留痕：快照模式让主树先被直接改、事后才对比/备份（绕过自证准入）。此处只有基线快照，files 未知
     try { recordBypass({ wsRoot: WS_ROOT, route: "selfchange.snapshot", files: [], note: "快照模式：直接改主树，只做快照/备份（未走自证准入）；files 未知（finish 对比后才得出）", extra: { stage: "begin" } }) } catch {}
-    const snap = beginFsSnapshot({ root: WS_ROOT });
+    const snap = beginFsSnapshot({ root: SELF_CHANGE_ROOT });
     if (snap.ok) globalThis.__selfChangeBaseline = snap.files;
     return json(res, snap.ok ? 200 : 500, { ok: snap.ok, count: (snap.files || []).length, at: snap.at });
   }],
   ["POST", "/api/selfchange/snapshot/finish", async (res, req) => {
     const b = await readBody(req);
     const base = globalThis.__selfChangeBaseline || [];
-    const out = finishFsSnapshot({ root: WS_ROOT, baseline: base });
+    const out = finishFsSnapshot({ root: SELF_CHANGE_ROOT, baseline: base });
     return json(res, out.ok ? 200 : 409, out);
   }],
   ["POST", "/api/selfchange/snapshot/rollback", async (res, req) => {
     const b = await readBody(req);
     const out = await rollbackSnapshot({
-      root: WS_ROOT,
+      root: SELF_CHANGE_ROOT,
       backupRoot: path.join(SELF_CHANGE_ROOT, "记忆", "运行时", "自改备份"),
       id: String(b?.id || ""),
     });
@@ -5788,7 +5806,7 @@ const API_ROUTES = [
     const started = await startSession({ wsRoot: SELF_CHANGE_ROOT, id });
     if (!started.ok) return json(res, 409, started);
     let sessionId = "";
-    try { sessionId = await createSession(`自改·${goal.slice(0, 18)}`, { group: "workspace", cwd: SELF_CHANGE_ROOT }); } catch (e) {
+    try { sessionId = await createSession(`自改·${goal.slice(0, 18)}`, { group: "workspace", cwd: started.dir }); } catch (e) {
       return json(res, 500, { ok: false, error: "建会话失败：" + String(e?.message || e).slice(0, 120), dir: started.dir });
     }
     const prompt = [
@@ -5805,6 +5823,7 @@ const API_ROUTES = [
     const b = await readBody(req);
     try { setSelfChangeRoot(null); setSelfChangeWriteRoot(null) } catch {}
     const out = await finishSession({
+      ledgerRoot: WS_ROOT,
       wsRoot: SELF_CHANGE_ROOT, id: String(b?.id || ""),
       validate: ({ files }) => validateReal({ wsRoot: SELF_CHANGE_ROOT, files, runGate: async () => ({ verdict: String(b?.verdict || "GREEN") }) }),
       apply: ({ id: cid, edits }) => applyChange({ wsRoot: SELF_CHANGE_ROOT, id: cid, edits }),
@@ -5822,6 +5841,7 @@ const API_ROUTES = [
     const b = await readBody(req);
     const id = String(b?.id || "");
     const out = await finishSession({
+      ledgerRoot: WS_ROOT,
       wsRoot: SELF_CHANGE_ROOT, id,
       validate: ({ files }) => validateReal({ wsRoot: SELF_CHANGE_ROOT, files, runGate: async () => { try { return checkDelivery({ runId: String(b?.runId || "") }) } catch { return { verdict: "RED" } } } }),
       apply: ({ id: cid, edits }) => applyChange({ wsRoot: SELF_CHANGE_ROOT, id: cid, edits }),
@@ -5856,7 +5876,7 @@ const API_ROUTES = [
     const b = await readBody(req);
     const files = Array.isArray(b?.files) ? b.files : [];
     const out = await validateReal({
-      wsRoot: WS_ROOT,
+      wsRoot: SELF_CHANGE_ROOT,
       files,
       runGate: async () => { try { return checkDelivery({ runId: String(b?.runId || "") }) } catch (e) { return { verdict: "RED", error: String(e?.message || e).slice(0, 120) } } },
     });
@@ -6491,7 +6511,7 @@ const API_ROUTES = [
   }],
   // 2026-10-26：能力提案（第二层：知识作用到代码，而不是只当记忆）
   ["GET", "/api/capability", (res) => {
-    try { return json(res, 200, readProposals(WS_ROOT)); }
+    try { return json(res, 200, readReconciledProposals(WS_ROOT)); }
     catch (e) { return json(res, 500, { error: String(e?.message || e).slice(0, 160) }); }
   }],
   // 2026-10-26：无人值守补丁（默认 dryRun，真跑要显式 live:true）
@@ -6528,7 +6548,7 @@ const API_ROUTES = [
   }],
   ["GET", "/api/capability/autopatch", (res) => json(res, 200, { ok: true, running: autopatchRunning, state: autopatchState })],
   ["POST", "/api/capability/refresh", (res) => {
-    try { const out = refreshProposals(WS_ROOT); return json(res, 200, { ok: true, stats: out.stats, items: readProposals(WS_ROOT).items }); }
+    try { const out = refreshProposals(WS_ROOT); return json(res, 200, { ok: true, stats: out.stats, items: readReconciledProposals(WS_ROOT).items }); }
     catch (e) { return json(res, 500, { error: String(e?.message || e).slice(0, 160) }); }
   }],
   // 2026-10-26：计划预览（不写盘）与落地（写 PLAN.md + 测试骨架，绝不覆盖已有测试）
@@ -6611,7 +6631,7 @@ const API_ROUTES = [
       if (!PATCH_REPO.root) return json(res, 200, { ok: false, error: PATCH_REPO.reason, items: [] });
       const out = listPatchBranches(PATCH_REPO.root);
       const state = readPatchState(WS_ROOT);
-      return json(res, 200, { ok: out.ok, error: out.error, items: out.items || [], state: state.branches || {}, config: readMergeConfig(WS_ROOT) });
+      return json(res, 200, { ok: out.ok, error: out.error, items: out.items || [], reconciliation: state.reconciliation || [], state: state.branches || {}, config: readMergeConfig(WS_ROOT) });
     } catch (e) { return json(res, 500, { ok: false, error: String(e?.message || e).slice(0, 160), items: [] }); }
   }],
   ["GET", "/api/autopatch/diff", (res, req, url) => {
@@ -7620,6 +7640,8 @@ const API_ROUTES = [
         line: verdict.line,
         counts: verdict.counts,
         healthy: verdict.ok,
+        automaticCounts: verdict.automaticCounts, onDemand: verdict.onDemand,
+        reports: reportSummary(WS_ROOT), codeRepository: codeRepositoryStatus(),
         needsAttention: verdict.needsAttention,
         issues: verdict.issues.slice(0, limit),   // 最多 20 条：红项点名，不堆全量
         runtimeHealth,
@@ -9183,6 +9205,10 @@ const server = http.createServer(async (req, res) => {
         m = url.pathname.match(matcher);
         if (!m) continue;
       }
+      if (requiresCodeRoot(url.pathname, method)) {
+        const problem = repoProblem();
+        if (problem) return json(res, 409, {ok:false,error:problem,code:"code_root_unavailable"});
+      }
       return await handler(res, req, url, m);
     }
     // 2026-11-07：/api/* 没有匹配到路由时，必须回 404 JSON。
@@ -9887,9 +9913,7 @@ ${rows.map((r) => `- [${r.status}${r.closed ? "/已结清" : ""}] ${r.text}\n  �
       try {
         const targets = (() => {
           try {
-            const goals = JSON.parse(fs.readFileSync(path.join(WS_ROOT, "记忆", "运行时", "目标执行.json"), "utf8"));
-            const items = Array.isArray(goals?.items) ? goals.items : [];
-            return items.map((g) => ({ id: g.id, text: `${g.title || ""} ${g.text || ""}` }));
+            return readGoals(WS_ROOT).map((g) => ({ id: g.id, text: `${g.title || ""} ${g.text || ""}` }));
           } catch { return [] }
         })();
         const r = diffDocs({ wsRoot: WS_ROOT, targets });
@@ -9908,7 +9932,11 @@ ${rows.map((r) => `- [${r.status}${r.closed ? "/已结清" : ""}] ${r.text}\n  �
     // 默认**不自动合并**（红线）；只有 记忆/运行时/自动合并.json 里 autoMerge=true 才动手。
     const patchTrackSweep = () => {
       try {
-        const out = syncPatches({ wsRoot: WS_ROOT, repoRoot: PATCH_REPO });
+        const issue = repoProblem();
+        if (issue) return;
+        const out = syncPatches({ wsRoot: WS_ROOT, repoRoot: PATCH_REPO.root, doAutoMerge: false });
+        if (!out.ok) { console.warn("[patch] 对账失败，保留上次结果：", out.error); return; }
+        if (out.needsReview) console.warn("[patch] 提案待复评：", out.needsReview);
         if (out.awaiting || out.stale) console.log("[patch] 待处理补丁", out.awaiting, "个，过期", out.stale, "个");
         if (out.autoMerged?.length) console.log("[patch] 已自动合并：", out.autoMerged.join("、"));
       } catch (e) { console.log("[patch] 同步失败（忽略）：", String(e?.message || e).slice(0, 100)) }
@@ -9968,7 +9996,8 @@ ${rows.map((r) => `- [${r.status}${r.closed ? "/已结清" : ""}] ${r.text}\n  �
         if (!pick.proposal) return;
         const token = (() => { try { return fs.readFileSync(path.join(__dirname, ".token"), "utf8").trim() } catch { return "" } })();
         const gen = pickGenerator({ token });
-        if (!PATCH_REPO.root) { console.log("[autopatch] 跳过：", PATCH_REPO.reason); return; }
+        const problem = repoProblem();
+        if (problem) { console.log("[autopatch] 跳过：", problem); return; }
         const out = await runQueue({ wsRoot: WS_ROOT, repoRoot: PATCH_REPO.root, generate: gen.generate, limit: 1, dryRun: false, log: (m) => console.log("[autopatch]", m) });
         console.log("[autopatch] 一轮结束:", JSON.stringify(out.results?.[0] ? { ok: out.results[0].ok, stage: out.results[0].stage, branch: out.results[0].branch } : out.skip));
       } catch (e) { console.log("[autopatch] 出错:", String(e?.message || e).slice(0, 120)); }

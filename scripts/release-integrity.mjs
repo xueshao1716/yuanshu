@@ -73,6 +73,19 @@ export function checkRelease(repo = root) {
   const report = execFileSync(process.execPath, ['--test','--test-reporter=tap',suite],
     {cwd:repo, encoding:'utf8', windowsHide:true, timeout:30000});
   assertBananaReport(report);
+  const governance = [
+    'governance-boundaries.test.mjs', 'idea-goals.test.mjs', 'autopatch-track.test.mjs',
+    'vitality.test.mjs', 'runtime-health.test.mjs', 'admission-bypass.test.mjs',
+  ];
+  for (const name of governance) {
+    const file = 'tests/unit/' + name;
+    if (!tracked.includes(file)) throw Error('缺少治理回归：' + file);
+    const tap = execFileSync(process.execPath, ['--test','--test-reporter=tap',file],
+      {cwd:repo, encoding:'utf8', windowsHide:true, timeout:60000});
+    if (!/^# pass [1-9]\d*\s*$/m.test(tap) || !['fail','cancelled','skipped','todo'].every(
+      key => new RegExp('^# ' + key + ' 0\\s*$', 'm').test(tap)))
+      throw Error('治理回归不完整：' + file);
+  }
   return {version, entry, commit:git('rev-parse','HEAD').trim()};
 }
 

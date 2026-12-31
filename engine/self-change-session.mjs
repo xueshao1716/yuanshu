@@ -12,6 +12,7 @@
 //   · requireAdmission !== false 默认开启，只有测试/紧急排障才显式关掉（返回值会记录"已跳过准入"）。
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import { validId } from "./self-change.mjs";
 import path from "node:path";
 import { verifyChange } from "./self-change-verify.mjs";
 import { admit as admitChange, recordVerification } from "./self-change-admit.mjs";
@@ -34,6 +35,7 @@ export const branchOf = (id) => `auto/${id}`;
 /** 建隔离工作区。 */
 export async function startSession({ wsRoot, id, exec = run } = {}) {
   if (!id) return { ok: false, error: "缺 id" };
+  if (!validId(id)) return { ok: false, error: "会话编号无效" };
   const dir = wtPath(wsRoot, id);
   if (fs.existsSync(dir)) return { ok: false, error: "该会话已存在" };
   const r = await exec(GIT, ["worktree", "add", dir, "-b", branchOf(id)], wsRoot);
@@ -55,6 +57,7 @@ export async function startSession({ wsRoot, id, exec = run } = {}) {
 
 /** 收集 worktree 里的改动（相对路径 + 内容）。 */
 export async function collectChanges({ wsRoot, id, exec = run, maxFiles = 5, maxBytes = 60 * 1024 } = {}) {
+  if (!validId(id)) return { ok: false, error: "会话编号无效" };
   const dir = wtPath(wsRoot, id);
   if (!fs.existsSync(dir)) return { ok: false, error: "没有这个会话" };
   const st = await exec(GIT, ["status", "--porcelain"], dir);
@@ -110,12 +113,14 @@ export async function finishSession({
   admit = admitChange,
   rollback = rollbackChange,
   repoRoot,
+  ledgerRoot = wsRoot || repoRoot,
   requireAdmission = true,
   note = "",
   now = Date.now(),
   run: runner,
 } = {}) {
   if (!id) return { ok: false, stage: "collect", error: "缺 id" };
+  if (!validId(id)) return { ok: false, stage: "collect", error: "会话编号无效" };
   const collected = await collectChanges({ wsRoot, id, exec });
   const worktree = worktreeState(wsRoot, id);
   if (!collected.ok) return { ok: false, stage: "collect", ...collected, worktree };
@@ -164,7 +169,7 @@ export async function finishSession({
     // （工具失败、准入失败都有账，唯独自证失败没有）。记账本身失败不能影响返回值，故 try 包住。
     try {
       recordGateFailure({
-        wsRoot,
+        wsRoot: ledgerRoot,
         stage: "verify",
         area: `self-change:verify:${failedStep || "unknown"}`,
         reason: String(verdict?.reason || verdict?.errors?.[0] || "自证未过").slice(0, 300),
@@ -205,7 +210,7 @@ export async function finishSession({
   // ③ 自证记录落账：准入闸只认账本，不认调用方口头 ok
   let recorded;
   try {
-    recorded = recordVerification(writeRoot, {
+    recorded = recordVerification(ledgerRoot, {
       ...verdict,
       files: Array.isArray(verdict.files) && verdict.files.length ? verdict.files : files,
     }, { now });
@@ -239,7 +244,7 @@ export async function finishSession({
 
   let admission;
   try {
-    admission = await admitFn({ repoRoot: mainRoot, files, verdict, wsRoot: writeRoot, now, note, run: runner });
+    admission = await admitFn({ repoRoot: mainRoot, files, verdict, wsRoot: ledgerRoot, now, note, run: runner });
   } catch (e) {
     admission = { ok: false, code: "admit_error", reason: `准入闸异常：${String(e?.message || e).slice(0, 200)}` };
   }
@@ -265,6 +270,7 @@ export async function finishSession({
 
 /** 放弃：删工作区与分支，主树无感。 */
 export async function abortSession({ wsRoot, id, exec = run } = {}) {
+  if (!validId(id)) return { ok: false, error: "会话编号无效" };
   const dir = wtPath(wsRoot, id);
   const trace = [];
   const mark = (step, extra = {}) => trace.push({ step, exists: fs.existsSync(dir), ...extra });

@@ -185,7 +185,7 @@ test("server.mjs：apply / promote / snapshot / autopatch.merge 四个旁路点�
 test("server.mjs：recordBypass 都在实际写操作之前（按行号断言）", () => {
   const cases = [
     { route: "selfchange.promote", write: "fs.mkdirSync(backupDir" },
-    { route: "selfchange.snapshot", write: "beginFsSnapshot({ root: WS_ROOT })" },
+    { route: "selfchange.snapshot", write: "beginFsSnapshot({ root: SELF_CHANGE_ROOT })" },
     { route: "selfchange.apply", write: "const out = applyChange({ wsRoot: SELF_CHANGE_ROOT" },
     { route: "autopatch.merge", write: "const out = mergeBranch(PATCH_REPO.root" },
   ];

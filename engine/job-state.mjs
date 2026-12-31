@@ -50,7 +50,8 @@ const MAX_REPORTS = 200;
 function reportPath(wsRoot) { return path.join(String(wsRoot || "."), REPORT_FILE); }
 
 export const reportAcked = r => Boolean(r?.ackedAt) || r?.acked === true;
-export const obsoleteReminder = r => r?.kind === 'proactive' && /没人看|没人点开|无人查看/.test([r.label,r.step].join(' '));
+export const obsoleteReminder = r => r?.kind === 'proactive' &&
+  (String(r.id || '').startsWith('proactive-report:') || /没人看|没人点开|无人查看|仍待内部汇报/.test([r.label,r.step].join(' ')));
 
 export function readReports(wsRoot) {
   try {
@@ -70,7 +71,7 @@ function writeReports(wsRoot, items) {
  * @returns {boolean} 是否新建
  */
 export function enqueueReport(wsRoot, { id, kind, label, state, step, priority = null, at = Date.now() }) {
-  if (!id) return false;
+  if (!id || obsoleteReminder({id,kind,label,step})) return false;
   const items = readReports(wsRoot);
   const hit = items.find((x) => x.id === id && !reportAcked(x));
   if (hit) {
@@ -103,15 +104,30 @@ export function ackReports(wsRoot, ids, { note = "", at = Date.now() } = {}) {
 
 /** 还没汇报的（按时间正序，最老的先报；只取时间窗内的）。 */
 export function pendingReports(wsRoot, { now = Date.now(), windowMs = REPORT_WINDOW_MS } = {}) {
-  return readReports(wsRoot)
-    .filter((x) => !reportAcked(x) && !obsoleteReminder(x))
-    .filter((x) => now - (Number(x.updatedAt) || 0) <= windowMs)
-    .slice(-MAX_PENDING);
+  return reportBuckets(readReports(wsRoot), now, windowMs).current.slice(-MAX_PENDING);
+}
+
+function reportBuckets(items, now, windowMs) {
+  const pending = items.filter(x => !reportAcked(x));
+  const valid = pending.filter(x => !obsoleteReminder(x));
+  const current = valid.filter(x => now - (Number(x.updatedAt || x.at) || 0) <= windowMs);
+  return {total:items.length, acked:items.length-pending.length, unacked:pending.length,
+    excluded:pending.length-valid.length, expired:valid.length-current.length, current};
+}
+
+// 内部确认，不代表投递或已读。无证据不能报零。
+export function reportSummary(wsRoot, {now=Date.now(),windowMs=REPORT_WINDOW_MS}={}) {
+  try {
+    const {items} = JSON.parse(fs.readFileSync(reportPath(wsRoot),'utf8'));
+    if (!Array.isArray(items)) return null;
+    const {current,...counts} = reportBuckets(items,now,windowMs);
+    return {...counts,current:current.length,urgent:current.filter(x=>x.priority==='high').length};
+  } catch { return null }
 }
 
 /** 需要立刻汇报的（high 级）：事件驱动汇报就盯这一批。 */
 export function urgentReports(wsRoot, { now = Date.now() } = {}) {
-  return pendingReports(wsRoot, { now }).filter((x) => (x.priority || "low") === "high");
+  return reportBuckets(readReports(wsRoot),now,REPORT_WINDOW_MS).current.filter(x => x.priority === "high").slice(-MAX_PENDING);
 }
 
 /** 给环境事实用的一句话；没有待汇报就返回空串（不占提示词）。 */export function pendingReportsLine(wsRoot, { limit = 5, now = Date.now() } = {}) {

@@ -15,7 +15,9 @@ export default function HealthVitalityPanel() {
   if (error) return <FailureLine error={error} onRetry={() => void mutate()} />
   if (!data) return <LoadingLine />
 
-  const counts = data.counts || {}
+  const counts = data.automaticCounts || data.counts || {}
+  const reports = data.reports
+  const repo = data.codeRepository
   const total = finite(counts.total)
   if (!total) return <EmptyLine>暂无体检数据：后台还没跑过一次机制体检。</EmptyLine>
 
@@ -27,6 +29,7 @@ export default function HealthVitalityPanel() {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        {data.automaticCounts && <span className="text-xs text-pi-text">自动项</span>}
         {STATES.map(state => (
           <span key={state} className="inline-flex items-center gap-1.5 text-xs text-pi-dim">
             <Dot tone={FRESH_META[state].tone} />
@@ -44,7 +47,7 @@ export default function HealthVitalityPanel() {
               {fmtMsgTime(lastTick.at)}
             </span>
           ) : <span className="text-[11px] text-pi-dim2" title="后台还没落过盘：这是实时算出来的结果，循环可能刚起。">实时</span>}
-          <Tag tone={data.healthy ? 'ok' : 'warn'}>{data.healthy ? '都在产出' : `${finite(data.needsAttention)} 项要处理`}</Tag>
+          <Tag tone={data.healthy && !unknown.length ? 'ok' : 'warn'}>{issues.length ? `${issues.length} 项要处理` : unknown.length || !data.healthy ? '证据不足' : '都在产出'}</Tag>
         </span>
       </div>
 
@@ -83,6 +86,23 @@ export default function HealthVitalityPanel() {
           </ul>
         </div>
       )}
+
+      {!!data.onDemand?.length && (
+        <div className="space-y-1 text-xs text-pi-dim">
+          <p className="text-pi-text">按需执行 · 不计入自动项</p>
+          {data.onDemand.map(item => (
+            <p key={item.id || item.name}>{item.name}：{item.lastAt ? '最近记录 ' + fmtMsgTime(item.lastAt) : '暂无记录'}</p>
+          ))}
+        </div>
+      )}
+      {reports && (
+        <div className="space-y-1 text-xs text-pi-dim">
+          <p className="text-pi-text">内部汇报 · 近 24 小时待处理 {reports.current} 条，其中紧急 {reports.urgent} 条</p>
+          <p>共 {reports.total} 条，内部已确认 {reports.acked} 条，未确认 {reports.unacked} 条（含过期 {reports.expired} 条、排除 {reports.excluded} 条）。不代表用户已读。</p>
+        </div>
+      )}
+      {data.reports === null && <p className="text-xs text-pi-dim">内部汇报：暂无可用台账</p>}
+      {repo && <p className="text-xs text-pi-dim">自改源码仓：{repo.enabled ? '已校验' : repo.reason || '未启用'}</p>}
 
       {flags.length > 0 && (
         <ul className="space-y-1">

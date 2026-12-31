@@ -9,6 +9,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { checkLoopConditions } from "./evolution-gate.mjs";
 
+export const validId = id => typeof id === "string" && /^[\w-]{1,128}$/.test(id);
+
 export const POLICY = {
   // 允许改的目录（相对仓库根）：引擎与前端源码；测试只能新增不能删
   allowDirs: ["engine/", "frontend/src/", "tests/"],
@@ -26,11 +28,13 @@ const norm = (p) => String(p || "").replace(/\\/g, "/").replace(/^\.\//, "");
 /** 校验一组改动文件是否符合边界；返回 {ok, errors, files}。 */
 export function checkChange({ files = [] } = {}) {
   const errors = [];
-  const list = (Array.isArray(files) ? files : []).map(norm).filter(Boolean);
+  const list = (Array.isArray(files) ? files : []).map(f => typeof f === "string" ? norm(f) : "");
   if (!list.length) errors.push("没有改动文件");
   if (list.length > POLICY.maxFiles) errors.push(`改了 ${list.length} 个文件，超过上限 ${POLICY.maxFiles}`);
   for (const f of list) {
-    if (POLICY.denyPaths.some((d) => f === d || f.startsWith(d))) errors.push(`不允许改：${f}`);
+    if (/[<>:"|?*\x00-\x1f]/.test(f) || f.split("/").some(part => !part || /[. ]$/.test(part) || part.toLowerCase() === ".git"))
+      errors.push("不安全的改动路径：" + f);
+    else if (POLICY.denyPaths.some((d) => f === d || f.startsWith(d))) errors.push("不允许改：" + f);
     else if (!POLICY.allowDirs.some((d) => f.startsWith(d))) errors.push(`不在允许目录：${f}`);
   }
   return { ok: errors.length === 0, errors, files: list };

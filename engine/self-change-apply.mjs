@@ -6,6 +6,7 @@
 //   ③ 每份改动可一键回滚（按 sha 校验还原，缺备份就拒绝而不是猜）
 //   ④ 只允许白名单目录（复用 self-change.checkChange）
 import fs from "node:fs";
+import { validId } from "./self-change.mjs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { checkChange } from "./self-change.mjs";
@@ -19,6 +20,7 @@ const backupRoot = (wsRoot, id) => path.join(String(wsRoot || "."), "记忆", "�
  */
 export function applyChange({ wsRoot, id, edits = [], now = Date.now() } = {}) {
   if (!id) return { ok: false, error: "缺改动 id" };
+  if (!validId(id)) return { ok: false, error: "备份编号无效" };
   const files = edits.map((e) => e?.path);
   const bound = checkChange({ files });
   if (!bound.ok) return { ok: false, stage: "policy", errors: bound.errors };
@@ -52,6 +54,7 @@ export function applyChange({ wsRoot, id, edits = [], now = Date.now() } = {}) {
 
 /** 回滚：按 manifest 还原；sha 不符则拒绝（说明文件被别处改过）。 */
 export function rollbackChange({ wsRoot, id } = {}) {
+  if (!validId(id)) return { ok: false, error: "备份编号无效" };
   const dir = backupRoot(wsRoot, id);
   const mf = path.join(dir, "manifest.json");
   if (!fs.existsSync(mf)) return { ok: false, error: "没有备份，拒绝回滚" };

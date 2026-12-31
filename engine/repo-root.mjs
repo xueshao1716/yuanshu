@@ -9,15 +9,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 
-/** 候选源码仓：显式 env → 常见位置 → 启动目录。 */
-export function candidateRepos({ env = process.env, dirname } = {}) {
-  const out = [];
-  if (env.YUANSHU_REPO_ROOT) out.push(env.YUANSHU_REPO_ROOT);
-  out.push("D:/pi-web", "D:\\pi-web");
-  const up = dirname ? path.resolve(dirname, "..", "..") : null;
-  if (up) out.push(up);
-  if (dirname) out.push(dirname);
-  return [...new Set(out.filter(Boolean))];
+/** 只认显式指定的独立开发仓，不猜盘符、不把运行目录当作源码。 */
+export function candidateRepos({ env = process.env } = {}) {
+  return [...new Set([env.YUANSHU_REPO_ROOT, env.PI_CODE_ROOT].map(v => v?.trim()).filter(Boolean))];
+}
+
+export function requiresCodeRoot(route, method) {
+  if (method === "GET" && ["/api/selfchange/proposals", "/api/self-change/admissions",
+    "/api/self-change/bypasses", "/api/autopatch/tokens"].includes(route)) return false;
+  return /^\/api\/(?:self-?change|autopatch)\//.test(route) ||
+    (method === "POST" && ["/api/capability/autopatch", "/api/learning/cases/run"].includes(route));
 }
 
 /**
@@ -39,32 +40,33 @@ export function gitBin() {
   return null;
 }
 
-function isGitRepo(dir) {
-  // ① 有 git：问它
-  const bin = gitBin();
-  if (bin) {
-    try {
-      const r = spawnSync(bin, ["rev-parse", "--is-inside-work-tree"], { cwd: dir, encoding: "utf8", timeout: 15000, windowsHide: true });
-      if (r.status === 0 && String(r.stdout).trim() === "true") return true;
-    } catch {}
-  }
-  // ② 没 git（或问不出来）：看有没有 .git —— 有就认为它是仓库，
-  //    真正要建分支/提交时再用 gitBin() 报清楚"缺少 git"
-  return fs.existsSync(path.join(dir, ".git"));
+function inside(parent, child) {
+  const rel = path.relative(parent, child);
+  return !path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + path.sep);
 }
 
-/**
- * 解析源码仓根。判据：是 git 工作树 且 有 tests/unit（否则门禁没意义）。
- * @returns {{root:string|null, tried:string[], reason?:string}}
- */
-export function resolveRepoRoot({ env = process.env, dirname } = {}) {
-  const tried = [];
-  for (const dir of candidateRepos({ env, dirname })) {
-    tried.push(dir);
-    if (!fs.existsSync(dir)) continue;
-    if (!isGitRepo(dir)) continue;
-    if (!fs.existsSync(path.join(dir, "tests", "unit"))) continue;
-    return { root: path.resolve(dir), tried };
-  }
-  return { root: null, tried, reason: "找不到既是 git 仓库、又有 tests/unit 的源码目录（用 YUANSHU_REPO_ROOT 指定）" };
+export function resolveRepoRoot({ env = process.env, dirname, wsRoot } = {}) {
+  const tried = candidateRepos({env});
+  const fail = reason => ({root:null, tried, reason});
+  if (tried.length !== 1 || !path.isAbsolute(tried[0]))
+    return fail("请用 YUANSHU_REPO_ROOT 指定唯一独立源码仓绝对路径（检查旧 PI_CODE_ROOT 是否冲突）");
+  try {
+    const root = fs.realpathSync(tried[0]);
+    const runtime = fs.realpathSync(dirname);
+    for (const other of [runtime, fs.realpathSync(wsRoot)]) {
+      if (inside(other,root) || inside(root,other)) return fail("源码仓不能与运行区或工作数据重叠");
+    }
+    const version = p => JSON.parse(fs.readFileSync(path.join(p,"version.json"),"utf8"));
+    const current = version(runtime), source = version(root);
+    if (!current.version || current.productEn !== "Yuanshu" || source.productEn !== current.productEn ||
+        source.version !== current.version) return fail("源码仓与运行区产品或版本不一致");
+    if (!["tests/unit","frontend/src"].every(f=>fs.statSync(path.join(root,f)).isDirectory()) ||
+        !fs.statSync(path.join(root,"server.mjs")).isFile()) return fail("缺少元枢源码或测试");
+    const git = gitBin();
+    if (!git) return fail("找不到 Git，无法验证源码仓");
+    const top = spawnSync(git,["rev-parse","--show-toplevel"],{cwd:root,encoding:"utf8",timeout:10000,windowsHide:true});
+    if (top.status !== 0 || path.relative(root,fs.realpathSync(top.stdout.trim())) !== "")
+      return fail("无法验证源码仓 Git 根目录");
+    return {root,tried,version:current.version};
+  } catch { return fail("无法验证源码、版本或目录边界，已停用代码操作"); }
 }

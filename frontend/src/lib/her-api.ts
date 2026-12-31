@@ -97,6 +97,10 @@ export type VitalityItem = {
   why?: string
 }
 export type VitalityPayload = {
+  automaticCounts?: VitalityPayload['counts']
+  onDemand?: VitalityItem[]
+  reports?: { total: number; acked: number; unacked: number; excluded: number; expired: number; current: number; urgent: number } | null
+  codeRepository?: { enabled: boolean; reason?: string | null }
   ok?: boolean
   at?: number
   line?: string
