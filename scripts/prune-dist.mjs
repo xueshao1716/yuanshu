@@ -4,8 +4,8 @@
 // 资源，避免还开着旧 index.html 的客户端懒加载新模块时 404。代价是每次构建都会新增
 // 一整套分块（约 95 个 / 9 MB），一路构建下去仓库会无限膨胀。
 //
-// 判据（可解释，不靠猜）：从「当前 dist/index.html」和「最近 N 个提交的 index.html」
-// 出发做可达性遍历；只有**所有**这些入口都到不了的指纹分块才算中间产物。
+// 先核对固定支持清单，再从当前入口和最近 N 个提交的入口做可达性遍历。
+// --keep 只影响额外的 Git 历史，不得缩减固定支持清单。
 // 也就是说：当前版本依赖的文件一个都不会删，最近发布过的版本也仍然可用。
 //
 // 用法：
@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { checkHistoryDist } from './frontend-history.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // 只碰 vite 生成的指纹文件，手写资源（favicon、manifest 等）一律不动
@@ -41,7 +42,12 @@ function gitEntryHtmls({ root, keep }) {
  * @param {{distDir?:string, apply?:boolean, keep?:number, extraEntries?:{ref:string,html:string}[]|null, log?:(s:string)=>void}} opts
  *   extraEntries 为 null 时从 git 历史取最近 keep 个入口；测试可直接注入。
  */
-export function pruneDist({ distDir = path.join(ROOT, 'frontend/dist'), apply = false, keep = 2, extraEntries = null, log = () => {} } = {}) {
+export function pruneDist({ distDir = path.join(ROOT, 'frontend/dist'), ...options } = {}) {
+  const pinned = checkHistoryDist(distDir);
+  return pruneChunks({ ...options, distDir, pinned });
+}
+
+export function pruneChunks({ distDir, pinned, apply = false, keep = 2, extraEntries = null, log = () => {} }) {
   const assetsDir = path.join(distDir, 'assets');
   if (!fs.existsSync(assetsDir)) throw new Error(`找不到 ${assetsDir}，先在 frontend 里执行构建。`);
   const assetNames = new Set(fs.readdirSync(assetsDir));
@@ -76,6 +82,10 @@ export function pruneDist({ distDir = path.join(ROOT, 'frontend/dist'), apply = 
     log(`  + 保留 ${String(ref).slice(0, 8)} 的入口，新增可达 ${reachable.size - before} 个`);
   }
 
+  for (const file of pinned) {
+    if (file.startsWith('assets/') && FINGERPRINT.test(file)) reachable.add(file.slice('assets/'.length));
+  }
+  log('含固定支持版本可达: ' + reachable.size);
   const orphans = [...assetNames].filter(name => FINGERPRINT.test(name) && !reachable.has(name));
   let bytes = 0;
   for (const name of orphans) bytes += fs.statSync(path.join(assetsDir, name)).size;

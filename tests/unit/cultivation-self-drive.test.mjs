@@ -5,7 +5,7 @@ import { controlFixture, draft, enabledPolicy, overEnvelopePolicy } from '../hel
 
 const preset = (over = {}) => {
   const day = 86400000;
-  // fixture 的 enabledPolicy 是"2027 到期"的旧签，self-drive 用当前时间的 30 天封套
+  // 这里使用略短于 30 天的有效期。
   const p = { ...enabledPolicy(), maxAgents: 10, maxConcurrent: 2, dailyRequests: 300, dailyBudgetCents: 1000,
     allowRemote: true, timeoutMs: 600000, dataScopes: ['knowledge:approved-cultivation'],
     expiresAt: new Date(Date.now() + 30 * day - 3600000).toISOString(), motherLearning: false };
@@ -55,8 +55,7 @@ test('越线全部拒绝母亲：加工具/加额度/拖长有效期/扩数据�
 
 test('人类身份对封套内外都有权（原有契约不回退），母亲被封套外的过期策略拒绝', async t => {
   const f = await controlFixture(t);
-  // 2026-10-18：自我驱动封套是 180 天，enabledPolicy（2027-01-01）在封套内、母体可自行开启；
-  // 越线样本改用 overEnvelopePolicy（2028 到期）。
+  // 超过 180 天的样本只能由人类开启。
   await f.execute(f.command('policy.set', { policy: overEnvelopePolicy() }), 'human'); // 人类可以超出封套
   await assert.rejects(() => f.execute(f.command('policy.set', { policy: overEnvelopePolicy() }), 'mother'), /identity_denied/);
 });

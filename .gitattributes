@@ -1,1 +1,6 @@
 installer/linux/*.sh text eol=lf
+# Keep Vite fingerprint bytes stable on Windows checkouts.
+frontend/dist/assets/*.js text=auto eol=lf
+frontend/dist/assets/*.css text=auto eol=lf
+app/dist/assets/*.js text=auto eol=lf
+app/dist/assets/*.css text=auto eol=lf

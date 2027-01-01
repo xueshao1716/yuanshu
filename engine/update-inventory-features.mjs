@@ -62,6 +62,26 @@ export async function capabilities({ files, read }) {
 
 const index = 'frontend/dist/index.html';
 const base = path.posix.dirname(index);
+
+// Vite 除相对导入外，还会用裸文件名 + import.meta.url 加载录音模块及图片。
+// 只认静态本地引用，排除 data:、外站、片段和运行时拼接。
+export function* frontendReferences(file, text) {
+  if (file.endsWith('.js')) {
+    for (const [, ref] of text.matchAll(/["'\x60](\/(?:assets|branding|icons)\/[\w./-]+\.(?:webp|png|svg|jpe?g|gif|avif|woff2?)(?:[?#][^"'\x60]*)?)["'\x60]/g))
+      yield ref;
+    for (const [, ref] of text.matchAll(/["'\x60]((?:\.\.?\/|\/assets\/)[\w./-]+\.(?:js|css)(?:[?#][^"'\x60]*)?)["'\x60]/g))
+      yield ref;
+    for (const [, , ref] of text.matchAll(/\bnew\s+URL\(\s*(["'\x60])((?!\/\/)[\w./-]+\.\w+(?:[?#][^"'\x60]*)?)\1\s*,\s*import\.meta\.url\s*\)/g))
+      yield ref;
+  } else if (file.endsWith('.css')) {
+    for (const [, , ref] of text.matchAll(/\burl\(\s*(["']?)((?!\/\/)[\w./-]+\.\w+(?:[?#][^"')\s]*)?)\1\s*\)/gi))
+      yield ref;
+  } else if (file.endsWith('.webmanifest')) {
+    for (const { src } of JSON.parse(text).icons ?? [])
+      if (src && !/^(?:[a-z]+:|\/\/|#)/i.test(src)) yield src;
+  }
+}
+
 export async function frontend({ files, read }, version, deep) {
   const html = await read(index), assets = new Set();
   function include(ref, from) {
@@ -85,10 +105,9 @@ export async function frontend({ files, read }, version, deep) {
 
   // Vite 主包的预加载表也包括懒加载 CSS。检出后再递归核对可达资源，忽略不再引用的历史包。
   for (const file of assets) {
-    if (!file.endsWith('.js') || (!deep && file !== entry)) continue;
+    if (!/\.(js|css|webmanifest)$/.test(file) || (!deep && file !== entry)) continue;
     const text = file === entry ? src : await read(file);
-    for (const [, ref] of text.matchAll(/["'\x60]((?:\.\.?\/|\/assets\/)[\w./-]+\.(?:js|css)(?:[?#][^"'\x60]*)?)["'\x60]/g))
-      include(ref, file);
+    for (const ref of frontendReferences(file, text)) include(ref, file);
   }
   return { entry, assets };
 }

@@ -17,6 +17,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { installerFiles, assertRuntimeFiles, BUILD_INFO, writeBuildInfo } from '../engine/install-update.mjs';
 import { checkRelease, assertBundle } from '../scripts/release-integrity.mjs';
+import { assertHistoryBundle } from '../scripts/frontend-history.mjs';
 import { createHash } from 'node:crypto';
 const desktopHash = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
@@ -326,6 +327,7 @@ const STEPS = {
     if (JSON.parse(fs.readFileSync(path.join(appDir, BUILD_INFO), 'utf8')).commit !== release.commit)
       throw Error('缓存安装目录不是本次提交，请重新构建 app');
     assertBundle(manifest, f => fs.readFileSync(path.join(appDir,f),'utf8'), release.version);
+    assertHistoryBundle(appDir, manifest);
     // 安装目录前缀最长：C:\Users\ (9) + 用户名 (Windows 上限 20) + \AppData\Local\Programs\Yuanshu\ (32) = 61；
     // 相对路径 ≤ 195 → 全路径 ≤ 256 < MAX_PATH 260。自选更深的安装目录可能超限（README 已注明）
     const MAX_REL = 195;

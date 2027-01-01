@@ -16,6 +16,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { installerFiles, assertRuntimeFiles, BUILD_INFO, writeBuildInfo } from '../engine/install-update.mjs';
 import { checkRelease, assertBundle } from '../scripts/release-integrity.mjs';
+import { assertHistoryBundle } from '../scripts/frontend-history.mjs';
 
 if (process.platform !== 'linux') { console.error('请在 Linux（含 WSL）里运行：原生依赖按当前平台安装。'); process.exit(1); }
 
@@ -189,6 +190,7 @@ function pack() {
   if (JSON.parse(fs.readFileSync(path.join(appDir, BUILD_INFO), 'utf8')).commit !== release.commit)
     throw Error('缓存安装目录不是本次提交，请重新构建 app');
   assertBundle(manifest, f => fs.readFileSync(path.join(appDir,f),'utf8'), release.version);
+  assertHistoryBundle(appDir, manifest);
   fs.chmodSync(path.join(STAGE, 'install.sh'), 0o755);
   fs.chmodSync(path.join(STAGE, 'uninstall.sh'), 0o755);
 

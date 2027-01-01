@@ -4,7 +4,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { pruneDist } from '../../scripts/prune-dist.mjs';
+import { pruneChunks } from '../../scripts/prune-dist.mjs';
+
+// 仅测试裁剪算法；真实入口的强制清单与删除前阻断由 frontend-history 覆盖。
+const pruneDist = options => pruneChunks({ ...options, pinned: [] });
 
 async function makeDist() {
   const dist = await fs.mkdtemp(path.join(os.tmpdir(), 'yuanshu-prune-'));

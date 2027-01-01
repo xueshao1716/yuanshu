@@ -14,12 +14,11 @@ export const draft = () => ({name: 'Synthetic character', rationale: 'Test indep
   clothing: {description: 'Synthetic coat', asset: null}, voice: {description: 'Synthetic voice', asset: null},
   permissions: {model: 'fixture-model', tools: [], dataScopes: [], remote: false, costUpperBoundCents: 0},
   protectedProposalRefs: []});
+// 运行时使用真实时钟。普通样本在 180 天内，越线样本仍需人工确认。
+const expiryInDays = days => new Date(Date.now() + days * 86400000).toISOString();
 export const enabledPolicy = () => ({...defaultPolicy(), enabled: true, dailyRequests: 1,
-  models: ['fixture-model'], expiresAt: '2027-01-01T00:00:00.000Z'});
-// 2026-10-18：自我驱动封套是 GRANT_DAYS=90 天。上面的 enabledPolicy 距今约 75 天，
-// 属于封套**以内**——母体可以自行开启（产品决定）。需要"越线"样本时用这个：
-// 有效期推到 2028 年，远超 90 天，必须人类确认。
-export const overEnvelopePolicy = () => ({...enabledPolicy(), expiresAt: '2028-01-01T00:00:00.000Z'});
+  models: ['fixture-model'], expiresAt: expiryInDays(30)});
+export const overEnvelopePolicy = () => ({...enabledPolicy(), expiresAt: expiryInDays(181)});
 export async function controlFixture(t, extra = {}) {
   const url = new URL('../../engine/cultivation/controls.mjs', import.meta.url);
   if (!fs.existsSync(url)) throw new Error('controls implementation missing');

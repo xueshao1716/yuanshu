@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { checkHistoryDist } from './frontend-history.mjs'
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -44,6 +45,7 @@ export async function syncFrontend({
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  checkHistoryDist(path.join(REPO_ROOT, 'frontend', 'dist'))
   await syncFrontend()
   console.log('Frontend build synced to public/ and app/dist/')
 }

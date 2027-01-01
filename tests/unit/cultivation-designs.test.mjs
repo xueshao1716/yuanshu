@@ -11,7 +11,7 @@ const design = () => ({name: 'Fixture character', rationale: 'Compare two learni
   clothing: {description: 'Synthetic jacket', asset: null}, voice: {description: 'Synthetic voice', asset: null},
   permissions: {model: 'fixture-model', tools: [], dataScopes: [], remote: false, costUpperBoundCents: 0},
   protectedProposalRefs: []});
-const policy = () => ({...defaultPolicy(), enabled: true, expiresAt: '2027-01-01T00:00:00.000Z',
+const policy = () => ({...defaultPolicy(), enabled: true, expiresAt: new Date(Date.now() + 86400000).toISOString(),
   dailyRequests: 1, models: ['fixture-model']});
 async function module() {
   assert.ok(fs.existsSync(moduleUrl), 'design validation must be implemented');
@@ -34,8 +34,9 @@ test('drafts can survive disabled policy; adoption revalidates permissions and p
   const {validateDesign, assertAdoptable} = await module(), d = design();
   assert.deepEqual(validateDesign(d), d);
   assert.throws(() => assertAdoptable(d, defaultPolicy()), /policy_disabled/);
-  assert.equal(assertAdoptable(d, policy(), {now: Date.parse('2026-09-30')}), true);
-  assert.throws(() => assertAdoptable(d, policy(), {now: Date.parse('2028-01-01')}), /policy_expired/);
+  const active = policy(), expiry = Date.parse(active.expiresAt);
+  assert.equal(assertAdoptable(d, active, {now: expiry - 1}), true);
+  assert.throws(() => assertAdoptable(d, active, {now: expiry}), /policy_expired/);
   assert.throws(() => assertAdoptable({...d, permissions: {...d.permissions, tools: ['custom_tool']}}, policy()), /request_denied/);
   assert.throws(() => assertAdoptable({...d, protectedProposalRefs: ['proposal-fixture']}, policy()), /protected_proposal_pending/);
 });
