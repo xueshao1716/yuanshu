@@ -79,7 +79,7 @@ export async function runSelectedMedia({ req, res, entry, generation, model, kin
     if (decision.action === 'execute') {
       const request = kind === 'image' && bananaRequest(message);
       if (request) matchBanana([model], request);
-      const size = kind === 'image' ? resolveImageRequest({modelId:model.id}, message).size : undefined;
+      const size = kind === 'image' ? resolveImageRequest({ provider: model.provider, modelId: model.id }, message).size : undefined;
       started = true;
       emit('note', { text: `正在使用 ${model.provider}/${model.id} 生成${kind === 'image' ? '图片' : '视频'}…` });
       const result = await bounded(() => kind === 'image'

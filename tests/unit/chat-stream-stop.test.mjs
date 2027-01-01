@@ -3,6 +3,38 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 import { createChatStreamHub, closeHandlerFor } from '../../engine/chat-stream.mjs'
+import { createSseWriter, sseWrite } from '../../engine/sse.mjs'
+
+test('流关闭不得在中断、失败、已完成之后给直播或重连补发成功', () => {
+  for (const event of ['interrupted', 'error', 'done', 'turn_end', 'aborted']) {
+    const stream = createChatStreamHub().create(event)
+    const live = [], replay = []
+    const native = { write: chunk => live.push(chunk) }
+    stream.attach(native)
+    const res = stream.wrapResponse(native)
+    createSseWriter(res).push('media', { type: 'image', url: 'test' })
+    if (event === 'error') sseWrite(res, event, { message: 'failed' })
+    else createSseWriter(res).push(event, { reason: 'tool_loop_stuck' })
+    res.end()
+    stream.attach({ write: chunk => replay.push(chunk) })
+    assert.deepEqual(replay, live)
+    assert.deepEqual(live.join('').match(/^event: .+$/gm), ['event: media', 'event: ' + event])
+    assert.doesNotMatch(live.join(''), /"ok":true/)
+  }
+})
+
+test('没有终态的旧执行器仍补一次 done；显式取消不能补成功', () => {
+  for (const aborted of [true, false]) {
+    const stream = createChatStreamHub().create('fallback')
+    const events = []
+    stream.subscribe(e => events.push(e.payload))
+    stream.feed('event: delta\ndata: {"text":"event: done"}\n\n')
+    if (aborted) stream.abort()
+    stream.finish()
+    stream.finish()
+    assert.equal(events.filter(e => e.includes('"ok":true')).length, aborted ? 0 : 1)
+  }
+})
 
 // 2026-11-18 真机：点停止后模型又自顾自想了 4 分 24 秒才停。
 // Run 管理器的停止 = 关它自己造的 req；脱钩模式把这个 close 当成"刷新页面"，只 detach 不 abort。

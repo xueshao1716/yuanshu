@@ -1,6 +1,6 @@
 // 元枢会话连续性：打断也留痕，有历史就不许装新开。
 import { attachmentText, extractText } from "./session/utils.mjs";
-import { imageVerificationNotice } from "./media/dimensions.mjs";
+import { imageVerificationFacts } from "./media/dimensions.mjs";
 import { mediaDeliveryKey } from './media/embed.mjs';
 import { IMAGE_UNAVAILABLE_NOTE, localizeMarkdownImagesCached, localizeMarkdownImagesDetailed } from "./media/markdown-images.mjs";
 
@@ -89,7 +89,7 @@ export function sdkSafeAssistantBlocks(blocks = []) {
       if (type === "file" && typeof b.name === "string" && b.name) { out.push(b); continue; }
       if (url) out.push({ type: "text", text: `![${label}](${url})` });
       else if (b.path || b.name) out.push({ type: "text", text: `[${label}] ${b.path || b.name}` });
-      if (type === 'image' && b.verification) out.push({ type: 'text', text: imageVerificationNotice(b.verification) });
+      if (type === 'image' && b.verification) out.push({ type: 'text', text: imageVerificationFacts(b.verification) });
       if (type === 'image' && b.model) out.push({ type: 'text', text: `绘图模型：${b.model}${b.attempts?.length > 1 ? `；调用记录：${b.attempts.map(a => `${a.model} ${a.status || a.outcome}`).join(' → ')}` : ''}` });
       continue;   // 其余附件块绝不留在 content 里：宁可少一条附件，也不能让整段会话不可重放
     }

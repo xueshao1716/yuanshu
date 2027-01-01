@@ -36,7 +36,16 @@ export function resolveImageRequest(args = {}, prompt = '') {
   const tier = bananaModel(args.modelId)?.tier;
   if (tier) {
     const edge = tier * 1024;
-    if (size && Math.max(...size.split('x').map(Number)) !== edge)
+    // Dragon's Nano Banana 2.1 tier is part of the model ID. Its 2:3 and
+    // 3:2 wire sizes are fixed, not rounded multiples of the longest edge.
+    const fixedFrame = (!args.provider || args.provider === 'dragon') &&
+      /^nano-banana-2\.1-[12]k$/i.test(args.modelId);
+    const frames = ['2:3','3:2'];
+    if (fixedFrame && !size && frames.includes(ratio)) size = SIZES[ratio];
+    const compatible = fixedFrame && frames.some(frame => size === SIZES[frame]);
+    const short = Math.round(edge * 2 / 3);
+    const unsupported = fixedFrame && (size === short+'x'+edge || size === edge+'x'+short);
+    if (size && (unsupported || (!compatible && Math.max(...size.split('x').map(Number)) !== edge)))
       throw Error(`Banana ${tier}K 型号与请求像素 ${size} 冲突，请核对尺寸`);
     if (!size) {
       const [w,h] = (ratio || '1:1').split(':').map(Number);

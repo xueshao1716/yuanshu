@@ -2,12 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { installerFiles } from '../../engine/install-update.mjs';
-import { assertBundle, assertAcceptance } from '../../scripts/release-integrity.mjs';
+import { assertBundle, assertAcceptance, releaseSuites } from '../../scripts/release-integrity.mjs';
+
+test('多模型绘图的选路、队列、工具循环、消息流及完整回执不能在发布时被跳过', () => {
+  for (const [suite, minimum] of Object.entries({
+    'banana-routing': 12, 'image-routing': 19, 'image-batches': 11, 'yuanshu-loop': 14,
+    'multi-image-turn': 16, 'chat-stream-stop': 5,
+  })) assert.ok(releaseSuites[suite + '.test.mjs'] >= minimum, suite);
+});
 
 test('Banana 发布检查拒绝空报告、部分通过和跳过', async () => {
   const { assertBananaReport } = await import('../../scripts/release-integrity.mjs');
-  const ok = '# tests 6\n# pass 6\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n';
-  for (const bad of ['', ok.replaceAll('6','0'), ok.replace('pass 6','pass 5'), ok.replace('skipped 0','skipped 1')])
+  const ok = '# tests 12\n# pass 12\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n';
+  for (const bad of ['', ok.replaceAll('12','6'), ok.replace('pass 12','pass 11'), ok.replace('skipped 0','skipped 1')])
     assert.throws(() => assertBananaReport(bad), /Banana/);
   assertBananaReport(ok);
 });

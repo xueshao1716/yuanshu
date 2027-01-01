@@ -47,6 +47,17 @@ test('Banana 原始选择、横屏画幅和像素到达本地模拟接口，不�
   assert.ok(!bodies[0].prompt.includes('画猫'));
   assert.equal(result.media.model,'relay/banana-pro-2k');
 });
+test('Dragon 2K 型号不变，2:3 请求和核验都使用兼容画布',async t=>{
+  const bodies = [];
+  const catalog = [{provider:'dragon',id:'nano-banana-2.1-2k'}];
+  await fixture(t,200,catalog,bodies);
+  const exec = createMediaToolExecutor({getModelList:()=>catalog,generateMediaAsync});
+  const result = await exec('generate_image',{prompt:'cat'},{imageRequestText:'用 Nano Banana 2.1 2K 画猫，2:3'});
+  assert.deepEqual(bodies.map(b=>[b.model,b.size]),[['nano-banana-2.1-2k','1024x1536']]);
+  assert.equal(result.media.verification.requestedSize,'1024x1536');
+  assert.equal(result.media.verification.actualSize,'1x1');
+  assert.equal(result.media.verification.exactSize,false);
+});
 test('explicit image model reaches the selected provider, never default Agnes', async t => {
   const calls = await fixture(t);
   const r = await generateMediaAsync({ type: 'image', provider: 'relay', modelId: 'gpt-image-1' }, 'a leaf');

@@ -408,12 +408,15 @@ export async function runYuanshuToolRound({
   const roundsBefore = Number(loopState.rounds) || 0;
   noteToolRoundProgress(loopState, onNote, results);
   const roundAdvanced = (Number(loopState.rounds) || 0) > roundsBefore;
+  const hints = [];
+  let hardStop;
   for (const item of results) {
-    const { id, name, args, out } = item;
+    const { id, name, args } = item;
+    // onToolEnd 已收到原始回执；纠偏文案只写入模型历史。
+    const out = { ...item.out };
     const text = String(out?.text || "");
     const denied = !!out?.denied || text.startsWith("[系统拦截]");
     const aborted = text === ABORTED_MARKER;
-    const hints = [];
     if (!denied && !aborted) {
       // 只比较工具的原始结果，宿主追加的自查提示不算进展。
       const event = recordStuckEvent(name, args, out);
@@ -427,7 +430,8 @@ export async function runYuanshuToolRound({
       loopState.sig = sig;
       loopState.blank = blank ? loopState.blank + 1 : 0;
       const failed = out?.isError === true;
-      if (failed && seenCalls.get(sig) >= 5) {
+      // 绘图只用下方的连续失败判定，不能用累计调用次数覆盖实际回执。
+      if (name !== "generate_image" && failed && seenCalls.get(sig) >= 5) {
         out.text = `[系统提示] 工具 ${name} 已连续失败 5 次（最近错误：${String(out?.text || text).slice(0, 100)}）。换一种方式完成任务，不要重复相同的失败操作。`;
       }
       // 自查：不中止、不报给用户，只把"你已经做过、上次返回是什么"摆到模型面前。
@@ -441,16 +445,19 @@ export async function runYuanshuToolRound({
       const stuck = detectStuck(stuckEvents);
       if (stuck) {
         out.text = `${out?.text || text}\n[宿主纠偏] ${stuck.hint}`;
-        history.push({ role: "tool", tool_call_id: id, content: wrapUntrusted(name, spill(name, out.text)), ...(out?.imagePath ? { _imagePath: String(out.imagePath) } : {}) });
-        for (const hint of hints) history.push({ role: "system", content: hint });
-        if (stuck.soft || taskStage) continue;
-        return { history, toolPlan, stop: { error: stuck.hint } };
+        // 调度器已执行完整批次。记住首次硬停，仍须回填后续每一个 tool_call。
+        if (!stuck.soft && !taskStage) hardStop ||= stuck.hint;
       }
     }
-    history.push({ role: "tool", tool_call_id: id, content: wrapUntrusted(name, spill(name, out?.text)), ...(out?.imagePath ? { _imagePath: String(out.imagePath) } : {}) });
-    // 内部自查放在 tool 结果之后：tool_calls 与 tool 结果必须相邻，中间不能插 system。
-    for (const hint of hints) history.push({ role: "system", content: hint });
+    history.push({
+      role: "tool", tool_call_id: id, content: wrapUntrusted(name, spill(name, out.text)),
+      ...(out.imagePath ? { _imagePath: String(out.imagePath) } : {}),
+      ...(name === "generate_image" && out.isError === true ? { isError: true } : {}),
+    });
   }
+  // 内部自查放在整批结果之后：tool_calls 与所有 tool 结果必须相邻，中间不能插 system。
+  for (const hint of hints) history.push({ role: "system", content: hint });
+  if (hardStop) return { history, toolPlan, stop: { error: hardStop, history, reason: "tool_loop_stuck" } };
   if (pause) return { history, toolPlan, stop: pause };
   if (enqueueImage && results.some(({name,out}) => name === 'generate_image' && out?.imageBatchId)) {
     return {history,toolPlan,stop:{history,text:'已受理，正在后台绘制。你可以继续聊，完成后在这里和动态里看图。'}};

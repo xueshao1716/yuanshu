@@ -72,11 +72,15 @@ export async function verifyImageDimensions(url, requestedSize, requestedAspectR
   } catch { return result; }
 }
 
-export function imageVerificationNotice(v) {
+export function imageVerificationFacts(v) {
   if (!v) return '';
   const facts = `请求 ${v.requestedSize}${v.requestedAspectRatio ? `（${v.requestedAspectRatio}）` : ''}；实际 ${v.actualSize || '未核验'}。`;
   const verdict = v.status === 'unverified' ? '像素尚未核验，不能宣称画幅达标。'
     : v.status === 'mismatch' ? '画幅未达标。'
     : `${v.ratioExact ? '比例精确匹配' : '比例近似匹配（误差不超过1%，不等于严格同比例）'}；${v.exactSize ? '像素一致' : '像素尺寸不同'}。`;
-  return facts + verdict + '不要把单次结果写成通用模型限制，不要擅自裁剪冒充原生成功。';
+  return facts + verdict;
+}
+
+export function imageVerificationNotice(v) {
+  return v ? imageVerificationFacts(v) + '不要把单次结果写成通用模型限制，不要擅自裁剪冒充原生成功。' : '';
 }

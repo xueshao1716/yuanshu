@@ -1,7 +1,7 @@
 // 宿主密文通道：对话模型不见明文密钥，但能用已配置的图/视频/配音干活。
 // 密钥仍只活在 resolveAuth / generateMediaAsync 里。
 import { resolveImageRequest } from './request.mjs';
-import { bananaRequest } from './banana.mjs';
+import { imageModelRequests } from './banana.mjs';
 import { imageCandidates } from './routing.mjs';
 import { imageVerificationNotice } from './dimensions.mjs';
 
@@ -143,13 +143,14 @@ export function createMediaToolExecutor(deps = {}) {
       try {
         // Pin before prompt rewriting can lose the user's selector. Never persist the full turn in a batch.
         const original = ctx.imageRequestText || args.prompt || prompt;
-        const requested = bananaRequest(original);
-        if (requested) {
-          const [selected] = imageCandidates(getModelList(), intent, original);
+        const models = getModelList();
+        const requests = imageModelRequests(original,models);
+        if (requests.length) {
+          const [selected] = imageCandidates(models, intent, original,requests);
           intent.provider = selected.provider;
           intent.modelId = selected.id;
         }
-        Object.assign(intent, resolveImageRequest({ ...args, ...intent }, requested ? original + '\n' + prompt : prompt));
+        Object.assign(intent, resolveImageRequest({ ...args, ...intent }, requests.length ? original + '\n' + prompt : prompt));
       }
       catch (e) { return { text: e.message, isError: true }; }
       if (ctx.enqueueImage && !args.wait_for_result) {

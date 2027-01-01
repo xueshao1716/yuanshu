@@ -1,9 +1,12 @@
 import fs from 'node:fs';
+import os from 'node:os';
+import { verificationEnvironment, verificationSteps } from './verification-runner.mjs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { keepRepoFile, assertRuntimeFiles } from '../engine/install-update.mjs';
+import { assertHistoryBundle } from './frontend-history.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const ts = createRequire(path.join(root, 'frontend/package.json'))('typescript');
@@ -45,12 +48,52 @@ export function assertAcceptance(receipt, build) {
     throw Error('缺少与本次提交和 APK 一致的真机验收回执，禁止正式发布');
 }
 
-export function assertBananaReport(tap) {
-  const counts = Object.fromEntries([...tap.matchAll(/^# (tests|pass|fail|cancelled|skipped|todo) (\d+)\r?$/gm)]
-    .map(([, key, count]) => [key, Number(count)]));
-  if (!(counts.tests >= 6 && counts.pass === counts.tests &&
+export function assertSuiteReport(tap, name, minimum = 1) {
+  const rows = [...tap.matchAll(/^# (tests|pass|fail|cancelled|skipped|todo) (\d+)\r?$/gm)];
+  const counts = Object.fromEntries(rows.map(([, key, n]) => [key, Number(n)]));
+  if (rows.length !== 6 || !(counts.tests >= minimum && counts.pass === counts.tests &&
     ['fail','cancelled','skipped','todo'].every(key => counts[key] === 0)))
-    throw Error('Banana 绘图回归不完整，禁止打包');
+    throw Error(name + ' 回归不完整，禁止打包');
+  return counts.pass;
+}
+
+export function assertBananaReport(tap) {
+  return assertSuiteReport(tap,'Banana 绘图',releaseSuites['banana-routing.test.mjs']);
+}
+
+// 每个文件单独验收，避免其他套件的通过数掩盖被删空的测试文件。
+export const releaseSuites = Object.freeze({
+  'frontend-history.test.mjs':11, 'prune-dist.test.mjs':4,
+  'banana-routing.test.mjs':12, 'image-routing.test.mjs':19, 'image-batches.test.mjs':11,
+  'yuanshu-loop.test.mjs':14, 'multi-image-turn.test.mjs':16, 'chat-stream-stop.test.mjs':5,
+  'governance-boundaries.test.mjs':9, 'idea-goals.test.mjs':7,
+  'autopatch-track.test.mjs':10, 'vitality.test.mjs':47, 'runtime-health.test.mjs':6,
+  'admission-bypass.test.mjs':9, 'release-integrity.test.mjs':9,
+});
+
+export function runReleaseSuites(repo, tracked) {
+  const files = new Set(tracked);
+  const suites = Object.keys(releaseSuites);
+  for (const name of suites) {
+    if (!files.has('tests/unit/' + name)) throw Error('缺少发布回归：' + name);
+  }
+  const results = {};
+  for (const name of suites) {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(),'yuanshu-release-'));
+    try {
+      const args = verificationSteps(repo,temp)[0].args.slice(0,-1);
+      const tap = execFileSync(process.execPath,[...args,'--test-reporter=tap','tests/unit/'+name],{
+        cwd:repo, env:verificationEnvironment(temp), encoding:'utf8', windowsHide:true, timeout:90000,
+        maxBuffer:8<<20, stdio:['ignore','pipe','pipe'],
+      });
+      results[name] = assertSuiteReport(tap,name,releaseSuites[name]);
+    } catch {
+      throw Error('发布回归失败或不完整：' + name);
+    } finally {
+      fs.rmSync(temp,{recursive:true,force:true,maxRetries:3});
+    }
+  }
+  return results;
 }
 
 export function checkRelease(repo = root) {
@@ -60,6 +103,7 @@ export function checkRelease(repo = root) {
   const read = f => fs.readFileSync(path.join(repo,f),'utf8');
   const version = JSON.parse(read('version.json')).version;
   assertRuntimeFiles(repo);
+  assertHistoryBundle(repo, new Set([...files, ...tracked.filter(f => f.startsWith('app/dist/'))]), { client: true });
   const mirrored = new Set(['frontend/dist/index.html']);
   const entry = assertBundle(files, read, version, mirrored);
   for (const file of tracked.filter(f => f.startsWith('app/startup/')).concat([...mirrored])) {
@@ -68,24 +112,7 @@ export function checkRelease(repo = root) {
       throw Error('客户端资源未同步：' + dest);
   }
   if (git('status','--porcelain','--untracked-files=normal').trim()) throw Error('发布工作树有未提交文件，禁止打包');
-  const suite = 'tests/unit/banana-routing.test.mjs';
-  if (!tracked.includes(suite)) throw Error('缺少 Banana 绘图回归，禁止打包');
-  const report = execFileSync(process.execPath, ['--test','--test-reporter=tap',suite],
-    {cwd:repo, encoding:'utf8', windowsHide:true, timeout:30000});
-  assertBananaReport(report);
-  const governance = [
-    'governance-boundaries.test.mjs', 'idea-goals.test.mjs', 'autopatch-track.test.mjs',
-    'vitality.test.mjs', 'runtime-health.test.mjs', 'admission-bypass.test.mjs',
-  ];
-  for (const name of governance) {
-    const file = 'tests/unit/' + name;
-    if (!tracked.includes(file)) throw Error('缺少治理回归：' + file);
-    const tap = execFileSync(process.execPath, ['--test','--test-reporter=tap',file],
-      {cwd:repo, encoding:'utf8', windowsHide:true, timeout:60000});
-    if (!/^# pass [1-9]\d*\s*$/m.test(tap) || !['fail','cancelled','skipped','todo'].every(
-      key => new RegExp('^# ' + key + ' 0\\s*$', 'm').test(tap)))
-      throw Error('治理回归不完整：' + file);
-  }
+  runReleaseSuites(repo,tracked);
   return {version, entry, commit:git('rev-parse','HEAD').trim()};
 }
 

@@ -33,6 +33,8 @@ import { loadPromptPlugins } from "./prompt-plugins.mjs";
 import { CodeRuntime } from "../code-mode/code-runtime.mjs";
 import { createCodeMode } from "../code-mode/code-mode.mjs";
 import { directMediaMode } from "./media/mode.mjs";
+import { imageModelRequests } from "./media/banana.mjs";
+import { requestsMultipleModels, claimsImageWork, imageCallReceipt, imageTurnReport, mediaWithReport } from "./media/image-turn.mjs";
 import { detectMediaIntents, extractMediaPrompt, generateMediaAsync, mediaAwarePrompt, explainMediaError, assistantContentWithMedia, isPureImageRequest } from "./media/api.mjs";
 import { explicitToolMedia, mediaDeliveryKey, mediaDedupeKey, gateIncomingMedia, imageUnlocalizedNote, deliveredImagesFromText } from "./media/embed.mjs";
 import { localizeMarkdownImagesCached } from "./media/markdown-images.mjs";
@@ -482,7 +484,7 @@ async function _unifiedChatCore(model, messages, opts = {}) {
       messages: expandToolImages(history, {
         supportsImage: modelSupportsVision({ model, mdef }),
         readImage: makeImageReader({ fs }),
-      }).map(({ anthropic_content, anthropic_model, _supplement, _imagePath, ...message }) => message),
+      }).map(({ anthropic_content, anthropic_model, _supplement, isError, _imagePath, ...message }) => message),
       ...(toolDefs ? { tools: normTools(toolDefs), tool_choice: "auto" } : {}),
       stream: wantStream,
     };
@@ -1522,8 +1524,8 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   // finishEmotion 自带一次性标记：正常 return 的路径已经跑过，finally 再次调用只是 no-op。
   // 为了不制造几百行的缩进 diff，try 内的代码保持原缩进；finally 只做收尾，不改任何 return 语义。
   try {
-  // 收轮元数据必须在 try 块内：它读的 turnUsage 也是在块内声明的（块作用域），
-  // 放在 try 外面会变成 ReferenceError——落库那一步会被 catch 吞掉，正文悄无声息地不落盘。
+  // 规划和正常对话共用落库入口；提前初始化，避免规划提前收尾时元数据异常导致正文丢失。
+  const turnUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   const metadataFor = result => ({ model: result?.usedModel, requestedModel, switchedModel, engine: 'yuanshu', usage: (turnUsage.input || turnUsage.output) ? { ...turnUsage } : null });
   touchTask(taskId, { stage: "处理中" });
   let hist = [];
@@ -1574,6 +1576,9 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     return raw;
   }
   const persistTrace = history => {
+    // 已暂缓的派发承诺也不能借中间 tool_calls 的正文重新出现在历史中。
+    if (deferImageText()) history = history.map(m =>
+      m.role === "assistant" && m.tool_calls?.length && claimsImageWork(m.content) ? { ...m, content: null } : m);
     rememberTraced(history);
     return persistYuanshuToolTrace(entry.sm, history, persistedTurn);
   };
@@ -1598,12 +1603,21 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   const steeringNote = text => writer.push("note", { text: `收到插话，下一步按它调整：${String(text).slice(0, 120)}` });
   // 2026-10-28：默认不抢跑——让模型自己调工具；只有 出图.json {"direct":true} 才自动出图
   const wsRootForMedia = String(_cwd || ".");   // handleUnifiedChat 没有 opts 参数；工作区用模块级 _cwd
-  const mediaIntents = !creativeClarification && directMediaMode(wsRootForMedia) ? detectMediaIntents(message) : [];
+  const isPlanLock = !!entry.planPending;
+  const canGenerate = !creativeClarification && !isPlanLock;
+  const selectedImages = canGenerate ? imageModelRequests(message, _getModelList()) : [];
+  const multipleModels = canGenerate && (requestsMultipleModels(message) || selectedImages.length > 1);
+  const detected = canGenerate ? detectMediaIntents(message, { multiImage: multipleModels }) : [];
+  const multiImage = multipleModels && detected.some(i => i.type === "image");
+  const pureImage = canGenerate && isPureImageRequest(message, { multiImage });
+  const mediaIntents = canGenerate && !multiImage && directMediaMode(wsRootForMedia) ? detected : [];
   const imageIntent = mediaIntents.some(i => i.type === "image");
   const videoIntent = mediaIntents.some(i => i.type === "video");
   // 2026-10-28：只有"宿主抢跑"模式才跳过工具（那时不需要她调）；
   // 她驱动时必须给她工具——否则她只能把工具调用写成 ｜｜DSML｜｜ 文本吐出来（真机见过）。
-  const skipTools = creativeClarification || (directMediaMode(wsRootForMedia) ? isPureImageRequest(message) : false);
+  const skipTools = creativeClarification || (imageIntent && pureImage);
+  const imageCalls = new Map();
+  const deferImageText = () => (pureImage && !imageIntent) || imageCalls.size > 1;
   const mediaPrompt = extractMediaPrompt(message, { wsRoot: wsRootForMedia });
   const runMediaEffect = async (intent, index) => {
     const effectStore = runContext?.effects;
@@ -1731,6 +1745,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   let toolStarted = false;
   const onToolStart = (id, name, args, context = {}) => { toolStarted = true; toolStartedAt.set(id, Date.now()); touchTask(taskId, { stage: "执行工具", toolName: name }); writer.push("tool", { name, args, id, effectKey: context.effectKey || null, turn: context.turn ?? null, ordinal: context.ordinal ?? null, argsHash: context.argsHash || null }); };
   const onToolEnd = (id, name, args, out, context = {}) => {
+    if (name === "generate_image") imageCalls.set(id, imageCallReceipt(args, out));
     touchTask(taskId, { stage: "工具完成", toolName: name });
     const text = out?.text || "";
     // 反模式检测采样：只留工具名/参数/成败（不落输出正文），收轮统一判定。
@@ -1784,7 +1799,8 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   };
   const onCheckpoint = createRunCheckpointWriter(writer, runContext);
   const modelHistory = creativeClarification ? [] : hist;
-  let history = [...formatSessionHistory(modelHistory, { carryReasoning: carriesReasoningDuty(chatModel) }), { role: "user", content: mediaAwarePrompt(promptMessage, []) }];
+  const userPrompt = canGenerate ? mediaAwarePrompt(promptMessage, [], { herDriven: !mediaIntents.length, multiImage }) : promptMessage;
+  let history = [...formatSessionHistory(modelHistory, { carryReasoning: carriesReasoningDuty(chatModel) }), { role: "user", content: userPrompt }];
   // Untrusted source material stays below system instructions and separate from the user's request.
   if (runContext?.knowledgeContext && !creativeClarification) history.splice(history.length - 1, 0, { role: 'user', content: runContext.knowledgeContext });
   if (!creativeClarification && shouldInjectFullMemory(message)) setLastUserQuery(message);
@@ -1810,8 +1826,10 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   history = (await compactKeepArchive(history, (h) => maybeCompactHistory(h, chatModel))).view;
   // Plan 模式（unifiedChat 兕底路径）：工具定义层过滤为只读（read/web_search）——模型只能请求只读工具，无写路径
   // 注意：thinkOn=false 时 toolDefs 为 undefined（unifiedChat 内部才默认 UNIFIED_TOOLS），必须显式构建只读集，否则拦截被短路
-  const isPlanLock = !!entry.planPending;
   const toolDefs = thinkOn && _THINK_TOOL ? [..._unifiedTools, _THINK_TOOL] : (thinkOn ? _unifiedTools : undefined);
+  // 只读规划也可能被插话暂停，必须在进入该分支前初始化共享收尾状态。
+  let imageReport = null;
+  const mediaForHistory = () => imageReport ? mediaWithReport(imageCalls, mediaItems) : mediaItems;
   if (isPlanLock && !creativeClarification) {
     const base = toolDefs || _unifiedTools;
     const locked = base.filter(t => t.function?.name === "read" || t.function?.name === "web_search");
@@ -1855,10 +1873,10 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     await deliverUnifiedMedia();
     persistUser();
     persistTrace(result.history || []);
-    const pausedText = await localizeAssistantText(result.text || "");
+    const pausedText = await localizeAssistantText(imageReport?.text || result.text || "");
     const text = [pausedText, result.message].filter(Boolean).join('\n\n');
-    const body = claimAssistantBody(result.checkpointedText && runContext?.saveCheckpoint ? result.message : text);
-    if (body !== null) persistYuanshuAssistant(entry.sm, assistantContentWithMedia(body, mediaItems), [], metadataFor(result));
+    const body = claimAssistantBody(!imageReport && result.checkpointedText && runContext?.saveCheckpoint ? result.message : text);
+    if (body !== null) persistYuanshuAssistant(entry.sm, assistantContentWithMedia(body, mediaForHistory()), [], metadataFor(result));
     if (pausedText && result.restoreStreamText && result.streamed) writer.push('response_replace', { text: pausedText });
     else if (pausedText && !result.streamed) writer.push('delta', { text: pausedText });
     collected = text;
@@ -1869,7 +1887,6 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
       ...(result.resumeUnavailable ? { resumeUnavailable: true } : {}) });
   }
   // 2026-10-24：本轮真实 usage 累加（tok/s 与成本统计都靠它落盘）
-  const turnUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   const addTurnUsage = (u = {}) => {
     const n = (v) => Number(v) || 0;
     turnUsage.input += n(u.input ?? u.prompt_tokens ?? u.input_tokens);
@@ -1890,6 +1907,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
         note: text => writer.push("note", { text }),
       }) : null
   );
+  let sentDelta = false, sentThink = false;
   const chatOpts = {
     executionBudgetMs: runContext?.executionBudgetMs,
     executionDeadlineAt: runContext?.executionDeadlineAt,
@@ -1901,9 +1919,13 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     onTool: onToolStart,
     onToolEnd,
     onCheckpoint,
-    onThink: (t) => { writer.push("think", { text: t }); },
+    onThink: (t) => { sentThink = true; writer.push("think", { text: t }); },
     onThinkEnd: () => { writer.push("think_end", {}); },
-    onDelta: (t) => { writer.push("delta", { text: t }); },
+    onDelta: (t) => {
+      if (deferImageText()) return;
+      sentDelta = true;
+      writer.push("delta", { text: t });
+    },
     // 2026-10-24：provider 真实 usage → 前端状态栏（tok/s、缓存命中率、上下文占用）
     onUsage: (u = {}) => {
       addTurnUsage(u);
@@ -1940,7 +1962,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     resumeToolPlan: !creativeClarification && runContext?.resume && runContext.checkpoint?.checkpointKind === "tool_plan" ? runContext.checkpoint?.toolPlan : null,
     executionContext: { runId: runContext?.runId, executionIdentity: runContext?.executionIdentity, sessionId: runContext?.sessionId, attempt: runContext?.attempt, onEvent: runContext?.onEvent, aibodyContext: runContext?.aibodyContext, history,
       imageRequestText: emotionInput.message || message,
-      enqueueImage: taskStage ? undefined : runContext?.enqueueImage },
+      enqueueImage: taskStage || multiImage ? undefined : runContext?.enqueueImage },
   };
   // 2026-11-04：主对话也要能换通道。
   // 只在"一个字还没吐出去"时重试，避免流式输出重复或工具结果丢失。
@@ -2020,6 +2042,31 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     } catch {}
     collected = abortedAssistantText(result);
     clearTask(taskId, "aborted"); finishEmotion(); return;
+  }
+  // 纯绘图暂缓口头承诺，工具/图片仍实时推送。追问未必包含“画图”，也要按实际回执收口。
+  let verifiedImageText = false;
+  if (result && deferImageText() && !taskStage) {
+    result = { ...result, streamed: sentDelta, restoreStreamText: sentDelta };
+    const queued = imageCalls.size === 1 && imageCalls.values().next().value.pending;
+    if (imageCalls.size && !queued) {
+      await deliverUnifiedMedia();
+      imageReport = imageTurnReport(imageCalls, mediaItems, selectedImages, multiImage);
+      const mixed = !pureImage && /ppt|幻灯|网页|代码|svg|html|文件|脚本|视频|小说/i.test(message);
+      const text = mixed && result.text ? result.text + "\n\n" + imageReport.text : imageReport.text;
+      result = { ...result, text, empty: false };
+      verifiedImageText = !mixed;
+      if (result.reason === "tool_loop_stuck") return await finishPausedChat({
+        ...result, pauseReason: result.reason, resumeUnavailable: true,
+        message: "检测到重复调用，已停止继续尝试。请核对以上绘图结果，未自动重发。",
+      });
+      if (result.error) return await finishPausedChat({
+        ...result, pauseReason: "model_request_failed", resumeUnavailable: true,
+        message: "文字回复中断。以上绘图结果已保留，未自动重发。",
+      });
+    } else if (!queued && !result.error && !result.paused && claimsImageWork(result.text)) {
+      result.text = "本轮没有收到绘图工具的受理或出图回执，不能确认已开始绘制。";
+      verifiedImageText = true;
+    }
   }
   // 工具后只允许在请求发出点重试。收尾不得重放原问题，也不能把异常正文存成成功答复。
   const pauseInvalidReply = reason => finishPausedChat({
@@ -2160,7 +2207,7 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
   }
   // 输出质量守卫（2026-08-19 机制化）：兑底通道统一检测 空回复/纯思考/复读 → 自动切 fallback 重试
   const rkU = sessionId || _findKeyByEntry(entry) || "new";
-  const anomaly = taskStage?.advance ? { type: "none" } : classifyAnomaly({ sessionKey: rkU, text, think: result.think || "", sessionFile: entry.sm?.sessionFile, baseline: replyBaseline });
+  const anomaly = taskStage?.advance || verifiedImageText ? { type: "none" } : classifyAnomaly({ sessionKey: rkU, text, think: result.think || "", sessionFile: entry.sm?.sessionFile, baseline: replyBaseline });
   // 2026-08-31 修复重复回话：守卫检测到异常（复读/空/纯思考/marker/amnesia）后，若备用模型也失败
   //    （fallback 无文本 / 无可用备用通道），text 仍是异常原文——此时绝不能把它写入会话，否则
   //    重复/空文本落盘，下次被当历史喂回模型 → 复读死循环。标记异常未解决，跳过 assistant 落盘。
@@ -2211,12 +2258,12 @@ export async function handleUnifiedChat(res, entry, message, sessionId, params, 
     if (!anomalyUnresolved) {
       persistTrace(result.history || history);
       const body = claimAssistantBody(text);
-      if (body !== null) persistYuanshuAssistant(entry.sm, assistantContentWithMedia(body, mediaItems), [], metadataFor(result));
+      if (body !== null) persistYuanshuAssistant(entry.sm, assistantContentWithMedia(body, mediaForHistory()), [], metadataFor(result));
     }
   } catch {}
   if (entry.agent) { try { entry.agent.dispose(); } catch {} entry.agent = null; }
   if (!entry.sm.getSessionName()) { try { entry.sm.appendSessionInfo(message.slice(0, 24)); } catch {} }
-  if (result.think && !result.streamed) { writer.push("think", { text: result.think }); writer.push("think_end", {}); }
+  if (result.think && !result.streamed && !sentThink) { writer.push("think", { text: result.think }); writer.push("think_end", {}); }
   // 已经流式推过的正文绝不整段再推一遍（2026-11-13 重复问题）；一轮也只推一段最终文本。
   if (!result.streamed && !finalDeltaPushed) { finalDeltaPushed = true; writer.push("delta", { text }); }
   if (!donePushed) {

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { expandToolImages, modelSupportsVision, makeImageReader } from '../../engine/tool-vision.mjs';
+import { runYuanshuToolRound } from '../../engine/yuanshu-loop.mjs';
 
 // 2026-12-15：让统一引擎的模型也能看到 computer_use 截的图。
 // 工具消息本身保持文本；发请求前临时展开成 user + image_url（只给视觉模型、只带最近 2 张）。
@@ -74,10 +75,22 @@ test('makeImageReader：真实 PNG 读成 data URL；不存在返回 null', (t) 
   assert.equal(read(p + '.missing'), null);
 });
 
-test('接线契约：yuanshu-loop 给工具消息挂 _imagePath，unified-chat 发请求前展开', () => {
-  const loop = fs.readFileSync(new URL('../../engine/yuanshu-loop.mjs', import.meta.url), 'utf8');
+test('工具轮保留普通、纠偏、硬停及同批后续工具的截图路径', async () => {
+  const toolCalls = Array.from({ length: 7 }, (_, i) => ({
+    id: String(i), type: 'function', function: { name: 'computer_use', arguments: JSON.stringify({ step: i }) },
+  }));
+  const { history, stop } = await runYuanshuToolRound({
+    toolCalls,
+    policyDecide: () => ({ decision: 'allow' }),
+    execute: async (_, { step }) => ({ text: String(step), imagePath: `screen-${step}.png`, isError: step < 6 }),
+  });
+  assert.match(stop?.error || '', /连续失败 6 次/);
+  assert.deepEqual(history.filter(m => m.role === 'tool').map(m => m._imagePath),
+    toolCalls.map(c => `screen-${c.id}.png`));
+});
+
+test('接线契约：unified-chat 发请求前展开截图、移除 _imagePath', () => {
   const chat = fs.readFileSync(new URL('../../engine/unified-chat.mjs', import.meta.url), 'utf8');
-  assert.equal((loop.match(/_imagePath: String\(out\.imagePath\)/g) || []).length, 2, '两处 tool 结果都要挂 _imagePath');
   assert.match(chat, /expandToolImages\(history, \{/);
   assert.match(chat, /modelSupportsVision\(\{ model, mdef \}\)/);
   assert.match(chat, /_imagePath, \.\.\.message/);

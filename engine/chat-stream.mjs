@@ -30,6 +30,7 @@ export function createChatStreamHub() {
     let seq = 0;
     let res = null;
     let closed = false;
+    let terminalSent = false;
     const controller = new AbortController();
     const listeners = new Set();
 
@@ -52,6 +53,8 @@ export function createChatStreamHub() {
         if (closed) return;
         const text = String(chunk);
         if (!text) return;
+        // sseWrite 分两次写 event/data，createSseWriter 一次写完整帧。不能匹配正文里的字样。
+        if (/^event:[ \t]*(?:done|turn_end|interrupted|error|aborted|stopped|failed|completed)[ \t]*\r?$/m.test(text)) terminalSent = true;
         const size = Buffer.byteLength(text);
         seq += 1;
         const item = { seq, payload: `id: ${seq}\n${text}`, size };
@@ -76,15 +79,11 @@ export function createChatStreamHub() {
       },
       detach(resRef) { if (res && (!resRef || res === resRef)) res = null },
       subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) },
-      /** 正常收尾：补一条 done 再断开 */
+      /** 旧执行器可能没发终态；已有终态或已取消时绝不补成功。 */
       finish() {
         if (closed) return;
+        if (!terminalSent && !controller.signal.aborted) stream.feed('event: done\ndata: {"ok":true}\n\n');
         closed = true;
-        seq += 1;
-        const tail = `id: ${seq}\nevent: done\ndata: {"ok":true}\n\n`;
-        events.push({ seq, payload: tail, size: Buffer.byteLength(tail) });
-        for (const l of listeners) { try { l({ seq, payload: tail }) } catch {} }
-        writeRaw(res, tail);
         try { res?.end() } catch {}
         res = null;
         streams.delete(key);

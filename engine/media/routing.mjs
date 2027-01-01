@@ -1,24 +1,20 @@
 import { effectiveCapabilities } from '../../shared/model-capabilities.mjs';
-import { bananaRequest, matchBanana } from './banana.mjs';
+import { imageModelRequests, matchBanana, matchesImageRequest } from './banana.mjs';
 
-export function imageCandidates(models, intent = {}, prompt = '') {
+export function imageCandidates(models, intent = {}, prompt = '', requests = imageModelRequests(prompt,models)) {
   let hits = models.filter(m => m.enabled !== false && effectiveCapabilities(m).image);
   const provider = String(intent.provider || '').trim();
   const modelId = String(intent.modelId || '').trim();
   let explicit = !!(provider || modelId);
-  const banana = bananaRequest(prompt);
   if (explicit) {
     hits = hits.filter(m => (!provider || m.provider === provider) && (!modelId || m.id === modelId));
   }
-  if (banana) return [matchBanana(hits, banana)];
-  if (!explicit) {
-    // Only an instruction prefix selects a family; descriptive/quoted prompt content is not a selector.
-    const prefix = String(prompt).trim();
-    const named = hits.filter(m => prefix.startsWith(`用 ${m.id} `) || prefix.startsWith(`用${m.id}画`) || prefix.startsWith(`使用 ${m.id} `));
-    if (named.length) { hits = named; explicit = true; }
-    else if (/^(?:请)?(?:用|使用)\s*(?:OpenAI|GPT[- ]?Image)(?=\s|画|绘|生|出)/i.test(prefix)) {
-      hits = hits.filter(m => /^gpt-image-/i.test(m.id)); explicit = true;
-    }
+  if (requests.some(r=>r.invalidTier)) throw Error('Banana 请明确选择一个分辨率：1K、2K 或 4K');
+  if (requests.length===1 && requests[0].kind==='banana') return [matchBanana(hits,requests[0])];
+  if (requests.length) {
+    if (requests.length>1 && !modelId) throw Error('点名了多个绘图模型，请分别指定对应的 provider 和 modelId');
+    hits = hits.filter(m=>requests.some(r=>matchesImageRequest(m,r)));
+    explicit = true;
   }
   if (!modelId) hits = hits.filter(m => !/(?:^|[-_:])(edit|upscale|batch)(?:[-_:]|$)/i.test(m.id));
   if (!hits.length) throw new Error(explicit ? '指定的绘图模型未配置或不存在，请用 list_channels 核对 provider / modelId' : '未配置可用绘图模型');

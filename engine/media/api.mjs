@@ -97,7 +97,9 @@ export function detectMediaIntents(message, ctx = {}) {
   // 结果这类正常请求被静默吞掉——实测 462 字带路径的请求 detectMediaIntents 返回空，出图功能像丢了。
   // 转录标记则是界面自己产出的字样，正常提示词里不会出现，做判据才准。
   const looksLikeQuotedDump = msg.length > 300 && /(思考过程|📎\s*交付|本轮主引擎|工具卡)/.test(msg);
-  if (!negated && !looksLikeQuotedDump && (STRONG.test(msg) || (msg.slice(0, 30).match(WEAK)))) {
+  // “各画猫 / 用不同模型画猫”没有“图”或量词；只在已识别多模型时放宽。
+  const multiDraw = ctx.multiImage && /(?:各自?|分别|各给我|给我|帮我|模型)\s*画(?!面|风|质|幅|师|法)|(?:各|分别)(?:出|生成)一张|(?:各|分别|模型)\s*(?:出图|生图)/.test(msg);
+  if (!negated && !looksLikeQuotedDump && (STRONG.test(msg) || WEAK.test(msg.slice(0, 30)) || multiDraw)) {
     intents.push({ type: "image", ...imageRequest });
   }
   const ttsNeg = /(?:不用|别|不要|无需|不需要)[^，。！？,;；\n]{0,6}(?:朗读|配音|语音|读出来)|不(?:再)?(?:生成|做)?(?:朗读|配音|语音|读出来)/.test(msg);
@@ -235,11 +237,11 @@ export function varyImagePrompt(prompt) {
   return `${text}。${frame}。seed=${seedNum}`;
 }
 
-export function isPureImageRequest(message) {
+export function isPureImageRequest(message, { multiImage = false } = {}) {
   const raw = String(message || "").trim();
-  if (!raw || raw.length > 80) return false;
-  if (!detectMediaIntents(raw).some(i => i.type === "image")) return false;
-  if (/ppt|幻灯|页面|代码|svg|html|修复|部署|启动|vite|实现|工坊|小说|脚本|文件/i.test(raw)) return false;
+  if (!raw || (!multiImage && raw.length > 80)) return false;
+  if (!detectMediaIntents(raw, { multiImage }).some(i => i.type === "image")) return false;
+  if (/ppt|幻灯|页面|网页|代码|svg|html|修复|部署|启动|vite|实现|工坊|小说|脚本|文件|视频/i.test(raw)) return false;
   return true;
 }
 
@@ -247,8 +249,9 @@ export function isPureImageRequest(message) {
 export function mediaAwarePrompt(userMessage, mediaResults, opts = {}) {
   const herDriven = opts.herDriven === true;   // 2026-10-28：宿主不抢跑时，出图是她的活
   const msg = String(userMessage || "");
-  const wantsImage = detectMediaIntents(msg).some(i => i.type === "image");
-  const wantsVideo = detectMediaIntents(msg).some(i => i.type === "video");
+  const intents = detectMediaIntents(msg, { multiImage: opts.multiImage });
+  const wantsImage = intents.some(i => i.type === "image");
+  const wantsVideo = intents.some(i => i.type === "video");
   if (!wantsImage && !wantsVideo) return msg;
   const stayOff = "不要自己 POST /api/image 或 /api/media，不要读 auth.json / .token 或令牌，不要启动 Vite（5173）或第二份 8787。做视频/出图请用 generate_video / generate_image。";
   const notes = [];
@@ -259,7 +262,7 @@ export function mediaAwarePrompt(userMessage, mediaResults, opts = {}) {
       notes.push(`【系统】图像模型已出图并已展示给用户：${drawn.map(m => m.url).join("、")}。你开口说明这张图即可。${stayOff}若任务更适合 SVG/矢量或其他成品，也可以再画了交出来。不要假装没出过图。`);
     } else {
       notes.push(herDriven
-        ? `【系统】这次**没有**后台代画：要图就由你自己调用 generate_image 出图。画你自己时传 subject="self"（外观由人设文件决定，保证同一张脸），prompt 只写这次的场景/服装/光线等附加要求。${stayOff}`
+        ? `【系统】这次**没有**后台代画：要图就由你自己调用 generate_image 出图。查通道不等于派发；收到工具受理或图片回执前，不得声称已提交、绘制中或已完成。${opts.multiImage ? "多模型绘图：按用户要求为每个模型分别指定 provider 和 modelId，各调用一次 generate_image，传 wait_for_result=true。不要轮询或重复提交，逐路按真实回执汇报。" : ""}画你自己时传 subject="self"（外观由人设文件决定，保证同一张脸），prompt 只写这次的场景/服装/光线等附加要求。${stayOff}`
         : `【系统】系统图像模型正在并行走出图，完成后会直接显示在对话里。你开口说明即可，不必干等。${stayOff}若任务还需要 SVG/矢量或其他成品，再动手交出来。`);
     }
   }
@@ -342,7 +345,7 @@ export async function generateMediaAsync(intent, prompt, observations = {}) {
       const drawnPrompt = varyImagePrompt(prompt);
       const modelId = candidates[0].id;
       const layout = bananaModel(modelId) && observations.requestText || prompt;
-      intent = { ...intent, ...resolveImageRequest({ ...intent, modelId }, layout) };
+      intent = { ...intent, ...resolveImageRequest({ ...intent, provider: candidates[0].provider, modelId }, layout) };
       const result = await runImageCandidates(candidates, m => generateImage(m.provider, m.id, drawnPrompt, intent.size, undefined, { onRequest: observations.onImageRequest }));
       // 出图侧「不落盘就不交付」：先下载进 生成物/图片/，再返回本地地址；下不下来按失败回报。
       const delivered = await deliverImageResult(result, { prompt: drawnPrompt, requestedSize: intent.size || "1024x1024", aspectRatio: intent.aspectRatio });

@@ -62,6 +62,21 @@ async function setup(t,enabled=true,overrides={}) {
 }
 const body={workspace:'home',source:'canvas',position:'node1',prompt:'test',requestId:'abc',size:'1024x1024',image:'data:image/png;base64,AA=='}
 
+test('队列按实际选中的通道解析 Banana 2.1 画幅；不向其他通道放宽尺寸',async t=>{
+  const id='nano-banana-2.1-2k'
+  let provider='dragon'
+  const {run,calls}=await setup(t,true,{models:()=>[{provider,id}]})
+  const input={...body,prompt:'用 Nano Banana 2.1 2K 画猫',image:undefined,size:undefined,aspect_ratio:'2:3'}
+  const first=await run('POST','host',input)
+  await tick()
+  assert.equal(first.data.size,'1024x1536')
+  assert.deepEqual(calls[0].slice(0,4),['dragon',id,input.prompt,'1024x1536'])
+  provider='relay'
+  const conflict=await run('POST','host',{...input,requestId:'different',size:'1024x1536'})
+  assert.equal(conflict.status,400)
+  assert.equal(calls.length,1)
+})
+
 test('自动后台绘图跳过目录缺失项，记录实际型号，重放不重发',async t=>{
   const seen=[]
   const {run,events}=await setup(t,true,{

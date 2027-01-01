@@ -65,7 +65,7 @@ export function createImageBatches({root,file,workspace,enabled=true,models,can,
       const candidates=imageCandidates(models(),b,source==='retry'?'':b.prompt)
       model=candidates[0]
       others=b.image || source==='retry' ? [] : candidates.slice(1).map(m=>({provider:m.provider,modelId:m.id}))
-      size=resolveImageRequest({...b,modelId:model.id},b.prompt).size||'1024x1024'
+      size=resolveImageRequest({...b,provider:model.provider,modelId:model.id},b.prompt).size||'1024x1024'
     } catch { error(400,'请检查绘图模型和画幅设置') }
     return queue.submit(actor,{requestId:b.requestId,source,position:b.position,provider:model.provider,
       modelId:model.id,prompt:b.prompt,size,count:b.count??1,image:b.image},others)

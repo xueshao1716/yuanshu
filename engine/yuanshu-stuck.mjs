@@ -1,16 +1,29 @@
 // OpenHands stuck.py 精简版：同一动作观察重复、ABAB 交替、同工具连错。
 // 不同文件的连续 read 不算卡住，避免误杀正常勘察。
+import { hashArgs } from "./run-effects.mjs";
+
+// 同一轮可比较多条绘图线路。按 generate_image 的有效参数计连败，
+// 忽略字段顺序、无关参数和每次变化的上游错误信息。
+function imageRequestKey(args) {
+  const trim = value => String(value ?? "").trim();
+  return hashArgs([
+    trim(args.provider), trim(args.modelId), trim(args.prompt || args.text),
+    trim(args.subject).toLowerCase(), trim(args.size), trim(args.aspect_ratio ?? args.aspectRatio),
+    args.count ?? 1, args.wait_for_result === true,
+  ]);
+}
 
 export function recordStuckEvent(name, args = {}, out = {}) {
   const n = String(name || "");
   const text = String(out?.text || "").replace(/\s+/g, " ").slice(0, 160);
   let argKey = "";
-  try { argKey = JSON.stringify(args || {}); } catch { argKey = String(args || ""); }
+  try { argKey = n === "generate_image" ? imageRequestKey(args || {}) : JSON.stringify(args || {}); }
+  catch { argKey = String(args || ""); }
   return {
     name: n,
     err: out?.isError === true,
     fp: `${n}:${argKey}:${text}`,
-    nameFp: n,
+    nameFp: n === "generate_image" ? `${n}:${argKey}` : n,
     // 撞密钥墙：每次命令不同（换路径、换 shell），上面的指纹都抓不住
     secret: /凭据由宿主代持|禁止回显\/导出\/读取 API 密钥/.test(text),
   };

@@ -5,7 +5,9 @@ import { readFileSync, mkdtempSync, writeFileSync, appendFileSync, rmSync } from
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { setImmediate as tick } from "node:timers/promises";
 import { ABORTED_MARKER } from "../../engine/tool-scheduler.mjs";
+import { recordStuckEvent, detectStuck } from "../../engine/yuanshu-stuck.mjs";
 import {
   toolCallLoopKey,
   runYuanshuToolRound,
@@ -18,6 +20,85 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 function tc(name, args = {}, id = name) {
   return { id, type: "function", function: { name, arguments: JSON.stringify(args) } };
 }
+
+for (const count of [7, 8]) {
+  test(`跨两批 ${count} 次绘图：先提交后完成的成功图和其余不同线路的失败都能交回模型`, async () => {
+    const history = [], stuckEvents = [], ended = [];
+    const calls = Array.from({ length: count }, (_, i) => tc("generate_image", {
+      prompt: "海边", provider: i === 0 ? "agnes" : "studio", modelId: `m${i}`, wait_for_result: true,
+    }, `draw-${i}`));
+    for (const toolCalls of [calls.slice(0, 4), calls.slice(4)]) {
+      const round = await runYuanshuToolRound({
+        toolCalls, history, stuckEvents, policyDecide: () => ({ decision: "allow" }),
+        execute: async (_, { provider }) => {
+          if (provider !== "agnes") return { text: "生成失败：上游暂不可用", isError: true };
+          await tick();
+          return { text: "已返回图片：/generated/agnes.png", media: { type: "image", url: "/generated/agnes.png" } };
+        },
+        onToolEnd: id => ended.push(id),
+      });
+      assert.equal(round.stop, undefined);
+    }
+    assert.equal(ended[3], "draw-0");
+    assert.deepEqual(history.map(m => m.tool_call_id), calls.map(c => c.id));
+    assert.match(history[0].content, /agnes\.png/);
+    assert.ok(!history[0].isError);
+    for (const reply of history.slice(1)) {
+      assert.equal(reply.isError, true);
+      assert.doesNotMatch(reply.content, /同一工具连续失败/);
+    }
+  });
+}
+
+test("绘图连错按实际请求区分：模型、通道、画幅、尺寸和场景改变都是新尝试", () => {
+  const base = { prompt: "海边", provider: "studio", modelId: "image" };
+  const fail = args => recordStuckEvent("generate_image", args, { text: "失败", isError: true });
+  const previous = Array.from({ length: 5 }, () => fail(base));
+  for (const change of [{ modelId: "other" }, { provider: "other" }, { aspect_ratio: "2:3" },
+    { size: "1024x1024" }, { prompt: "山谷" }, { subject: "self" }, { count: 2 }, { wait_for_result: true }]) {
+    assert.equal(detectStuck([...previous, fail({ ...base, ...change })]), null, JSON.stringify(change));
+  }
+  const same = fail({ modelId: "image", provider: "studio", prompt: " 海边 ", count: 1, ignored: "nonce" });
+  assert.equal(detectStuck([...previous, same])?.soft, false, "换字段顺序、默认值或无关字段仍是重复");
+});
+
+test("同一绘图请求六连败硬停：保留同批后续结果、原始回执和连续的工具消息", async () => {
+  const history = [], stuckEvents = [], seenCalls = new Map(), receipts = new Map();
+  const draw = i => tc("generate_image", { prompt: "海边", provider: "studio", modelId: "image" }, `fail-${i}`);
+  let attempt = 0;
+  const round = async toolCalls => {
+    history.push({ role: "assistant", content: null, tool_calls: toolCalls });
+    return runYuanshuToolRound({
+      toolCalls, history, stuckEvents, seenCalls, policyDecide: () => ({ decision: "allow" }),
+      execute: async (name, args) => {
+        if (name === "read") return { text: "文件不存在", isError: true };
+        if (args.modelId === "other") return { text: "成功：/generated/last.png" };
+        return { text: "上游失败".repeat(32) + `回执-${++attempt}`, isError: true };
+      },
+      onToolEnd: (id, _, args, out) => receipts.set(id, out),
+    });
+  };
+  const first = await round([1, 2, 3, 4].map(draw));
+  assert.equal(first.stop, undefined);
+  const second = await round([draw(5), draw(6), tc("generate_image", { prompt: "海边", modelId: "other" }, "ok"), tc("read")]);
+  assert.match(second.stop?.error || "", /连续失败 6 次/);
+  assert.equal(receipts.size, 8);
+  const tools = history.filter(m => m.role === "tool");
+  assert.equal(tools.length, 8);
+  assert.equal(second.stop.reason, "tool_loop_stuck");
+  assert.equal(second.stop.history, history);
+  assert.deepEqual(second.toolPlan.map(t => t.status), ["error", "error", "completed", "error"]);
+  assert.equal(stuckEvents.length, 8);
+  for (const [i, entry] of history.entries()) {
+    if (entry.role !== "assistant") continue;
+    assert.deepEqual(history.slice(i + 1, i + 5).map(m => m.tool_call_id), entry.tool_calls.map(c => c.id));
+  }
+  assert.match(tools[3].content, /连续失败 4 次/);
+  assert.match(tools[5].content, /回执-6/);
+  assert.match(tools[6].content, /last\.png/);
+  assert.equal(tools[7].isError, undefined);
+  assert.doesNotMatch(receipts.get("fail-6").text, /系统提示|自查|宿主纠偏/);
+});
 
 test("toolCallLoopKey：不同 SVG 文件和内容不能合并为同一调用", () => {
   const a = toolCallLoopKey("write", { path: "a.svg", content: "<svg><rect/></svg>" });
