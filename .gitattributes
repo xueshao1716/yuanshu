@@ -4,3 +4,6 @@ frontend/dist/assets/*.js text=auto eol=lf
 frontend/dist/assets/*.css text=auto eol=lf
 app/dist/assets/*.js text=auto eol=lf
 app/dist/assets/*.css text=auto eol=lf
+# Preserve upstream checksums, including wasm-bindgen JS.
+frontend/public/assets/mili-0.3.7/* -text
+frontend/public/assets/mili-0.3.7/reader.js text eol=lf

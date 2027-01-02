@@ -1,0 +1,10 @@
+mili-tts v0.3.7 — Kevin Zhou and contributors (Apache-2.0)
+https://github.com/kevinzhow/mili-tts
+https://huggingface.co/kevinzhow/mili-tts
+
+The seven unmodified SIMD web distribution files in SHA256SUMS come from
+https://kevinzhow.github.io/mili-tts/bin/ (see ../files.json on that site).
+The first 10 digits of each SHA-256 match the upstream content-addressed name.
+LICENSE, NOTICE and en_frontend/NOTICE (NOTICE-en_frontend) are from the code
+repository. NOTICE-voices is the model repository's NOTICE.
+reader.js is the Yuanshu speech-only worker, not part of the upstream release.
