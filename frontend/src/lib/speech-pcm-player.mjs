@@ -24,8 +24,10 @@ export function createSpeechPcmPlayer({ AudioContext = globalThis.AudioContext, 
     get paused() { return paused; },
     unlock() { const ctx = ensure(); const result = ctx.resume(); paused = ctx.state !== 'running'; return result; },
     push(data) {
-      if (typeof data !== 'string' || data.length > 1400000) throw new Error('语音数据异常。');
-      const samples = pcm16ToFloat(Uint8Array.from(atob(data), c => c.charCodeAt(0)));
+      // The local worker transfers native Float32 PCM. Cloud data remains bounded base64 PCM16.
+      const local = data instanceof Float32Array;
+      if (!local && (typeof data !== 'string' || data.length > 1400000)) throw new Error('语音数据异常。');
+      const samples = local ? data : pcm16ToFloat(Uint8Array.from(atob(data), c => c.charCodeAt(0)));
       if (!samples.length) return;
       const ctx = ensure(), at = Math.max(ctx.currentTime + 0.03, nextAt);
       if (at + samples.length / 24000 - ctx.currentTime > 90 || sources.size >= 2000) throw new Error('待播放语音过多，请稍后点击朗读。');

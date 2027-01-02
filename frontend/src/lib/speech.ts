@@ -2,15 +2,18 @@ import { useSyncExternalStore } from 'react'
 import { createSpeechOutput } from './speech-output.mjs'
 import { createCloudSpeech } from './cloud-speech.mjs'
 import { createStreamingSpeech } from './streaming-speech.mjs'
+import { createMiliSpeech } from './mili-speech.mjs'
 import { createIncrementalSpeech } from './incremental-speech.mjs'
 import { consumeSpeechStream } from './speech-stream-transport.mjs'
 import { apiUrl, getToken } from '../api'
 import { audioFocus } from '../realtime/focus.mjs'
 import { createDeviceVoices } from './speech-voices.mjs'
 
+const storage = { getItem: (key: string) => localStorage.getItem(key), setItem: (key: string, value: string) => localStorage.setItem(key, value) }
+const mili = createMiliSpeech({ storage })
 const deviceVoices = createDeviceVoices({
   synth: typeof window === 'undefined' ? undefined : window.speechSynthesis,
-  storage: { getItem: (key: string) => localStorage.getItem(key), setItem: (key: string, value: string) => localStorage.setItem(key, value) },
+  storage,
 })
 const device = createSpeechOutput({
   synth: typeof window === 'undefined' ? undefined : window.speechSynthesis,
@@ -55,49 +58,51 @@ const streamingCloud = createStreamingSpeech({
     } finally { clearTimeout(timer); signal.removeEventListener('abort', abort) }
   },
 })
-type Mode = 'device' | 'cloud'
-let options = { mode: (device.supported ? 'device' : 'cloud') as Mode, available: false, streaming: false, loading: true, model: '', voice: '', voiceLabel: '', error: '' }
+export type SpeechMode = 'device' | 'mili' | 'cloud'
+let options = { mode: (device.supported ? 'device' : 'cloud') as SpeechMode, miliVoice: mili.voice,
+  available: false, streaming: false, loading: true, model: '', voice: '', voiceLabel: '', error: '' }
 let chosen = false, refreshId = 0
 const optionListeners = new Set<() => void>()
 const publishOptions = () => optionListeners.forEach(fn => fn())
 let streamingActive = false
-const current = () => options.mode === 'cloud' ? streamingActive ? streamingCloud : cloud : device
+const manual = () => ({ device, mili, cloud })[options.mode]
+const live = () => ({ device, mili, cloud: streamingCloud })[options.mode]
+const current = () => streamingActive ? live() : manual()
 const incremental = createIncrementalSpeech({ output: {
-  begin: (id: string) => { streamingActive = true; cloud.stop(); (options.mode === 'cloud' ? streamingCloud : device).begin(id) },
-  append: (text: string) => (options.mode === 'cloud' ? streamingCloud : device).append(text),
-  finish: () => (options.mode === 'cloud' ? streamingCloud : device).finish(),
+  begin: (id: string) => { streamingActive = true; cloud.stop(); live().begin(id) },
+  append: (text: string) => live().append(text),
+  finish: () => live().finish(),
   stop: () => {
     if (!streamingActive) return
-    streamingActive = false; device.stop(); streamingCloud.stop()
+    streamingActive = false; live().stop()
   },
 } })
-const canReadLive = () => autoSpeechEnabled() && !audioFocus.isBusy() &&
-  (options.mode !== 'cloud' || (options.available && options.streaming && streamingCloud.supported))
+const canReadLive = () => autoSpeechEnabled() && !audioFocus.isBusy() && speech.streamingSupported
 export const speech = {
-  get supported() { return options.mode === 'cloud' ? options.available && cloud.supported : device.supported },
-  get streamingSupported() { return options.mode === 'cloud' ? options.available && options.streaming && streamingCloud.supported : device.supported },
+  get supported() { return manual().supported && (options.mode !== 'cloud' || options.available) },
+  get streamingSupported() { return live().supported && (options.mode !== 'cloud' || (options.available && options.streaming)) },
   speak: (id: string, text: string) => {
     if (options.mode === 'cloud' && !options.available) { void refreshSpeechOptions(); return }
     incremental.stop(); streamingActive = false
-    return (options.mode === 'cloud' ? cloud : device).speak(id, text)
+    return manual().speak(id, text)
   },
   updateReply: (id: string, text: string) => { if (canReadLive()) incremental.update(id, text); else incremental.skip(id) },
   finishReply: (id: string, text: string) => { if (canReadLive()) incremental.finish(id, text); else incremental.skip(id) },
   skipReply: (id: string) => incremental.skip(id),
-  stop: () => { incremental.stop(); device.stop(); streamingCloud.stop(); cloud.stop() },
+  stop: () => { incremental.stop(); device.stop(); mili.stop(); streamingCloud.stop(); cloud.stop() },
   pause: () => current().pause(), resume: () => current().resume(),
-  setRecording: (value: boolean) => { if (value) incremental.stop(); device.setRecording(value); cloud.setRecording(value); streamingCloud.setRecording(value) },
+  setRecording: (value: boolean) => { if (value) incremental.stop(); device.setRecording(value); mili.setRecording(value); cloud.setRecording(value); streamingCloud.setRecording(value) },
   getSnapshot: () => current().getSnapshot(),
   subscribe: (fn: () => void) => {
-    const offDevice = device.subscribe(fn), offCloud = cloud.subscribe(fn), offStream = streamingCloud.subscribe(fn)
+    const offDevice = device.subscribe(fn), offMili = mili.subscribe(fn), offCloud = cloud.subscribe(fn), offStream = streamingCloud.subscribe(fn)
     optionListeners.add(fn)
-    return () => { offDevice(); offCloud(); offStream(); optionListeners.delete(fn) }
+    return () => { offDevice(); offMili(); offCloud(); offStream(); optionListeners.delete(fn) }
   },
 }
 const setSpeechRecording = speech.setRecording.bind(speech)
 speech.setRecording = (value: boolean) => audioFocus.setRecorder(value)
 audioFocus.subscribe(() => setSpeechRecording(audioFocus.isBusy()))
-export function setSpeechMode(mode: Mode) {
+export function setSpeechMode(mode: SpeechMode) {
   speech.stop(); setAutoSpeech(false); chosen = true; options = { ...options, mode }; publishOptions()
 }
 export async function refreshSpeechOptions() {
@@ -119,6 +124,13 @@ export async function refreshSpeechOptions() {
   publishOptions()
 }
 export const deviceSpeechSupported = device.supported
+export const miliSpeechSupported = mili.supported
+export function setMiliVoice(id: string) {
+  if (audioFocus.isCallActive() || !mili.selectVoice(id)) return
+  incremental.stop()
+  options = { ...options, miliVoice: mili.voice }
+  publishOptions()
+}
 export const useDeviceVoices = () => useSyncExternalStore(deviceVoices.subscribe, deviceVoices.getSnapshot)
 export function setDeviceVoice(id: string) {
   if (audioFocus.isCallActive()) return
@@ -135,6 +147,7 @@ export function setAutoSpeech(value: boolean) {
   auto = value && !audioFocus.isCallActive() && speech.streamingSupported
   if (!auto) speech.stop()
   else if (options.mode === 'cloud') streamingCloud.unlock()
+  else if (options.mode === 'mili') mili.unlock()
   listeners.forEach(fn => fn())
 }
 type SpeechSnapshot = { id: string; status: string; error: string }

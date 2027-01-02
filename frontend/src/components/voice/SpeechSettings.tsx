@@ -3,7 +3,9 @@ import { useEffect, useId } from 'react'
 import { Play, Square, LoaderCircle } from 'lucide-react'
 import { useCallActive } from '../../realtime/use-call-active'
 import { speech, useSpeech, useAutoSpeech, setAutoSpeech, useSpeechOptions, setSpeechMode,
+  type SpeechMode, miliSpeechSupported, setMiliVoice,
   refreshSpeechOptions, deviceSpeechSupported, useDeviceVoices, setDeviceVoice } from '../../lib/speech'
+import { miliVoices } from '../../lib/mili-speech.mjs'
 import '../speech-settings.css'
 
 const previewId = 'speech-settings-preview'
@@ -12,6 +14,7 @@ export function SpeechSettings() {
   const state = useSpeech(), options = useSpeechOptions(), device = useDeviceVoices()
   const previewing = state.id === previewId && ['loading', 'speaking', 'paused'].includes(state.status)
   const isCloud = options.mode === 'cloud'
+  const isMili = options.mode === 'mili'
   useEffect(() => () => { if (speech.getSnapshot().id === previewId) speech.stop() }, [])
   return <div className="speech-settings">
     <div className="speech-auto-row">
@@ -24,8 +27,9 @@ export function SpeechSettings() {
     <div className="speech-field">
       <label htmlFor={`${id}-model`}>朗读模型</label>
       <ThemedSelect id={`${id}-model`} aria-label="朗读通道" disabled={callActive} value={options.mode}
-        onChange={e => setSpeechMode(e.target.value as 'device' | 'cloud')}>
+        onChange={e => setSpeechMode(e.target.value as SpeechMode)}>
         <option value="device" disabled={!deviceSpeechSupported}>设备朗读 · 系统引擎{!deviceSpeechSupported ? '（不支持）' : ''}</option>
+        <option value="mili" disabled={!miliSpeechSupported}>米粒语音 · 本地{!miliSpeechSupported ? '（不支持）' : ''}</option>
         <option value="cloud">阶跃云端{options.model ? ` · ${options.model}` : ''}</option>
       </ThemedSelect>
     </div>
@@ -35,12 +39,15 @@ export function SpeechSettings() {
         <div className="speech-fixed-voice"><strong>{options.voiceLabel || options.voice || '等待通道就绪'}</strong><span>与语音通话使用同款音色</span></div>
       </> : <>
         <label htmlFor={`${id}-voice`}>朗读音色</label>
-        <ThemedSelect id={`${id}-voice`} aria-label="朗读音色" disabled={callActive || !deviceSpeechSupported} value={device.selected}
-          onChange={e => setDeviceVoice(e.target.value)}>
-          <option value="">自动选择中文音色</option>
-          {device.voices.map(voice => <option key={voice.id} value={voice.id}>{voice.name} · {voice.lang}</option>)}
+        <ThemedSelect id={`${id}-voice`} aria-label="朗读音色" disabled={callActive || !speech.supported}
+          value={isMili ? options.miliVoice : device.selected}
+          onChange={e => isMili ? setMiliVoice(e.target.value) : setDeviceVoice(e.target.value)}>
+          {!isMili && <option value="">自动选择中文音色</option>}
+          {isMili ? miliVoices.map(voice => <option key={voice.id} value={voice.id}>{voice.name}</option>)
+            : device.voices.map(voice => <option key={voice.id} value={voice.id}>{voice.name} · {voice.lang}</option>)}
         </ThemedSelect>
-        <p className="speech-hint">{device.voices.length ? '来自设备已安装的音色，选择会保存在本机。' : '系统尚未提供音色列表，将使用默认中文朗读。'}</p>
+        <p className="speech-hint">{isMili ? '首次朗读从工作台加载约 12 MB，之后在本机合成。音色保存在本机。'
+          : device.voices.length ? '来自设备已安装的音色，选择会保存在本机。' : '系统尚未提供音色列表，将使用默认中文朗读。'}</p>
       </>}
     </div>
     <div className="speech-preview-row">

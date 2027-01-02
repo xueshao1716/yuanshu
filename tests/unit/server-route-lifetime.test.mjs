@@ -54,6 +54,20 @@ export async function serveProductionCallback(t, routes, overrides = {}) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
+test('only the Mili worker can compile WASM and its connections are same-origin', async t => {
+  const base = await serveProductionCallback(t, [], { reactStatic: { handle: (_, res) => res.end('fixture') } });
+  for (const resource of ['/', '/assets/mili-0.3.7/reader.js', '/assets/reader.js', '/assets/mili-0.3.7/reader.js.map']) {
+    const response = await fetch(base + resource);
+    assert.equal(response.status, 200, resource);
+    const policy = response.headers.get('content-security-policy');
+    assert.ok(policy);
+    if (resource === '/assets/mili-0.3.7/reader.js') {
+      assert.match(policy, /script-src 'self' 'wasm-unsafe-eval'; connect-src 'self';/);
+    } else assert.doesNotMatch(policy, /unsafe-eval/);
+    await response.text();
+  }
+});
+
 test('authenticated code operations fail closed when no source is configured; ledger is still readable', async t => {
   let writes = 0;
   const routes = [

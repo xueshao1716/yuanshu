@@ -18,6 +18,7 @@ export default function SpeechControls({ id, text, live = false }: { id: string;
     </button>}
     {active && <button type="button" className="message-action-button touch-hit" aria-label="停止朗读" title="停止朗读" onClick={() => speech.stop()}><Square className="h-3 w-3" /><span>停止</span></button>}
     {active && options.mode === 'cloud' && <span className="text-xs text-pi-dim2">阶跃云端</span>}
+    {active && options.mode === 'mili' && <span className="text-xs text-pi-dim2">米粒 · 本地</span>}
     {own && state.error && <span role="status" className="text-xs text-pi-danger">{state.error}</span>}
   </span>
 }

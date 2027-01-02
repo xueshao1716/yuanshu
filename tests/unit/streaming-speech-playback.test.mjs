@@ -19,6 +19,9 @@ test('PCM plays as chunks arrive, schedules in order, pauses and cancels all sou
   const player = createSpeechPcmPlayer({ AudioContext, onState: value => states.push(value) });
   await player.unlock(); player.push('AAAAAA=='); player.push('AAAAAA==');
   assert.equal(sources.length, 2); assert.ok(sources[1].at > sources[0].at);
+  player.push(new Float32Array(24000));
+  assert.equal(sources[2].buffer.duration, 1);
+  assert.throws(() => player.push(new Float32Array(24000 * 91)), /过多|异常/);
   await player.pause(); assert.equal(player.paused, true);
   await player.resume(); assert.equal(player.paused, false);
   player.stop(); assert.ok(sources.every(s => s.stopped)); assert.equal(player.pendingSeconds(), 0);
