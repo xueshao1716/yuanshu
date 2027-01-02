@@ -78,8 +78,8 @@ export function WidgetPanel({ motion, status, companion: c, close, hide, resize,
     <label className="companion-dnd"><input type="checkbox" checked={c.dnd} disabled={!c.preferencesReady}
       onChange={e => void c.setDnd(e.target.checked)} />免打扰</label>
     <a href={portraitAssetUrl(galleryImage(skin, images, c.action))} download> <Download size={15} />下载当前立绘</a>
-    <footer className="xiaoyu-version"><span>元枢 {status.version ? `v${status.version}` : '版本读取中'}</span>
-      <button type="button" disabled={status.checking} onClick={status.checkUpdate}>检查更新</button></footer>
+    <footer className="xiaoyu-version"><span>工作台 {status.version ? `v${status.version}` : '版本读取中'}</span>
+      <button type="button" disabled={status.checking} onClick={status.checkUpdate}>检查工作台更新</button></footer>
     {status.update && <p className="xiaoyu-update" role="status">{status.update}</p>}
     </details>
   </section>

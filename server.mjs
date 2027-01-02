@@ -5141,7 +5141,7 @@ const API_ROUTES = [
   ...createPhoneRoutes({ hub: phoneHub, json, readBody }),
   ...createAppReleaseRoutes(process.env.YUANSHU_APK_DIR || [
     ...(process.platform === "win32" ? ["E:/元枢/安装包"] : []), path.join(WS_ROOT, "安装包")
-  ], () => { try { return JSON.parse(fs.readFileSync(path.join(__dirname, "version.json"), "utf8")).notify || "" } catch { return "" } }),
+  ], () => { try { return JSON.parse(fs.readFileSync(path.join(__dirname, "version.json"), "utf8")).notify || "" } catch { return "" } }, APP_VERSION),
   ...createBehaviorExperimentRoutes({ service: behaviorExperiments, json, readBody }),
   ...websiteRoutes(websites,{json,readBody,root:WS_ROOT}),
   ["GET", "/api/workshop-ui/projects", async res => handleUiDesign(uiDesigns, json, res, 'list')],

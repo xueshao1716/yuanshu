@@ -25,36 +25,42 @@ export function latestApk(dir) {
   }
   let best = null;
   let names = [];
-  try { names = fs.readdirSync(dir); } catch { return null; }
+  try { names = fs.readdirSync(dir); } catch (error) {
+    // 未配置的兼容目录可以不存在。权限和 I/O 异常不能退回旧包并宣称检查成功。
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
   for (const name of names) {
     const m = APK_RE.exec(name);
     if (!m) continue;
     const version = `${Number(m[1])}.${Number(m[2])}.${Number(m[3])}`;
     if (best && compareVersions(version, best.version) <= 0) continue;
-    try {
-      const st = fs.statSync(path.join(dir, name));
-      if (st.isFile() && st.size > 0 && !fs.lstatSync(path.join(dir, name)).isSymbolicLink()) {
-        best = { version, name, size: st.size, builtAt: st.mtime.toISOString() };
-        Object.defineProperty(best, "file", { value: path.join(dir,name) });
-      }
-    } catch {}
+    const st = fs.lstatSync(path.join(dir, name));
+    if (st.isFile() && st.size > 0) {
+      best = { version, name, size: st.size, builtAt: st.mtime.toISOString() };
+      Object.defineProperty(best, "file", { value: path.join(dir,name) });
+    }
   }
   return best;
 }
 
 // notify：最近一个标了「大更新」的版本（version.json，见 auto-update.mjs）。App 只在
 // 自己比它旧时弹窗；更小的版本不打扰，只在「更多」菜单里留个入口。
-export function createAppReleaseRoutes(dir, readNotify = () => "") {
+export function createAppReleaseRoutes(dir, readNotify = () => "", workbenchVersion = "") {
+  const unavailable = res => json(res, 503, { ok: false, error: "无法读取手机更新源，请检查安装包目录" });
   return [
     ["GET", "/api/app/latest", (res) => {
-      const apk = latestApk(dir);
+      let apk;
+      try { apk = latestApk(dir); } catch { return unavailable(res); }
       let notify = "";
       try { notify = String(readNotify() || ""); } catch {}
-      return json(res, 200, apk ? { ok: true, notify, android: { ...apk, url: "/api/app/apk" } } : { ok: true, notify, android: null });
+      return json(res, 200, { ok: true, workbenchVersion, notify, android: apk ? { ...apk, url: "/api/app/apk" } : null },
+        { "Cache-Control": "no-store" });
     }],
     // 只给最新那一个，不接受文件名参数：不会被拿来读目录里别的文件
     ["GET", "/api/app/apk", async (res, req, url) => {
-      const apk = latestApk(dir);
+      let apk;
+      try { apk = latestApk(dir); } catch { return unavailable(res); }
       if (!apk) return json(res, 404, { error: "安装包目录里还没有 APK" });
       const wanted = url?.searchParams.get("version");
       if (wanted && apk.version !== wanted) return json(res, 409, { error: "安装包已变更，请重新检查更新" });

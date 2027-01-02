@@ -68,7 +68,9 @@ export const releaseSuites = Object.freeze({
   'yuanshu-loop.test.mjs':14, 'multi-image-turn.test.mjs':16, 'chat-stream-stop.test.mjs':5,
   'governance-boundaries.test.mjs':9, 'idea-goals.test.mjs':7,
   'autopatch-track.test.mjs':10, 'vitality.test.mjs':47, 'runtime-health.test.mjs':6,
-  'admission-bypass.test.mjs':9, 'release-integrity.test.mjs':9,
+  'admission-bypass.test.mjs':9, 'release-integrity.test.mjs':10,
+  'app-release.test.mjs':2, 'app-update-download.test.mjs':2, 'app-update-notice.test.mjs':7,
+  'app-channel.test.mjs':7, 'mobile-continuity.test.mjs':13, 'auto-update.test.mjs':7,
 });
 
 export function runReleaseSuites(repo, tracked) {

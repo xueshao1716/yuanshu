@@ -4,6 +4,13 @@ import fs from 'node:fs';
 import { installerFiles } from '../../engine/install-update.mjs';
 import { assertBundle, assertAcceptance, releaseSuites } from '../../scripts/release-integrity.mjs';
 
+test('安卓更新检测、下载、手机能力、正式渠道核验逐文件放行', () => {
+  for (const [suite, minimum] of Object.entries({
+    'app-release': 2, 'app-update-download': 2, 'app-update-notice': 7, 'app-channel': 7,
+    'mobile-continuity': 13, 'auto-update': 7, 'release-integrity': 10,
+  })) assert.ok(releaseSuites[suite + '.test.mjs'] >= minimum, suite);
+});
+
 test('多模型绘图的选路、队列、工具循环、消息流及完整回执不能在发布时被跳过', () => {
   for (const [suite, minimum] of Object.entries({
     'banana-routing': 12, 'image-routing': 19, 'image-batches': 11, 'yuanshu-loop': 14,
