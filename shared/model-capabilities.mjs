@@ -38,6 +38,11 @@ export function effectiveCapabilities(model, infer = modelCapabilities) {
 }
 
 export const isTextModel = model => model?.enabled !== false && effectiveCapabilities(model).chat === true;
+// Display-only: explicit selections in Model Hub and media routing have different rules.
+export const isChatMenuModel = model => !!model && !model.mediaOnly && isTextModel(model);
+export const homeChatModel = (choices, key) =>
+  choices.some(m => m.provider + '/' + m.id === key) ? key : 'auto/auto';
+
 // mediaOnly（纯出图/视频等媒体模型）：后台与出图路由可见可用，但不能被选为对话主驾（2026-10-12）。
 // 替代历史上"一刀切 enabled:false"——那会把它们连出图路由一起隐藏，aieyra 就这么丢过。
 export const isChatSelectable = model => model?.enabled !== false && model?.mediaOnly !== true

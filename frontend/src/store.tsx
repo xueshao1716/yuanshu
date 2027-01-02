@@ -8,6 +8,7 @@ interface AppState {
   authed: boolean
   token: string
   models: Model[]
+  modelStatus: 'loading' | 'error' | 'ready'
   currentModel: string // "provider/id" or "auto/auto"
   cwd: string
   sessions: Session[]
@@ -39,13 +40,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const origin = typeof location !== 'undefined' ? location.origin : ''
     return !mobileApiBaseError(getApiBase(), origin)
   })
-  const [currentModel, setCurModel] = useState(() => { try { return localStorage.getItem('pi_model') || 'auto/auto' } catch { return 'auto/auto' } })
+  const [savedModel] = useState(() => { try { return localStorage.getItem('pi_model') } catch { return null } })
+  const hasModelPreference = useRef(Boolean(savedModel))
+  const [currentModel, setCurModel] = useState(savedModel || 'auto/auto')
   const [currentSessionId, setCurSid] = useState<string | null>(null)
   const sessionRestorePending = useRef(true)
 
   // ── SWR 数据层：跨端/跨标签页以服务端为准。
   // 仅靠显式动作会让另一端新建的会话在当前端长期不可见，因此恢复焦点或网络时重验。
-  const { data: modelsData } = useSWR(authed ? 'models' : null, fetchers.models, {
+  const { data: modelsData, error: modelsError } = useSWR(authed ? 'models' : null, fetchers.models, {
     revalidateOnFocus: false,
     revalidateOnReconnect: false,
     dedupingInterval: 5000,
@@ -72,7 +75,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // 服务端当前模型 → 本地选择（仅在无本地偏好时同步，之后以本地为准）
   useEffect(() => {
-    if (modelsData?.current && currentModel === 'auto/auto') {
+    if (modelsData?.current && !hasModelPreference.current) {
+      hasModelPreference.current = true
       const mk = `${modelsData.current.provider}/${modelsData.current.id}`
       setCurModel(mk)
       try { localStorage.setItem('pi_model', mk) } catch {}
@@ -148,9 +152,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const value: AppState = {
     authed, token, models, currentModel, cwd, sessions, currentSessionId,
+    modelStatus: modelsData ? 'ready' : modelsError ? 'error' : 'loading',
     login, logout, refreshModels, refreshSessions,
     selectSession: (sid) => { sessionRestorePending.current = false; setCurSid(sid); if (sid) { try { localStorage.setItem('pi_last_session', sid) } catch {} } },
-    setCurrentModel: (mk) => { setCurModel(mk); try { localStorage.setItem('pi_model', mk) } catch {} },
+    setCurrentModel: (mk) => { hasModelPreference.current = true; setCurModel(mk); try { localStorage.setItem('pi_model', mk) } catch {} },
   }
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

@@ -1085,7 +1085,7 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
   const pendingSendRef = useRef<{ sessionId: string; owner: string; raw: string; files: FileAttachment[]; onSaved?: () => void } | null>(null)
   const [outboxRevision, refreshOutbox] = useState(0)
   const [unsaved, setUnsaved] = useViewState<Outgoing | null>(viewOwner, null)
-  const send = async (raw: string, attachFiles: FileAttachment[] = [], onSaved?: () => void, original?: Outgoing) => {
+  const send = async (raw: string, attachFiles: FileAttachment[] = [], onSaved?: () => void, original?: Outgoing, modelKey = currentModel) => {
     const content = raw.trim(); if (!content || streamRef.current) return
     speech.stop()
     let sid = currentSessionId
@@ -1123,7 +1123,7 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
     try { params = JSON.parse(localStorage.getItem('pi_params') || 'null') || undefined } catch {}
     const item = original || newMessage(currentScope(), {
       continuity: true, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      sessionId: sid, message: content, model: currentModel === 'auto/auto' ? undefined : currentModel,
+      sessionId: sid, message: content, model: modelKey === 'auto/auto' ? undefined : modelKey,
       files: attachFiles.length ? attachFiles : undefined, params,
     })
     const assistantMessageId = 'a' + item.id
@@ -1214,7 +1214,7 @@ export default function ChatArea({ studio, sidebarHidden, launchRef, compactHead
     const launch = launchRef?.current
     if (!launchRef || !launch || launch.sessionId !== currentSessionId) return
     launchRef.current = null
-    void send(launch.text, launch.files)
+    void send(launch.text, launch.files, undefined, undefined, launch.model)
   }, [currentSessionId, launchRef])
   const sendRef = useRef(send)
   sendRef.current = send

@@ -19,7 +19,7 @@ test('聊天与首页数据层只在恢复时增量同步，避免整页重载',
   const store = read('store.tsx')
   const chat = read('components', 'chat', 'ChatArea.tsx')
 
-  assert.match(store, /const \{ data: modelsData \} = useSWR[\s\S]*?revalidateOnFocus:\s*false/, '模型配置不因焦点切换整页重拉')
+  assert.match(store, /const \{ data: modelsData, error: modelsError \} = useSWR[\s\S]*?revalidateOnFocus:\s*false/, '模型配置不因焦点切换整页重拉')
   assert.match(store, /const \{ data: sessionsData \} = useSWR[\s\S]*?revalidateOnFocus:\s*true/, '会话目录恢复焦点时应增量重验')
   assert.match(chat, /revalidateOnFocus:\s*true/, '当前会话恢复焦点时应增量重验')
   assert.ok(chat.includes('let primed = false') || chat.includes('primed = false'), '打开会话必须等 subscribed 再同步，避免重放 session_updated 触发第二次整段 /messages')

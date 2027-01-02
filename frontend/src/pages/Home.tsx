@@ -5,6 +5,7 @@ import HomeArtwork from '../components/HomeArtwork'
 import { useHomePresence } from '../hooks/useHomePresence'
 import { homePeriod, type Decision } from '../lib/home-presence.mjs'
 import { useApp } from '../store'
+import { homeChatModel, isChatMenuModel } from '../../../shared/model-capabilities.mjs'
 import { currentScene, saveScene, sceneArt } from '../theme/scene'
 import { chooseResumeSession } from '../lib/board-home-state.mjs'
 import type { Route } from '../hooks/useHashRoute'
@@ -13,7 +14,7 @@ import { toast } from '../components/shell/Toast'
 import { useSalutation } from '../hooks/useSalutation'
 import '../theme/landing.css'
 
-export type Launch = { sessionId: string; text: string; files: FileAttachment[] }
+export type Launch = { sessionId: string; text: string; files: FileAttachment[]; model: string }
 export type Draft = { text: string; file?: File }
 const date = new Intl.DateTimeFormat('zh-CN', { month:'long', day:'numeric', weekday:'long' })
 const clock = new Intl.DateTimeFormat('zh-CN', { hour:'2-digit', minute:'2-digit', hour12:false })
@@ -37,7 +38,9 @@ async function attach(file: File, sessionId: string) {
 export default function Home({ draft, decision, nav, launchRef }: {
   draft: Draft; decision: Decision | null | undefined; nav: (page: Route) => void; launchRef: RefObject<Launch | null>
 }) {
-  const { currentSessionId, sessions, selectSession, refreshSessions, models, currentModel, setCurrentModel } = useApp()
+  const { currentSessionId, sessions, selectSession, refreshSessions, models, currentModel, setCurrentModel, modelStatus, refreshModels } = useApp()
+  const choices = models.filter(isChatMenuModel)
+  const homeModel = homeChatModel(choices, currentModel)
   const [now, setNow] = useState(() => new Date())
   const [busy, setBusy] = useState(false)
   const [file, setFile] = useState(draft.file)
@@ -88,14 +91,15 @@ export default function Home({ draft, decision, nav, launchRef }: {
     return () => { alive.current = false; clearInterval(timer) }
   }, [])
   const submit = async () => {
-    if (busy || !draft.text.trim()) return field.current?.focus()
+    if (busy || modelStatus !== 'ready' || !draft.text.trim()) return field.current?.focus()
     setBusy(true)
     try {
       const { id } = await SessionsApi.create()
       if (!alive.current || !id) return
       const files = file ? [await attach(file,id)] : []
       if (!alive.current) return
-      launchRef.current = { sessionId: id, text: draft.text.trim(), files }
+      launchRef.current = { sessionId: id, text: draft.text.trim(), files, model: homeModel }
+      setCurrentModel(homeModel)
       draft.text = ''
       draft.file = undefined
       selectSession(id)
@@ -131,14 +135,15 @@ export default function Home({ draft, decision, nav, launchRef }: {
         <div className="ys-tools">
           <input hidden type="file" ref={input} onChange={e=>{ if (e.target.files?.length) changeFile(e.target.files[0]); e.target.value='' }}/>
           <button type="button" aria-label="附加文件" disabled={busy} onClick={()=>input.current?.click()}><Paperclip size={19}/></button>
-          <label><select aria-label="对话模型" disabled={busy} value={currentModel} onChange={e=>setCurrentModel(e.target.value)}>
-            <option value="auto/auto">自动选择</option>
-            {models.filter(m=>!m.mediaOnly && m.enabled !== false).map(m=>{
+          {modelStatus === 'error' ? <button type="button" className="ys-retry-models" onClick={() => void refreshModels()}>重试加载模型</button> :
+          <label><select aria-label="对话模型" disabled={busy || modelStatus !== 'ready'} value={homeModel} onChange={e=>setCurrentModel(e.target.value)}>
+            <option value="auto/auto">{modelStatus === 'loading' ? '加载模型…' : '自动选择'}</option>
+            {choices.map(m=>{
               const key=m.provider+'/'+m.id
               return <option value={key} key={key}>{m.name || m.id}</option>
             })}
-          </select><ChevronDown size={14}/></label>
-          <button className="ys-send" aria-label="发送到新对话" disabled={busy}>{busy?'…':<ArrowUp size={24}/>}</button>
+          </select><ChevronDown size={14}/></label>}
+          <button className="ys-send" aria-label="发送到新对话" disabled={busy || modelStatus !== 'ready'}>{busy?'…':<ArrowUp size={24}/>}</button>
         </div>
       </form>
       <div className="ys-quick">

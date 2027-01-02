@@ -42,7 +42,8 @@ test('首页独立于工作台，原有深链和经典主题仍可用', () => {
 test('首页发送只交给新会话消费一次，不绕开原有聊天流程', () => {
   const chat = src('components/chat/ChatArea.tsx')
   assert.ok(chat.includes('launch.sessionId !== currentSessionId'))
-  assert.ok(chat.indexOf('launchRef.current = null') < chat.indexOf('send(launch.text, launch.files)'))
+  const consumed = chat.indexOf('launchRef.current = null')
+  assert.ok(consumed >= 0 && consumed < chat.indexOf('send(launch.text, launch.files, undefined, undefined, launch.model)'))
   assert.ok(src('pages/Home.tsx').includes('SessionsApi.create()'))
 })
 test('工作台日程按本地日期过滤，区分运行中和已经执行', async () => {

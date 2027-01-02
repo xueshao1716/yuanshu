@@ -46,7 +46,7 @@ test('chat picker sends Auto and concrete choices to the active session; audio h
   assert.ok(src.includes('currentSessionId'));
   assert.ok(src.includes('sessionId: currentSessionId'));
   assert.ok(!src.includes("if (mk === 'auto/auto') return"));
-  assert.ok(src.includes('isChatSelectable'));
+  assert.ok(src.includes('models.filter(isChatMenuModel)'));
   const card = fs.readFileSync(new URL('../../frontend/src/components/models/ModelCard.tsx', import.meta.url), 'utf8');
   assert.ok(card.includes('!chatSelectable'));
   assert.ok(card.includes('语音'));

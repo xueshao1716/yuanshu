@@ -72,6 +72,7 @@
 .ys-landing button:hover { color: var(--gold) }
 .ys-tools { gap: 5px }
 .ys-tools button { width: 44px; border-radius: 50% }
+.ys-tools .ys-retry-models { width: auto; border-radius: 6px; padding-inline: 6px }
 .ys-tools label { position: relative; max-width: 64%; font-size: 13px }
 .ys-tools select {
   appearance: none; min-height: 44px; padding: 0 23px 0 4px; text-overflow: ellipsis;

@@ -5,7 +5,7 @@ import * as DM from '@radix-ui/react-dropdown-menu'
 import { ChevronDown, Zap, Paintbrush, Video, Mic2, Cpu } from 'lucide-react'
 import { toast } from '../shell/Toast'
 import type { Model } from '../../types'
-import { effectiveCapabilities, isChatSelectable } from '../../../../shared/model-capabilities.mjs'
+import { effectiveCapabilities, isChatMenuModel } from '../../../../shared/model-capabilities.mjs'
 
 function capIcon(m: Model) {
   const cap = effectiveCapabilities(m)
@@ -36,7 +36,7 @@ export default function ModelSelect({ compact = false, zClass = 'z-50', side = '
   const currentLabel = isAuto ? 'Auto' : (() => {
     const idx = currentModel.indexOf('/')
     const m = models.find(x => x.provider === currentModel.slice(0, idx) && x.id === currentModel.slice(idx + 1))
-    return m ? m.name : currentModel
+    return m ? (isChatMenuModel(m) ? m.name : modelLabel(m)) : currentModel
   })()
 
   const select = async (mk: string) => {
@@ -85,19 +85,19 @@ export default function ModelSelect({ compact = false, zClass = 'z-50', side = '
               {isAuto && <span className="text-[10px] px-1.5 py-0.5 rounded-pi-sm bg-pi-accent/20 text-pi-accent font-medium">当前</span>}
             </DM.RadioItem>
             <DM.Separator className="mx-3 my-0.5 border-t border-pi-border-soft" />
-            {models.map(m => {
+            {models.filter(isChatMenuModel).map(m => {
               const mk = `${m.provider}/${m.id}`
               const active = currentModel === mk
               const free = m.free || (m.note || '').includes('免费')
               return (
-                <DM.RadioItem key={mk} value={mk} disabled={switching || !isChatSelectable(m)} data-slot="model-option" className={ITEM_CLS}>
+                <DM.RadioItem key={mk} value={mk} disabled={switching} data-slot="model-option" className={ITEM_CLS}>
                   <div className="flex-shrink-0">{capIcon(m)}</div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1.5">
                       <span className={`text-[13px] font-medium truncate ${active ? 'text-pi-accent' : 'text-pi-text'}`}>{m.name}</span>
                       {free && <span className="text-[10px] px-1 py-px rounded-pi-sm bg-emerald-500/15 text-emerald-400 font-medium flex-shrink-0">免费</span>}
                     </div>
-                    <div className="text-[11px] text-pi-dim2 truncate">{m.provider}{m.mediaOnly ? ' · 纯出图，出图任务自动用' : (!isChatSelectable(m) ? ' · 请在语音入口选择' : '')}</div>
+                    <div className="text-[11px] text-pi-dim2 truncate">{m.provider}</div>
                   </div>
                   {active && <span className="text-[10px] px-1.5 py-0.5 rounded-pi-sm bg-pi-accent/20 text-pi-accent font-medium flex-shrink-0">当前</span>}
                 </DM.RadioItem>
