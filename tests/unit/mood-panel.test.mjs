@@ -102,6 +102,13 @@ test('源码契约：MoodPanel 弹层交互与数据边界', () => {
   assert.ok(!/fetch\(|EmotionApi/.test(src), '面板不自己拉情绪数据，props 注入')
 })
 
+test('声音下拉菜单跟随触发器进入原生 dialog，避免挂在被禁用的 body 上', () => {
+  const select = read('components', 'ThemedSelect.tsx')
+  assert.ok(select.includes("button?.closest('dialog') ?? null"))
+  assert.ok(select.includes('<DM.Trigger ref={locateDialog}'))
+  assert.ok(select.includes('<DM.Portal container={dialog}>'))
+})
+
 test('源码契约：ChatArea 灵珠可点且只读展示', () => {
   const src = read('components', 'chat', 'ChatArea.tsx')
   for (const needle of [
