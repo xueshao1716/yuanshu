@@ -7,3 +7,6 @@ app/dist/assets/*.css text=auto eol=lf
 # Preserve upstream checksums, including wasm-bindgen JS.
 frontend/public/assets/mili-0.3.7/* -text
 frontend/public/assets/mili-0.3.7/reader.js text eol=lf
+# Keep the release mirrors identical to their upstream and worker bytes.
+frontend/dist/assets/mili-0.3.7/* -text
+app/dist/assets/mili-0.3.7/* -text
