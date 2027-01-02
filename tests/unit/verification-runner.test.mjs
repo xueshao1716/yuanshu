@@ -13,16 +13,26 @@ function temp(t) {
   return dir;
 }
 
-test('verification environment redirects workspace and agent state without inheriting credentials', () => {
-  const env = runner.verificationEnvironment('/isolated', { Path: '/bin', USERPROFILE: '/real-user', HOME: '/real-user', OPENAI_API_KEY: 'secret', SOME_PROVIDER_TOKEN: 'secret', NODE_OPTIONS: '--import=untrusted', YUANSHU_CWD: '/live' });
+test('verification environment redirects workspace and agent state without inheriting credentials', t => {
+  const isolated = fs.realpathSync.native(temp(t));
+  const env = runner.verificationEnvironment(isolated, { Path: '/bin', USERPROFILE: '/real-user', HOME: '/real-user', OPENAI_API_KEY: 'secret', SOME_PROVIDER_TOKEN: 'secret', NODE_OPTIONS: '--import=untrusted', YUANSHU_CWD: '/live' });
   assert.equal(env.Path, '/bin');
   assert.equal(env.USERPROFILE, '/real-user');
   assert.equal(env.HOME, '/real-user');
-  assert.equal(env.YUANSHU_CWD, path.join('/isolated', 'workspace'));
+  assert.equal(env.YUANSHU_CWD, path.join(isolated, 'workspace'));
   assert.equal(env.PI_WEB_CWD, env.YUANSHU_CWD);
   assert.equal(env.PI_WORKSPACE, env.YUANSHU_CWD);
-  assert.equal(env.YUANSHU_AGENT_DIR, path.join('/isolated', 'agent'));
+  assert.equal(env.YUANSHU_AGENT_DIR, path.join(isolated, 'agent'));
   for (const key of ['OPENAI_API_KEY', 'SOME_PROVIDER_TOKEN', 'NODE_OPTIONS']) assert.equal(env[key], undefined);
+});
+
+test('verification uses one native temporary path even with mixed-case Windows overrides', t => {
+  const dir = temp(t);
+  const env = runner.verificationEnvironment(dir, { Temp: '/other', TMP: '/other', tmpdir: '/other' });
+  const canonical = fs.realpathSync.native(dir);
+  assert.deepEqual(Object.keys(env).filter(k => /^tmp(dir)?$|^temp$/i.test(k)).sort(), ['TEMP', 'TMP', 'TMPDIR']);
+  for (const key of ['TEMP', 'TMP', 'TMPDIR', 'YUANSHU_VERIFICATION_ROOT']) assert.equal(env[key], canonical);
+  assert.equal(env.YUANSHU_CWD, path.join(canonical, 'workspace'));
 });
 
 test('验证服务启动不得清理用户和系统的后台作业目录', () => {

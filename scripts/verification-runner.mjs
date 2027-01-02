@@ -6,11 +6,15 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { loadBaseline, summaryOf } from '../engine/test-baseline.mjs';
 
 export function verificationEnvironment(temp, parent = process.env) {
-  const allowed = /^(path|pathext|systemroot|windir|comspec|temp|tmp|userprofile|home|homedrive|homepath|appdata|localappdata|programfiles|programfiles\(x86\)|programdata|systemdrive|lang|lc_all|number_of_processors|processor_architecture)$/i;
+  // Git expands Windows 8.3 aliases (e.g. RUNNER~1). Use the same native path
+  // for fixture directories, work data and subprocesses, never the host's Temp.
+  temp = fs.realpathSync.native(temp);
+  const allowed = /^(path|pathext|systemroot|windir|comspec|userprofile|home|homedrive|homepath|appdata|localappdata|programfiles|programfiles\(x86\)|programdata|systemdrive|lang|lc_all|number_of_processors|processor_architecture)$/i;
   const env = Object.fromEntries(Object.entries(parent).filter(([key]) => allowed.test(key)));
   const workspace = path.join(temp, 'workspace');
   const agent = path.join(temp, 'agent');
-  return { ...env, YUANSHU_CWD: workspace, PI_WEB_CWD: workspace, PI_WORKSPACE: workspace,
+  return { ...env, TEMP: temp, TMP: temp, TMPDIR: temp,
+    YUANSHU_CWD: workspace, PI_WEB_CWD: workspace, PI_WORKSPACE: workspace,
     YUANSHU_AGENT_DIR: agent, PI_WEB_AGENT_DIR: agent, YUANSHU_TOKEN: 'verification-only-not-a-service-token',
     YUANSHU_VERIFICATION_ROOT: temp, NO_COLOR: '1' };
 }

@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-const src = fs.readFileSync("D:/pi-web/engine/tools/unified-tools.mjs", "utf8");
+const src = fs.readFileSync(new URL("../../engine/tools/unified-tools.mjs", import.meta.url), "utf8");
 
 test("只读检查用的是注入的 getCwd()，不是不存在的 cwd()", () => {
   assert.ok(src.includes("readOnlyOn(getCwd())"), "必须调用 getCwd()");

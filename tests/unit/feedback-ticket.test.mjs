@@ -22,7 +22,7 @@ test("installId 稳定不变（同机多份报告归到一起）", () => {
 
 test("工单号递增、带日期、可读", () => {
   const ws = tmpWs();
-  const now = Date.parse("2026-10-26T00:30:00+08:00");
+  const now = new Date(2026, 9, 26, 0, 30).getTime(); // 工单按安装设备的本地日历编号
   const t1 = newTicket(ws, { now });
   const t2 = newTicket(ws, { now });
   assert.equal(t1.ticketId, "T-20261026-0001");

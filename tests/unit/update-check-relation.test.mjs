@@ -86,14 +86,22 @@ test('本地提交号不可读 → checkable=false，不判为最新', async () 
   assert.equal(r.upToDate, false);
 });
 
-test('真仓库：HEAD 领先第一父提交的数量包含合入的分支历史', () => {
-  // 普通提交只增加一条；合并提交还会引入第一父提交不可达的历史。
-  const commits = execFileSync('git', ['log', '--format=%H', 'HEAD~1..HEAD'], { encoding: 'utf8' });
-  const expected = commits.split(/\r?\n/).filter(Boolean).length;
-  assert.ok(expected >= 1);
-  const r = relateCommits(process.cwd(), 'HEAD~1');
+test('真仓库：HEAD 领先第一父提交的数量包含合入的分支历史', t => {
+  // CI 可浅检出。独立构造普通提交和非快进合并，两种历史都必须计数准确。
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'update-history-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+    ...args], { cwd: dir, windowsHide: true });
+  git('init', '-q', '-b', 'main');
+  git('commit', '-qm', 'base', '--allow-empty');
+  git('checkout', '-qb', 'topic');
+  git('commit', '-qm', 'change', '--allow-empty');
+  assert.equal(relateCommits(dir, 'HEAD~1').ahead, 1);
+  git('checkout', '-q', 'main');
+  git('merge', '--no-ff', '-qm', 'merge', 'topic');
+  const r = relateCommits(dir, 'HEAD~1');
   assert.equal(r.relation, 'ahead');
-  assert.equal(r.ahead, expected);
+  assert.equal(r.ahead, 2);
 });
 test('安装版：远端提交比本机构建旧 → 不提示更新（防止把降级当新版）', async () => {
   const fs = await import('node:fs');
