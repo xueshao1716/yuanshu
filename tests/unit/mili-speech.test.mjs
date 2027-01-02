@@ -2,16 +2,31 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { frontendReferences } from '../../engine/update-inventory-features.mjs';
 
 const base = new URL('../../frontend/public/assets/mili-0.3.7/', import.meta.url);
 const read = name => readFile(new URL(name, base));
+
+test('Mili worker and wasm-bindgen paths resolve for the 3.18.8 update inventory', async () => {
+  const files = new Set(['reader.js']);
+  for (const name of files) {
+    const bytes = await read(name);
+    if (!name.endsWith('.js')) continue;
+    for (const ref of frontendReferences(name, bytes.toString())) {
+      files.add(ref.replace(/^\.\//, ''));
+    }
+  }
+  assert.ok([...files].some(name => name.endsWith('.wasm')));
+});
 
 test('Mili assets match pinned official SIMD release and include upstream notices', async () => {
   const sums = (await read('SHA256SUMS')).toString().trim().split(/\r?\n/);
   assert.equal(sums.length, 7);
   for (const line of sums) {
     const [hash, name] = line.split('  ');
-    assert.ok(name.includes('-' + hash.slice(0, 10) + '.'));
+    if (name === 'mili_web_bg.js') assert.equal(hash, 'ac2aa442110bfec8a38425a320da5baf74ff748f326c11a43cb3b5a7894f38be');
+    else if (name === 'mili_web_bg.wasm') assert.equal(hash, 'a0ea72d975e96817b281dc63a1b1bee8bd972ba5e324f0922256aab1c257451c');
+    else assert.ok(name.includes('-' + hash.slice(0, 10) + '.'));
     assert.equal(createHash('sha256').update(await read(name)).digest('hex'), hash, name);
   }
   for (const name of ['LICENSE', 'NOTICE', 'NOTICE-en_frontend', 'NOTICE-voices']) {

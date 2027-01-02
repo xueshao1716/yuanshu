@@ -1,5 +1,5 @@
 // Speech only. All inputs except the local text come from the same static release.
-import init, { Mili, reserve, wasm_memory } from './simd-ac2aa44211.js';
+import init, { Mili, reserve, wasm_memory } from './mili_web_bg.js';
 
 const adapters = new Map([
   ['suqing', 'suqing-0bda8bbb64.film.gguf'],
@@ -20,7 +20,7 @@ function copy(bytes) {
 
 export async function createReader(load = download) {
   const [wasm, yomi, trunk] = await Promise.all([
-    load('simd-a0ea72d975.wasm'), load('yomi-fe32d8f5f5.gguf'), load('trunk-7d906c8c84.gguf'),
+    load('mili_web_bg.wasm'), load('yomi-fe32d8f5f5.gguf'), load('trunk-7d906c8c84.gguf'),
   ]);
   await init({ module_or_path: wasm });
   const model = new Mili();
